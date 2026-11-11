@@ -269,6 +269,15 @@ Podman 6 applies the system storage.conf to rootless users too. If a storage.con
 fi
 validation pass rootless_storage "Rootless podman container store is usable"
 
+## Configured NTP sources (Landing Zone vantage only)
+validation_section ntp
+if ntp_result=$(getValue .defaultNtpServers | bash ./scripts/validation/check_ntp.sh); then
+    printf '%s\n' "$ntp_result" | pr -T -o 8
+else
+    printf '%s\n' "$ntp_result" | pr -T -o 8
+    exit 1
+fi
+
 ## Pull Secret
 validation_section pull_secret
 # Check that pull secret works

@@ -11,6 +11,7 @@ export TZ=UTC0
 # and keeps root-only settings in rootful drop-in files.
 dnf install -y \
     bind-utils \
+    chrony \
     containers-common \
     curl \
     jq \
