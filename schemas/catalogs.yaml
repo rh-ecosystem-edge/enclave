@@ -26,6 +26,18 @@ properties:
   fleet_rh_operator_catalog:
     type: string
     description: Fleet Red Hat Operator Catalog name
+  core_additional_images:
+    type: array
+    description: Images mirrored for the core in addition to the operator catalogs
+    items:
+      type: string
+      minLength: 1
+  core_blocked_images:
+    type: array
+    description: Images excluded from every mirrored unit
+    items:
+      type: string
+      minLength: 1
 required:
 - mirror_rh_operator_catalog
 - mirror_certified_rh_operator_catalog

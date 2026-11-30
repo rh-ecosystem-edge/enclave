@@ -6,3 +6,16 @@ rh_operator_catalog_version: "v4.21"
 mirror_rh_operator_catalog: "redhat-operator-index"
 mirror_certified_rh_operator_catalog: "mirror-certified-operators"
 fleet_rh_operator_catalog: "mirror-redhat-operators"
+
+# Images mirrored for the core in addition to the operator catalogs, and images excluded from
+# every mirrored unit.
+core_additional_images:
+  - registry.redhat.io/ubi8/ubi:latest
+  - quay.io/argoproj/argocd:v2.2.2
+  - registry.connect.redhat.com/hashicorp/vault-csi-provider:1.6.0-ubi
+  - registry.connect.redhat.com/hashicorp/vault-enterprise:1.20.4-ent-ubi
+  - registry.connect.redhat.com/hashicorp/vault-k8s:1.7.0-ubi
+  - registry.connect.redhat.com/hashicorp/vault:1.20.4-ubi
+core_blocked_images:
+  - registry.redhat.io/quay/quay-builder-qemu-rhcos-rhel8
+  - registry.redhat.io/quay/quay-builder-rhel8
