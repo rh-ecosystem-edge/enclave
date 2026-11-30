@@ -108,6 +108,10 @@ echo "Validating Config .. " | tee -a ${log}
     bash ./validations.sh --skip-check-leftovers 2>&1 | tee -a "${log}"
 step_done
 
+echo "Removing mirror-registry 1.x (if present) .." | tee -a ${log}
+    bash ./scripts/upgrade/teardown_mirror_registry_1x.sh "${workingDir}" 2>&1 | tee -a "${log}"
+step_done
+
 echo "Refreshing control binaries .." | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml -e fresh=false --tags download-control-binaries
 step_done

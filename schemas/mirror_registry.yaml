@@ -11,6 +11,9 @@ properties:
   quayCAPath:
     type: string
     description: Path to Quay CA certificate file
+  quayPreservedCertDir:
+    type: string
+    description: Directory with a Quay TLS certificate and key (ssl.cert, ssl.key) reused at install
   quayPgVolume:
     type: string
     description: Podman named volume for the Quay PostgreSQL data

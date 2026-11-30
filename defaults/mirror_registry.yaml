@@ -5,6 +5,9 @@ quayHostname: "mirror.{{ baseDomain }}"
 # Quay CA certificate path (uses workingDir from user config/global.yaml)
 quayCAPath: "{{ workingDir }}/data/quay-rootCA/rootCA.pem"
 
+# Quay root CA, TLS certificate and key reused when installing mirror-registry
+quayPreservedCertDir: "{{ workingDir }}/quay-ca-preserved"
+
 # PostgreSQL backend migration (KCS 7140667)
 # mirror-registry 2.0.x only ships a SQLite backend, which performs poorly under
 # concurrent mirroring. These values drive the migration to a PostgreSQL backend.
