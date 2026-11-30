@@ -13,3 +13,13 @@ properties:
   rhbk_db_size:
     "$ref": "#/definitions/k8sQuantity"
     description: PVC size for the PostgreSQL data volume.
+  rhbk_oidc_idp_ca_file:
+    type: string
+    minLength: 1
+    description: >-
+      Optional path to a PEM-encoded CA bundle for external tenant OIDC
+      IdPs. This is the Enclave equivalent of the upstream
+      keycloak.oidcIdpTrust.caPem value. Set it before deploying RHBK, or
+      rerun the RHBK deployment after changing it. Enclave validates the
+      X.509 certificates, merges them into the shared trust-manager bundle,
+      and removes them from that bundle when the setting is unset.

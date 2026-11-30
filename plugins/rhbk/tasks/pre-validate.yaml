@@ -49,3 +49,32 @@
       | selectattr('status', 'equalto', 'True')
       | list | length == 0)
     )
+
+- name: Check optional external tenant OIDC IdP CA file
+  ansible.builtin.stat:
+    path: "{{ rhbk_oidc_idp_ca_file }}"
+  register: __r_oidc_idp_ca_file
+  when: rhbk_oidc_idp_ca_file | default('') | length > 0
+
+- name: Fail if external tenant OIDC IdP CA file is missing or empty
+  ansible.builtin.fail:
+    msg: >-
+      rhbk_oidc_idp_ca_file is set but the file is missing or empty:
+      {{ rhbk_oidc_idp_ca_file | default('') }}
+  when: >
+    rhbk_oidc_idp_ca_file | default('') | length > 0 and
+    (
+      not __r_oidc_idp_ca_file.stat.exists | default(false) or
+      __r_oidc_idp_ca_file.stat.size | default(0) | int == 0
+    )
+
+- name: Validate external tenant OIDC IdP CA file
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ plugin_dir }}/files/ca_bundle.py"
+      - validate
+      - "{{ rhbk_oidc_idp_ca_file }}"
+  register: __r_oidc_idp_ca_validation
+  changed_when: false
+  when: rhbk_oidc_idp_ca_file | default('') | length > 0
