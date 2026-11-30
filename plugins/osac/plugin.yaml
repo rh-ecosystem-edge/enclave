@@ -39,7 +39,7 @@ additionalImages:
   - docker.io/envoyproxy/envoy:v1.33.0
   - quay.io/openshift/origin-cli:4.20.0
   - quay.io/keycloak/keycloak:26.3
-  - registry.redhat.io/rhel10/postgresql-18:latest
+  - quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2
   - quay.io/prometheus/prometheus:v3.8.1
   - docker.io/bitnami/kubectl:latest
   - ghcr.io/openbao/openbao:2.6.2
@@ -53,8 +53,8 @@ registries:
     mirror: "bitnami"
   - location: "quay.io/keycloak"
     mirror: "keycloak"
-  - location: "registry.redhat.io/rhel10"
-    mirror: "rhel10"
+  - location: "quay.io/sclorg"
+    mirror: "sclorg"
   - location: "quay.io/prometheus"
     mirror: "prometheus"
   - location: "ghcr.io/openbao"
