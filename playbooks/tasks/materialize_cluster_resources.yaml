@@ -62,7 +62,9 @@
     KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
   register: r_existing_mirror_sets
   changed_when: false
-  failed_when: false
+  retries: 3
+  delay: 10
+  until: r_existing_mirror_sets is success
   when:
     - mirror_mode == 'external'
     - r_materialize_kubeconfig.stat.exists
@@ -79,7 +81,7 @@
              | map('regex_replace', '^', '--day2-plugin=') | list)
             if materialize_day2_plugin | default('') | length > 0 else [])
          + (['--existing', external_registry_dir ~ '/existing-mirror-sets.yaml']
-            if r_existing_mirror_sets.rc | default(1) == 0 else []) }}
+            if r_materialize_kubeconfig.stat.exists else []) }}
   register: r_materialized
   changed_when: true
   when: mirror_mode == 'external'

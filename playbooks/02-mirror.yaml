@@ -2,11 +2,15 @@
 # Phase 2: Mirror - Set up mirror registry and mirror images
 # This phase is ONLY for disconnected deployments
 #
-# Performs:
+# LZ mode performs:
 # - Deploy local Quay registry (mirror-registry)
 # - Generate combined pull secret
 # - Run oc-mirror to mirror OpenShift images and operator catalogs
 # - Mirror additional images (Vault, ArgoCD, etc.)
+#
+# External registry mode (externalRegistry set) instead validates the external registry for the
+# configuration, materializes the cluster resources from it and redirects the Landing Zone to it,
+# without writing to it (tasks/external_registry_consume.yaml).
 #
 # IMPORTANT: This phase requires significant disk space (~150GB+) and time (~30+ minutes)
 #

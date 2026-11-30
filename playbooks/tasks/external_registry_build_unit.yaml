@@ -8,7 +8,8 @@
     _unit_dir: "{{ external_registry_dir }}/build/{{ unit.name }}"
     _unit_imageset: "{{ external_registry_dir }}/imagesets/{{ unit.name }}.yaml"
     _skopeo_auth: >-
-      --authfile {{ external_registry_build_authfile }} --cert-dir {{ external_registry_cert_dir }}
+      --authfile {{ external_registry_build_authfile | quote }}
+      --cert-dir {{ external_registry_cert_dir | quote }}
 
 - name: "{{ unit.name }} | Reset the build directory"
   ansible.builtin.file:
@@ -52,8 +53,8 @@
 - name: "{{ unit.name }} | Write the image list"
   ansible.builtin.shell: |
     set -o pipefail
-    grep -v 'localhost:' {{ _unit_dir }}/dry-run/working-dir/dry-run/mapping.txt \
-      | cut -d= -f1 | sed 's|^docker://||' | sort -u > {{ _unit_dir }}/meta/images.txt
+    grep -v 'localhost:' {{ (_unit_dir ~ '/dry-run/working-dir/dry-run/mapping.txt') | quote }} \
+      | cut -d= -f1 | sed 's|^docker://||' | sort -u > {{ (_unit_dir ~ '/meta/images.txt') | quote }}
   changed_when: false
 
 - name: "{{ unit.name }} | Find the unit cluster resources"
@@ -66,6 +67,15 @@
       - "signature-configmap.yaml"
     recurse: false
   register: r_unit_cluster_resources
+
+- name: "{{ unit.name }} | Fail if oc-mirror wrote no mirror sets for the unit"
+  ansible.builtin.assert:
+    that:
+      - r_unit_cluster_resources.files | map(attribute='path') | map('basename')
+        | select('match', 'i[dt]ms-') | list | length > 0
+    fail_msg: >-
+      oc-mirror wrote no IDMS/ITMS for unit {{ unit.name }} in
+      {{ _unit_dir }}/workspace/working-dir/cluster-resources; its metadata would map no image.
 
 - name: "{{ unit.name }} | Keep the unit cluster resources"
   ansible.builtin.copy:
@@ -86,7 +96,7 @@
     - name: "{{ unit.name }} | Get the catalog digest"
       ansible.builtin.shell: |
         set -o pipefail
-        skopeo inspect --raw {{ _skopeo_auth }} docker://{{ _catalog_repository }}:{{ unit.key }} \
+        skopeo inspect --raw {{ _skopeo_auth }} {{ ('docker://' ~ _catalog_repository ~ ':' ~ unit.key) | quote }} \
           | sha256sum | cut -d' ' -f1
       register: r_catalog_digest
       changed_when: false
@@ -129,9 +139,11 @@
       ansible.builtin.shell: |
         set -o pipefail
         skopeo inspect --raw {{ _skopeo_auth }} \
-          docker://{{ mirror_endpoint }}/openshift/release-images:{{ _version }}-x86_64 | sha256sum | cut -d' ' -f1
+          {{ ('docker://' ~ mirror_endpoint ~ '/openshift/release-images:' ~ _version ~ '-x86_64') | quote }} \
+          | sha256sum | cut -d' ' -f1
         skopeo inspect --raw {{ _skopeo_auth }} \
-          docker://{{ mirror_endpoint }}/openshift/graph-image:latest | sha256sum | cut -d' ' -f1
+          {{ ('docker://' ~ mirror_endpoint ~ '/openshift/graph-image:latest') | quote }} \
+          | sha256sum | cut -d' ' -f1
       register: r_release_digests
       changed_when: false
 

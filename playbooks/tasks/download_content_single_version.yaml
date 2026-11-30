@@ -7,18 +7,19 @@
 - name: Extract ISO for {{ version_item.version }}
   when: not iso_exists.stat.exists
   block:
-    - name: Get machine-os-images digest for {{ version_item.version }}
+    - name: Set the release reference
+      ansible.builtin.include_tasks:
+        file: release_reference.yaml
       vars:
-        _release_ref: >-
-          {{ ('quay.io/openshift-release-dev/ocp-release@' ~ external_registry_releases[version_item.version])
-             if mirror_mode == 'external'
-             else ('quay.io/openshift-release-dev/ocp-release:' ~ version_item.version ~ '-x86_64') }}
+        release_version: "{{ version_item.version }}"
+
+    - name: Get machine-os-images digest for {{ version_item.version }}
       ansible.builtin.command:
         cmd: >
           {{ workingDir }}/bin/oc adm release info
           --registry-config={{ pullSecretPath }} {{ release_idms_args }}
           --image-for=machine-os-images
-          {{ _release_ref }}
+          {{ release_ref }}
       register: machine_os_image
       changed_when: false
 

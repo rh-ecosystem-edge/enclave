@@ -28,7 +28,7 @@ fi
 
 work_dir="$(mktemp -d)"
 cleanup() {
-    "${engine}" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+    "${engine}" rm -f -v "${CONTAINER_NAME}" >/dev/null 2>&1 || true
     rm -rf "${work_dir}"
 }
 trap cleanup EXIT

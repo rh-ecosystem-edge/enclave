@@ -108,16 +108,17 @@
         path: "{{ workingDir }}/bin/openshift-install"
         state: absent
 
-    - name: Extract openshift-install binary
+    - name: Set the release reference
+      ansible.builtin.include_tasks:
+        file: release_reference.yaml
       vars:
-        _release_ref: >-
-          {{ ('quay.io/openshift-release-dev/ocp-release@' ~ external_registry_releases[mgmt_openshift_version])
-             if mirror_mode == 'external'
-             else ('quay.io/openshift-release-dev/ocp-release:' ~ mgmt_openshift_version ~ '-x86_64') }}
+        release_version: "{{ mgmt_openshift_version }}"
+
+    - name: Extract openshift-install binary
       ansible.builtin.command: |
         {{ workingDir }}/bin/oc adm release extract --registry-config={{ pullSecretPath }} {{ release_idms_args }}
         --command=openshift-install --to {{ workingDir }}/bin/
-        {{ _release_ref }}
+        {{ release_ref }}
 
 - name: Ensure {{ workingDir }}/ocp-cluster/ exists
   ansible.builtin.file:
@@ -148,6 +149,33 @@
 
 # In external registry mode the install-config mirrors come from the OCP unit IDMS,
 # materialized by phase 02 (external_registry_consume.yaml).
+- name: Check the external registry inputs of the installation
+  when:
+    - disconnected | default(true) | bool
+    - mirror_mode == 'external'
+  block:
+    - name: Stat the external registry CA
+      ansible.builtin.stat:
+        path: "{{ mirror_ca_path }}"
+      register: r_abi_mirror_ca
+
+    - name: Fail if the external registry CA or the release IDMS is missing
+      ansible.builtin.assert:
+        that:
+          - r_abi_mirror_ca.stat.exists
+          - _release_idms | length > 0
+        fail_msg: >-
+          External registry mode needs {{ mirror_ca_path }} and an idms-release-0 object in
+          {{ workingDir }}/config/cluster-resources/idms-oc-mirror.yaml, both written by phase 02.
+          Run the download-content step of bootstrap.sh (which validates the external registry)
+          before building the installation.
+      vars:
+        _release_idms: >-
+          {{ (lookup('ansible.builtin.file', workingDir ~ '/config/cluster-resources/idms-oc-mirror.yaml',
+                     errors='ignore') or '') | from_yaml_all
+             | selectattr('metadata.name', 'defined')
+             | selectattr('metadata.name', 'equalto', 'idms-release-0') | list }}
+
 - name: Set the install-config mirrors from the materialized release IDMS
   when:
     - disconnected | default(true) | bool

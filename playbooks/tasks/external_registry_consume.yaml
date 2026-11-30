@@ -84,12 +84,17 @@
         src: "{{ mirror_ca_path }}"
         dest: /etc/pki/ca-trust/source/anchors/enclave-external-registry.crt
         mode: "0644"
-      register: r_external_registry_anchor
 
-    - name: Update the system trust
-      ansible.builtin.command: update-ca-trust
-      when: r_external_registry_anchor is changed
-      changed_when: true
+    # Compares the anchor with the extracted bundle rather than whether the anchor changed, so an
+    # update interrupted on a previous run is retried.
+    - name: Update the system trust if the extracted bundle predates the external registry CA
+      ansible.builtin.shell: |
+        if [ /etc/pki/ca-trust/source/anchors/enclave-external-registry.crt \
+             -nt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem ]; then
+          update-ca-trust && echo updated
+        fi
+      register: r_update_ca_trust
+      changed_when: "'updated' in r_update_ca_trust.stdout"
 
     - name: Install the Landing Zone redirection drop-in
       ansible.builtin.copy:
