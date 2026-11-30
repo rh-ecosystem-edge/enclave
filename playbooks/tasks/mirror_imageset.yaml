@@ -1,0 +1,83 @@
+---
+# Run oc-mirror once for one imageset, with Ansible-level retries and a log per invocation.
+#
+# Required variables:
+#   mirror_imageset_config        path of the ImageSetConfiguration
+#   mirror_imageset_workspace     oc-mirror workspace directory
+#   mirror_imageset_destination   destination, e.g. docker://host:port[/prefix]
+#   mirror_imageset_authfile      authfile for source and destination
+# Optional variables:
+#   mirror_imageset_src_tls_verify   verify source TLS (default: true)
+#   mirror_imageset_dest_tls_verify  verify destination TLS (default: true)
+#   mirror_imageset_log_name         log file name prefix (default: oc-mirror)
+#   mirror_imageset_extra_args       extra oc-mirror arguments (default: [])
+#   mirror_imageset_registries_conf  per-run registries.conf (CONTAINERS_REGISTRIES_CONF)
+#   mirror_imageset_dry_run          run with --dry-run (default: mirror_dry_run)
+#   mirror_imageset_description      what is mirrored, for error messages
+#
+# Registers r_oc_mirror.
+
+- name: Ensure oc-mirror log directory exists
+  ansible.builtin.file:
+    path: "{{ workingDir }}/logs/"
+    state: directory
+
+- name: Set oc-mirror log path
+  ansible.builtin.set_fact:
+    _oc_mirror_log: >-
+      {{ workingDir }}/logs/{{ mirror_imageset_log_name | default('oc-mirror') }}.progress.{{ lookup('pipe', 'date +%s') }}.log
+    _oc_mirror_dry_run: "{{ mirror_imageset_dry_run | default(mirror_dry_run | default(false)) | bool }}"
+
+- name: Show oc-mirror log path
+  ansible.builtin.debug:
+    msg: "oc-mirror log file: {{ _oc_mirror_log }}"
+
+- name: Start oc-mirror process
+  block:
+    - name: Run oc-mirror
+      ansible.builtin.shell: |
+        echo "===== oc-mirror attempt started at $(date -Is) =====" >> {{ _oc_mirror_log }}
+        {{ workingDir }}/bin/oc-mirror --v2 \
+          {{ '--dry-run' if _oc_mirror_dry_run else '' }} \
+          --log-level {{ ocMirrorLogLevel }} \
+          --authfile {{ mirror_imageset_authfile }} \
+          {{ mirror_imageset_extra_args | default([]) | join(' ') }} \
+          --remove-signatures=false \
+          --src-tls-verify={{ mirror_imageset_src_tls_verify | default(true) | bool | lower }} \
+          --dest-tls-verify={{ mirror_imageset_dest_tls_verify | default(true) | bool | lower }} \
+          -c {{ mirror_imageset_config }} \
+          --workspace file://{{ mirror_imageset_workspace }} \
+          --parallel-images {{ ocMirrorParallelImages }} \
+          --parallel-layers {{ ocMirrorParallelLayers }} \
+          --retry-times {{ ocMirrorRetryTimes }} \
+          --retry-delay {{ ocMirrorRetryDelay }} \
+          {{ mirror_imageset_destination }} \
+          >> {{ _oc_mirror_log }} 2>&1
+      environment: >-
+        {{ {'CONTAINERS_REGISTRIES_CONF': mirror_imageset_registries_conf}
+           if mirror_imageset_registries_conf | default('') | length > 0 else {} }}
+      retries: "{{ 1 if _oc_mirror_dry_run else ocMirrorAnsibleRetries }}"
+      delay: "{{ 0 if _oc_mirror_dry_run else ocMirrorAnsibleDelay }}"
+      register: r_oc_mirror
+      until: r_oc_mirror is success
+
+  rescue:
+    - name: Read oc-mirror log tail
+      ansible.builtin.command:
+        argv:
+          - tail
+          - -n
+          - "10"
+          - "{{ _oc_mirror_log }}"
+      register: _oc_mirror_tail
+      changed_when: false
+      failed_when: false
+
+    - name: oc-mirror failed
+      ansible.builtin.fail:
+        msg: |-
+          oc-mirror {{ mirror_imageset_description | default('to mirror registry') }} failed after {{ r_oc_mirror.attempts }} attempts.
+
+          {{ _oc_mirror_tail.stdout | default('Unable to read oc-mirror log tail.') }}
+
+          Full log: {{ _oc_mirror_log }}

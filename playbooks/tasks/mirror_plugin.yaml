@@ -401,10 +401,18 @@
     - storage_plugin | default('') == 'lvms'
     - _plugin_hub_rollout | bool
 
+- name: Materialize cluster resources
+  ansible.builtin.include_tasks:
+    file: materialize_cluster_resources.yaml
+  when:
+    - _plugin_hub_mirror_sets | bool
+    - r_plugin_mirror is defined
+    - r_plugin_mirror is success
+
 - name: Apply LZ mirror manifests to cluster
   ansible.builtin.shell: |
     {{ workingDir }}/bin/oc apply \
-      -f {{ lz_cluster_resources_dir }}/ \
+      -f {{ workingDir }}/config/cluster-resources/ \
       --server-side --force-conflicts
   environment:
     KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"

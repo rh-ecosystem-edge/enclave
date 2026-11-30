@@ -166,10 +166,15 @@
           maxPods: {{ masterMaxPods }}
     mode: '0644'
 
+- name: Materialize cluster resources
+  when: disconnected | default(true) | bool
+  ansible.builtin.include_tasks:
+    file: materialize_cluster_resources.yaml
+
 - name: Find custom manifests from mirror registry
   when: disconnected | default(true) | bool
   ansible.builtin.find:
-    paths: "{{ workingDir }}/config/oc-mirror-workspace/working-dir/cluster-resources/"
+    paths: "{{ workingDir }}/config/cluster-resources/"
     patterns:
       - "idms-oc-mirror.yaml"
       - "itms-oc-mirror.yaml"

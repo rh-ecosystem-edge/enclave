@@ -1,0 +1,41 @@
+---
+# Fill {{ workingDir }}/config/cluster-resources/, the only directory the cluster consumers read
+# (ABI manifests at bootstrap, sync and plugin applies), rebuilt from scratch on every run.
+#
+# LZ mode: copy of the oc-mirror workspace cluster-resources files (top level only, the same files
+# `oc apply -f <dir>` would pick up).
+
+- name: Set cluster resources directories
+  ansible.builtin.set_fact:
+    cluster_resources_dir: "{{ workingDir }}/config/cluster-resources"
+    _lz_workspace_cluster_resources_dir: "{{ workingDir }}/config/oc-mirror-workspace/working-dir/cluster-resources"
+
+- name: Remove the previous cluster resources directory
+  ansible.builtin.file:
+    path: "{{ cluster_resources_dir }}"
+    state: absent
+
+- name: Create the cluster resources directory
+  ansible.builtin.file:
+    path: "{{ cluster_resources_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Find the cluster resources in the LZ oc-mirror workspace
+  ansible.builtin.find:
+    paths: "{{ _lz_workspace_cluster_resources_dir }}"
+    file_type: file
+    recurse: false
+  register: r_lz_cluster_resources
+  when: mirror_mode == 'lz'
+
+- name: Copy the LZ oc-mirror workspace cluster resources
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ cluster_resources_dir }}/{{ item.path | basename }}"
+    remote_src: true
+    mode: "0640"
+  loop: "{{ r_lz_cluster_resources.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: mirror_mode == 'lz'
