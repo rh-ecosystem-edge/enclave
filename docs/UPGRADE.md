@@ -15,6 +15,7 @@ The tarball contains all version definitions in `defaults/*.yaml` files and is t
 
 Upgrading to a new Enclave release follows this sequence:
 
+1. **Sync/Mirror current content** - Run sync process to download and mirror operator images from current channels in case they're needed as intermediate steps for the upgrade process.
 1. **Deploy new Enclave tarball** - Extract new release to Landing Zone, preserving your `config/*.yaml` customizations
 1. **Sync/Mirror new content** - Run sync process to download and mirror new OpenShift and operator images to local registry (disconnected mode)
 1. **Upgrade Landing Zone components** - Update components to the versions specified in the new tarball (includes Metal3 stack)
@@ -39,13 +40,17 @@ Each Enclave tarball release includes:
 
 ### Upgrade Steps
 
-1. **Obtain new tarball** - Download the new Enclave release tarball
-2. **Backup configurations** - Save your `config/*.yaml` files (these contain your site-specific settings)
-3. **Extract tarball** - Deploy to Landing Zone, replacing automation and defaults
-4. **Restore configurations** - Copy your `config/*.yaml` files back (or merge if needed)
-5. **Validate configuration** - Ensure your configs are compatible with new release
-6. **Sync content** - Run sync process to mirror new versions (disconnected mode)
+1. **Sync current release contents**
 
+    ```sh
+    ./sync.sh
+    ```
+1. **Obtain new tarball** - Download the new Enclave release tarball
+1. **Backup configurations** - Save your `config/*.yaml` files (these contain your site-specific settings)
+1. **Extract tarball** - Deploy to Landing Zone, replacing automation and defaults
+1. **Restore configurations** - Copy your `config/*.yaml` files back (or merge if needed)
+1. **Validate configuration** - Ensure your configs are compatible with new release
+1. **Sync content** - Run sync process to mirror new versions (disconnected mode)
     Before running `./sync.sh`, ensure `defaultDNS` in `config/global.yaml` matches
     one of the detected Landing Zone DNS addresses (`/etc/resolv.conf` nameserver
     entries, or `resolvectl status` **Current DNS Server** entries when using the
@@ -55,13 +60,11 @@ Each Enclave tarball release includes:
     ```sh
     ./sync.sh
     ```
-
-7. **Execute upgrade script** - Run the upgrade automation to apply configuration migrations, upgrade Landing Zone components (Metal3 stack), then upgrade operators and the management cluster to the versions pinned in the tarball.
+1. **Execute upgrade script** - Run the upgrade automation to apply configuration migrations, upgrade Landing Zone components (Metal3 stack), then upgrade operators and the management cluster to the versions pinned in the tarball.
 
     ```sh
     ./upgrade.sh
     ```
-
     **Metal3 Upgrade Phase**: Upgrades Ironic and Baremetal Operator in persistent mode (`metal3_persistent: true`) to match the management cluster OpenShift version. For intermediate version requirements, use the migration system.
 
     **Management Cluster Upgrade Phase**: For a minor version upgrade (for example 4.20 → 4.21), `enclave reconcile mgmt-cluster-version` first checks that ClusterVersion doesn't report `Upgradeable=False`. Administrator acknowledgments in the `admin-acks` ConfigMap must be given beforehand. It then switches the update channel to the target minor, keeping the current prefix (`stable-4.20` → `stable-4.21`); the channel must be offered for the current release. With `--dry-run`, the channel switch is only logged, and whether the target version is offered isn't checked until the channel is actually switched. If the target version isn't offered, the error shows the cluster's update upstream, channel and `RetrievedUpdates` status.
