@@ -10,6 +10,11 @@ def validate_operator_settings(
 ) -> None:
     """Validate supplied fields, retaining optional channels and partial overrides."""
     if version is not None:
+        if re.search(r"[\s\x00-\x1f\x7f-\x9f]", version) is not None:
+            raise ValueError(
+                f"Invalid operator version {version!r}: "
+                "whitespace and control characters are not allowed"
+            )
         try:
             semver_key(version.replace("+", "-"))
         except ValueError as exc:

@@ -736,6 +736,7 @@ def test_reconcile_replaces_plus_in_version(mocker: MockerFixture) -> None:
         "4.21.0-202610241344",
         "4.20.1-rc.1.10",
         "4.20.1-rc10",
+        "1.2.3-RC.1",
         "1.2.3+build.4",
         "1.2",
         "01.2.3",
@@ -769,6 +770,34 @@ def test_reconcile_invalid_settings_before_oc(
     with pytest.raises(ValueError, match="Invalid operator"):
         reconcile(version, "test-ns", ["test"], dry_run=False, channel=channel)
     external.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "2.17.4\n",
+        " 2.17.4",
+        "2.17.4-rc. 1",
+        "2.17.4+build\t1",
+        "2.17.4-rc\x00",
+        "2.17.4-rc\x7f",
+        "2.17.4-rc\x9f",
+        "2.17.4\u00a0",
+    ],
+)
+def test_reconcile_version_whitespace_or_control_before_oc(
+    mocker: MockerFixture, oc_result: OcResultFactory, version: str
+) -> None:
+    """Reject forbidden characters before reads, writes or exact CSV waits."""
+    external = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        return_value=oc_result(stdout=_plans()),
+    )
+    wait = mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    with pytest.raises(ValueError, match="Invalid operator version"):
+        reconcile(version, "test-ns", ["test"], dry_run=False)
+    external.assert_not_called()
+    wait.assert_not_called()
 
 
 def test_reconcile_multiple_csv_names(mocker: MockerFixture) -> None:
