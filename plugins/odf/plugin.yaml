@@ -24,7 +24,7 @@ operators:
   - name: odf-operator
     version: 4.21.15-rhodf
     channel: stable-4.21
-    init_version: 4.21.15-rhodf
+    init_version: 4.21.0-rhodf
     namespace: openshift-storage
     csvMirror: true
     csvNames:
