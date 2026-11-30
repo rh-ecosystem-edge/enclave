@@ -17,6 +17,7 @@ from pytest_mock import MockerFixture
 from enclave.operator_config import OperatorConfigError, load_operators
 from enclave.reconcile.cli import cli, package_data_path
 from enclave.tools.cli import cli as tools_cli
+from enclave.utils import semver_key
 
 
 @pytest.fixture(scope="module")
@@ -794,6 +795,13 @@ def test_dangling_override_symlink_fails(
     [
         (None, True),
         ("operators: []", True),
+        pytest.param(
+            (
+                Path(__file__).resolve().parents[2] / "config/operators.example.yaml"
+            ).read_text(),
+            True,
+            id="shipped-example",
+        ),
         (
             "operators: [{name: quay-operator, version: 99.0.0}, {name: multicluster-engine, channel: fast-test}]",
             True,
@@ -942,6 +950,9 @@ def test_ansible_install_and_mirror_consumers(
                 "maxVersion": operator["version"],
             }
         ]
+        assert semver_key(package["channels"][0]["minVersion"]) <= semver_key(
+            package["channels"][0]["maxVersion"]
+        )
     assert catalogs[1]["packages"][0]["name"] == plugin_operators[0]["name"]
     assert (
         catalogs[1]["packages"][0]["channels"][0]["maxVersion"]
