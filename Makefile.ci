@@ -19,7 +19,7 @@ include Makefile
 
 .PHONY: validate validate-shell validate-yaml validate-json-schema validate-ansible \
         validate-tags validate-templates validate-mirror validate-makefile validate-plugins \
-        validate-migrations validate-python validate-osac-values \
+        validate-migrations validate-python validate-osac-values test-external-registry \
         build-ci-image push-ci-image test-ci-image build-push-ci-image \
         deploy-cluster-setup deploy-cluster-validate deploy-cluster-acquire-hardware \
         deploy-cluster-write-migration-tasks deploy-cluster-plugins deploy-sno \
@@ -280,6 +280,9 @@ validate-plugins:
 
 validate-migrations:
 	@./ci/verification/validate.sh migrations
+
+test-external-registry:
+	@./ci/verification/test_external_registry.sh
 
 validate-python:
 	@./ci/verification/validate.sh python
