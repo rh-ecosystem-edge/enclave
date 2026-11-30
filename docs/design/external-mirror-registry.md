@@ -165,7 +165,9 @@ New optional config (schema-validated):
 - CA bundle used to trust the external registry (no `tls-verify=false`)
 
 The installation never holds credentials that can write to the external registry. Push credentials
-belong to `external-registry.sh build` only and are not part of an installation's config.
+belong to `external-registry.sh build` only and are not part of an installation's config. The
+pull-only credentials go where LZ mode puts the LZ mirror credentials: merged into the LZ pull
+secret file (`pullSecretPath`) and into the cluster pull secret.
 
 When an external registry is configured it is an **external, runtime dependency**:
 
@@ -214,12 +216,15 @@ changes that unit's key only.
 |---|---|---|
 | `ocp-<version>` | one OpenShift release payload (+ graph data) | one `openshift_versions` entry (`defaults/platforms.yaml`, config) as a `platform.channels` entry with `minVersion` = `maxVersion` |
 | `catalog-core` | core operators from `redhat-operator-index` | catalog `rh_operator_catalog:rh_operator_catalog_version` (`defaults/catalogs.yaml`); packages, channels and version ranges from `operators` (`defaults/operators.yaml`), incl. `csvNames` and `extraMirrorPackages` |
-| `catalog-<plugin>` | operators of one plugin from its intermediate index `redhat-operator-index-<plugin>` / `mirror-certified-operators-<plugin>` | `operators` and `catalog` of `plugins/<plugin>/plugin.yaml` |
+| `catalog-<plugin>` | operators of one plugin, selected from `redhat-operator-index` (or the certified index) and published as `redhat-operator-index-<plugin>` / `mirror-certified-operators-<plugin>` | `operators` and `catalog` of `plugins/<plugin>/plugin.yaml` |
 | `images-core` | core `additionalImages` / `blockedImages` (ubi, argocd, vault) | hardcoded in `templates/imagesetconfiguration.yaml.j2` |
 | `images-<plugin>` | plugin `additionalImages` incl. Helm-extracted images | `additionalImages` / `blockedImages` of `plugins/<plugin>/plugin.yaml` plus `helm_extract_images.yaml` |
 
 The plugin catalog target name is the same whether the plugin is enabled at bootstrap or deployed
-with `make deploy-plugin`, so a plugin unit means the same thing in both paths.
+with `make deploy-plugin`, so a plugin unit means the same thing in both paths. A per-unit build
+reads the upstream index directly, with `targetCatalog: redhat/redhat-operator-index-<plugin>`: the
+intermediate copy of the full index that phase 02 makes today is only needed by its combined run
+(see [Differences from LZ mode](#differences-from-lz-mode)).
 
 OCP releases are keyed per release, not per channel range: bootstrap (`fresh=true`) mirrors only
 the default version while `sync.sh` (`fresh=false`) mirrors the `openshift_versions` range, so the
@@ -658,8 +663,15 @@ every `sync.sh` (`quay-disconnected` in `06-day2.yaml`), and for plugins deploye
 source. Quay Enterprise is a write target; the external registry stays read only.
 
 - Source catalogs and the upstream→mirror mapping point to the external registry endpoint/prefix.
-- The imageset is the resolved imageset of each unit's selected metadata (see
-  [Validation procedure](#validation-procedure)).
+- For catalog and image units, the imageset is the resolved imageset of each unit's selected
+  metadata (see [Validation procedure](#validation-procedure)).
+- OCP units are not mirrored with oc-mirror's platform section, which queries the Cincinnati graph
+  and reads the release from its source. They are copied by digest from the external registry: the
+  release image and the graph image (digests from the unit metadata) and every component image
+  (listed with `oc adm release info --idms-file`, as in validation), to the Quay Enterprise
+  repositories LZ mode uses (`openshift/release-images`, `openshift/release`,
+  `openshift/graph-image`). Enclave generates the matching `idms-release-0-internal` /
+  `itms-release-0-internal` objects, with the same names as in LZ mode.
 - The oc-mirror run uses a per-run registries.conf generated from the IDMS/ITMS stored in the
   external registry (see [Configuring the Landing Zone](#configuring-the-landing-zone)), and does
   not touch the persistent LZ redirection.
@@ -754,6 +766,8 @@ convergence milestone (see [Milestones](#milestones)), each row in its own ticke
 | Catalog references on the cluster | CatalogSources reference the catalog by tag | by the digest of the validated catalog, so a key republished by a later build reaches an installation only after its next `sync.sh` validates it (see [What a build writes](#what-a-build-writes)) | not needed: the installation is the only writer of its LZ mirror |
 | Catalog freshness | every `sync.sh` run re-resolves the tags and mirrors the latest upstream index into the LZ mirror | as fresh as the last `external-registry.sh build` of that key (see [Floating inputs](#floating-inputs)) | inherent: `sync.sh` does not write to an external registry |
 | IDMS/ITMS applied by `sync.sh` | `sync.sh` applies only CatalogSources and signatures from the oc-mirror workspace (`mirror_registry_cluster_resources.yaml`); the LZ mirror IDMS/ITMS reach the cluster only through the ABI manifests at install and `make deploy-plugin`. Repositories added later still work because `quay-disconnected`, also run by `sync.sh`, applies IDMS/ITMS mapping the same sources to Quay Enterprise, seeded from the LZ mirror | `sync.sh` also applies `idms-oc-mirror` / `itms-oc-mirror`, so the external registry mirrors every repository (see [Configuring the cluster](#configuring-the-cluster)) | apply them on sync too |
+| OCP content in Quay Enterprise | oc-mirror's platform section, which queries the Cincinnati graph at `api.openshift.com` and reads the release through the LZ mirror | copied by digest from the external registry, no Cincinnati (see [Mirroring to Quay Enterprise](#mirroring-to-quay-enterprise)) | optional |
+| Plugin catalog source | phase 02 copies the full upstream index into the LZ mirror as `redhat-operator-index-<plugin>` with skopeo, then filters it, so its combined run produces one CatalogSource per plugin | each per-unit build reads the upstream index directly with `targetCatalog: redhat/redhat-operator-index-<plugin>`; same CatalogSource names | comes with phase 02 per-unit runs |
 | oc-mirror runs | one combined run in phase 02, whose imageset bundles OCP (`platform`), core operators and all enabled plugins' catalogs (`catalog_operators` in `02-mirror.yaml`, plugin operators collected by `collect_core_plugin_operators.yaml`) and core images (so "core" is not a stable unit: enabling a plugin changes it); `make deploy-plugin` renders one imageset per plugin | one run per unit, for per-unit keys and metadata; internal, the cluster gets the same objects (see [Shared mirroring code](#shared-mirroring-code)) | port phase 02 to per-unit runs; no migration needed, since object names are the same |
 
 Not a difference: the bootstrap host cannot fail closed in either mode (see
@@ -970,6 +984,8 @@ misses for PRs that do not touch mirror inputs are a later milestone (see
    ([OSAC-7042](https://redhat.atlassian.net/browse/OSAC-7042)), images of enabled plugins
    ([OSAC-7046](https://redhat.atlassian.net/browse/OSAC-7046)), TLS verification, LZ
    redirection and generated registries.conf for Quay Enterprise mirroring (needs ISO extraction
-   after phase 02), IDMS/ITMS applied by `sync.sh`, and phase 02 per-unit runs.
+   after phase 02), IDMS/ITMS applied by `sync.sh`, phase 02 per-unit runs (which drop the
+   intermediate plugin index copy), and optionally OCP content in Quay Enterprise without
+   Cincinnati.
 1. **Strict CI misses**: fail PRs that miss the CI snapshot without touching mirror inputs, which
    signals a broken publishing pipeline, instead of building the external registry on the host.
