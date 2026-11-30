@@ -48,6 +48,16 @@
             mode: "0600"
           tags: always
 
+        # Bootstrap (fresh) records the mirror mode before any mirroring; later flows check it.
+        - name: Record or check the mirror mode
+          ansible.builtin.include_tasks:
+            file: tasks/mirror_mode.yaml
+            apply:
+              tags: always
+          vars:
+            mirror_mode_action: "{{ 'write' if fresh | default(true) | bool else 'check' }}"
+          tags: always
+
         - name: Download control binaries
           ansible.builtin.include_tasks:
             file: tasks/download_control_binaries.yaml

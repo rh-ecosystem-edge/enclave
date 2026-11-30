@@ -1,0 +1,84 @@
+---
+# Record or check the mirror mode (lz or external) and the external registry endpoint of the
+# installation in mirrorModeFilePath.
+#
+# Required variables:
+#   mirror_mode_action: write    record the mode if the file is missing (bootstrap)
+#                       check    require the file (sync, upgrade, deploy-plugin, mirror-plugin)
+#                       backfill write lz for installations that predate the file (migration)
+#
+# Every action fails when the file records a different mode or endpoint. A missing file is
+# accepted by check only in LZ mode while the migration that creates it has not been applied.
+
+- name: Set the expected mirror mode record
+  ansible.builtin.set_fact:
+    _mirror_mode_migration: 20261130120000_record_mirror_mode.yaml
+    _mirror_mode_expected:
+      mode: "{{ mirror_mode }}"
+      endpoint: "{{ mirror_endpoint if mirror_mode == 'external' else '' }}"
+
+- name: Stat the mirror mode file
+  ansible.builtin.stat:
+    path: "{{ mirrorModeFilePath }}"
+  register: r_mirror_mode_file
+
+- name: Read the mirror mode file
+  ansible.builtin.slurp:
+    src: "{{ mirrorModeFilePath }}"
+  register: r_mirror_mode_content
+  when: r_mirror_mode_file.stat.exists
+
+- name: Fail if the configured mirror mode differs from the recorded one
+  ansible.builtin.fail:
+    msg: >-
+      The installation was bootstrapped with mirror mode
+      {{ _recorded.mode }}{{ (' (' ~ _recorded.endpoint ~ ')') if _recorded.endpoint else '' }},
+      but the configuration sets {{ _mirror_mode_expected.mode
+      }}{{ (' (' ~ _mirror_mode_expected.endpoint ~ ')') if _mirror_mode_expected.endpoint else '' }}.
+      Changing the mirror mode or the external registry endpoint is not supported.
+  vars:
+    _recorded: "{{ r_mirror_mode_content.content | b64decode | from_json }}"
+  when:
+    - r_mirror_mode_file.stat.exists
+    - _recorded != _mirror_mode_expected
+
+- name: Check whether the mirror mode migration has been applied
+  ansible.builtin.slurp:
+    src: "{{ migrationTasksFilePath }}"
+  register: r_mirror_mode_migrations
+  failed_when: false
+  when:
+    - not r_mirror_mode_file.stat.exists
+    - mirror_mode_action == 'check'
+
+- name: Fail if the mirror mode file is missing
+  ansible.builtin.fail:
+    msg: >-
+      {{ mirrorModeFilePath }} is missing. It records the mirror mode the installation was
+      bootstrapped with; a rebuilt Landing Zone or a wiped workingDir loses it. Restore it from a
+      backup instead of guessing the mode.
+  vars:
+    _migration_applied: >-
+      {{ _mirror_mode_migration in (r_mirror_mode_migrations.content | default('') | b64decode).splitlines() }}
+  when:
+    - not r_mirror_mode_file.stat.exists
+    - (mirror_mode_action == 'check' and (mirror_mode == 'external' or _migration_applied | bool))
+      or (mirror_mode_action == 'backfill' and mirror_mode == 'external')
+
+- name: Ensure the mirror mode file directory exists
+  ansible.builtin.file:
+    path: "{{ mirrorModeFilePath | dirname }}"
+    state: directory
+    mode: "0700"
+  when:
+    - not r_mirror_mode_file.stat.exists
+    - mirror_mode_action in ['write', 'backfill']
+
+- name: Record the mirror mode
+  ansible.builtin.copy:
+    content: "{{ _mirror_mode_expected | to_json }}\n"
+    dest: "{{ mirrorModeFilePath }}"
+    mode: "0600"
+  when:
+    - not r_mirror_mode_file.stat.exists
+    - mirror_mode_action in ['write', 'backfill']

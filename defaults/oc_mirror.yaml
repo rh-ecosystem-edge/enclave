@@ -8,5 +8,4 @@ ocMirrorRetryDelay: 10s
 ocMirrorImageTimeout: 40m0s
 ocMirrorAnsibleRetries: 10
 ocMirrorAnsibleDelay: 10
-ocMirrorCacheAnsibleRetries: 5
 ocMirrorParallelLayersLocalStorage: 1

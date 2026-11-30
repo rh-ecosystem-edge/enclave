@@ -33,15 +33,41 @@ properties:
   pullSecretPath:
     "$ref": "#/definitions/nonEmptyString"
     description: Path to the pull secret JSON file
-  dc_cache_address:
+  mirrorModeFilePath:
     "$ref": "#/definitions/nonEmptyString"
-    description: Address of the disconnected cache registry
-  dc_cache_user:
-    "$ref": "#/definitions/nonEmptyString"
-    description: Username for the disconnected cache registry
-  dc_cache_password:
-    "$ref": "#/definitions/nonEmptyString"
-    description: Password for the disconnected cache registry
+    description: >-
+      Path to the state file on the Landing Zone host that records the mirror mode (lz or
+      external) and, in external registry mode, the registry endpoint of the installation.
+  externalRegistry:
+    type: object
+    description: >-
+      Customer-owned registry used instead of the Landing Zone mirror-registry (external registry
+      mode). Its content is built separately with external-registry.sh and is read-only for the
+      installation.
+    additionalProperties: false
+    properties:
+      endpoint:
+        type: string
+        pattern: "^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$"
+        description: Registry host and optional port (host[:port])
+      prefix:
+        type: string
+        pattern: "^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$"
+        description: Optional repository path prefix under which the enclave content is stored
+      username:
+        "$ref": "#/definitions/nonEmptyString"
+        description: Pull-only user for the external registry
+      password:
+        "$ref": "#/definitions/nonEmptyString"
+        description: Password of the pull-only user
+      caBundle:
+        "$ref": "#/definitions/nonEmptyString"
+        description: PEM CA bundle that signs the external registry certificate
+    required:
+      - endpoint
+      - username
+      - password
+      - caBundle
   clusterName:
     "$ref": "#/definitions/nonEmptyString"
   defaultDNS:

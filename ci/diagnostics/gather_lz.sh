@@ -140,6 +140,12 @@ if 'access_key' in data:
 if 'pullSecret' in data:
     data['pullSecret'] = 'REDACTED'
 
+# Redact external registry credentials
+if isinstance(data.get('externalRegistry'), dict):
+    for key in ('password', 'caBundle'):
+        if key in data['externalRegistry']:
+            data['externalRegistry'][key] = 'REDACTED'
+
 # Redact passwords in agent_hosts array
 if 'agent_hosts' in data and isinstance(data['agent_hosts'], list):
     for host in data['agent_hosts']:
@@ -171,6 +177,7 @@ PYTHON_SCRIPT
             -e 's/\(secret_key:\).*/\1 REDACTED/' \
             -e 's/\(access_key:\).*/\1 REDACTED/' \
             -e 's/\(auth:\).*/\1 REDACTED/' \
+            -e 's/\(password:\).*/\1 REDACTED/' \
             "${GLOBAL_VARS_FILE}" > "${COLLECTION_DIR}/config/global.yaml" 2>/dev/null || true
     fi
 
