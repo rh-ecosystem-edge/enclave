@@ -132,6 +132,12 @@ elif [ "$(getValue .disconnected 2>/dev/null)" = "false" ]; then
     is_disconnected=false
 fi
 
+# External registry mode: a customer-owned registry replaces the LZ mirror-registry
+uses_external_registry=false
+if [ "$is_disconnected" = true ] && [ "$(getValue .externalRegistry 2>/dev/null)" != "null" ]; then
+    uses_external_registry=true
+fi
+
 EXTRA_VARS=""
 if [ "$is_disconnected" = false ]; then
     # Use --extra-vars= with JSON to pass boolean false (not string "false")
@@ -200,6 +206,11 @@ step_download_content() {
     echo "Downloading Deps Content .. " | tee -a ${log}
     # Download control binaries (oc, helm, etc.) first - required by download-content tasks
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml $EXTRA_VARS --tags download-control-binaries
+    if [ "$uses_external_registry" = true ]; then
+        # Validate the external registry and redirect the LZ to it before any image is pulled
+        echo "Validating external registry .. " | tee -a ${log}
+        ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/02-mirror.yaml $EXTRA_VARS --tags mirror-registry
+    fi
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml $EXTRA_VARS --tags download-content
     step_done
 }
@@ -208,6 +219,8 @@ step_build_cache() {
     echo "Building local cache .. " | tee -a ${log}
     if [ "$is_disconnected" = false ]; then
         echo "Connected mode - skipping mirror registry setup" | tee -a ${log}
+    elif [ "$uses_external_registry" = true ]; then
+        echo "External registry mode - validated in the download-content step" | tee -a ${log}
     else
         ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/02-mirror.yaml $EXTRA_VARS --tags mirror-registry
     fi

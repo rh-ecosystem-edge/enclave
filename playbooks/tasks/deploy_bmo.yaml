@@ -2,9 +2,14 @@
 # Baremetal Operator deployment tasks - deploys BMO as a standalone container
 
 - name: Get baremetal-operator image from OpenShift release
+  vars:
+    _release_ref: >-
+      {{ ('quay.io/openshift-release-dev/ocp-release@' ~ external_registry_releases[mgmt_openshift_version])
+         if mirror_mode == 'external'
+         else ('quay.io/openshift-release-dev/ocp-release:' ~ mgmt_openshift_version ~ '-x86_64') }}
   ansible.builtin.command: >
-    {{ workingDir }}/bin/oc adm release info --registry-config={{ pullSecretPath }} --image-for baremetal-operator
-    quay.io/openshift-release-dev/ocp-release:{{ mgmt_openshift_version }}-x86_64
+    {{ workingDir }}/bin/oc adm release info --registry-config={{ pullSecretPath }} {{ release_idms_args }} --image-for baremetal-operator
+    {{ _release_ref }}
   register: r_baremetal_operator_image
   changed_when: false
 

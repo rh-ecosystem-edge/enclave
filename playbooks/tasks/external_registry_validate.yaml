@@ -3,7 +3,15 @@
 # every unit, metadata whose images are all present (see the design doc validation procedure).
 #
 # Requires external_registry_prepare.yaml and external_registry_render.yaml.
+# Optional variables:
+#   external_registry_selected_file  where to write the outcomes (default: selected.json)
 # Sets: external_registry_selected (list of outcomes with the extracted metadata directory)
+
+- name: Set the validation output file
+  ansible.builtin.set_fact:
+    _external_registry_selected_file: >-
+      {{ external_registry_selected_file | default(external_registry_dir ~ '/selected.json') }}
+
 
 - name: Validate the external registry
   ansible.builtin.command:
@@ -24,7 +32,7 @@
       - --work-dir
       - "{{ external_registry_dir }}/metadata"
       - --output
-      - "{{ external_registry_dir }}/selected.json"
+      - "{{ _external_registry_selected_file }}"
       - --oc
       - "{{ workingDir }}/bin/oc"
       - --oc-mirror
@@ -50,4 +58,4 @@
 - name: Set the selected unit metadata
   ansible.builtin.set_fact:
     external_registry_selected: >-
-      {{ lookup('ansible.builtin.file', external_registry_dir ~ '/selected.json') | from_json }}
+      {{ lookup('ansible.builtin.file', _external_registry_selected_file) | from_json }}

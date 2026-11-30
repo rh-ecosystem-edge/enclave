@@ -38,6 +38,7 @@
           tags: mirror-registry
 
         - name: Collect plugin operators for imageset
+          when: mirror_mode == 'lz'
           ansible.builtin.include_tasks:
             file: tasks/collect_core_plugin_operators.yaml
             apply:
@@ -49,11 +50,13 @@
             - mirror-plugins
 
         - name: Combine core operators with core plugin operators
+          when: mirror_mode == 'lz'
           set_fact:
             catalog_operators: "{{ {'core': {'operators': operators, 'catalog': 'redhat'}} | combine(_core_plugin_operators | default({})) }}"
           tags: mirror-registry
 
         - name: Display catalog operators to mirror
+          when: mirror_mode == 'lz'
           ansible.builtin.debug:
             msg: "operators: {{ item.value.operators | default([]) | map(attribute='name') | list }}"
           loop: "{{ catalog_operators | dict2items }}"
@@ -62,8 +65,17 @@
           tags: mirror-registry
 
         - name: Include tasks for mirror-registry
+          when: mirror_mode == 'lz'
           ansible.builtin.include_tasks:
             file: tasks/mirror_registry.yaml
+            apply:
+              tags: mirror-registry
+          tags: mirror-registry
+
+        - name: Consume the external registry
+          when: mirror_mode == 'external'
+          ansible.builtin.include_tasks:
+            file: tasks/external_registry_consume.yaml
             apply:
               tags: mirror-registry
           tags: mirror-registry

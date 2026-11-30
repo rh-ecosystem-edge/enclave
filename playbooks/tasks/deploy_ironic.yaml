@@ -2,9 +2,14 @@
 # Ironic deployment tasks - deploys Ironic and HTTP server in a pod
 
 - name: Get ironic image from OpenShift release
+  vars:
+    _release_ref: >-
+      {{ ('quay.io/openshift-release-dev/ocp-release@' ~ external_registry_releases[mgmt_openshift_version])
+         if mirror_mode == 'external'
+         else ('quay.io/openshift-release-dev/ocp-release:' ~ mgmt_openshift_version ~ '-x86_64') }}
   ansible.builtin.command: >
-    {{ workingDir }}/bin/oc adm release info --registry-config={{ pullSecretPath }} --image-for ironic
-    quay.io/openshift-release-dev/ocp-release:{{ mgmt_openshift_version }}-x86_64
+    {{ workingDir }}/bin/oc adm release info --registry-config={{ pullSecretPath }} {{ release_idms_args }} --image-for ironic
+    {{ _release_ref }}
   register: r_ironic_image
   changed_when: false
 

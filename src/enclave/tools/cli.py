@@ -37,6 +37,12 @@ from enclave.tools.mirror_units import (
     render_units,
 )
 from enclave.tools.node_image_digests import main as collect_node_image_digests_main
+from enclave.tools.quay_mirror import (
+    QuayMirrorError,
+    internal_imageset,
+    release_copies,
+    release_mirror_sets,
+)
 from enclave.tools.quay_registry_ca import main as quay_registry_ca_main
 from enclave.tools.system_ca import find_system_ca_for_chain
 from enclave.tools.unit_metadata import UnitMetadataError, pack
@@ -632,6 +638,96 @@ def validate_units_command(
         sys.exit(1)
 
 
+@cli.command("quay-imageset", no_args_is_help=True)
+@click.option(
+    "--selected",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Output of `enclave tools validate-units --output`.",
+)
+@click.option("--endpoint", required=True, help="External registry host:port[/prefix].")
+@click.option(
+    "--output",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="ImageSetConfiguration to write.",
+)
+@click.option("--unit", "units", multiple=True, help="Only these units (repeatable).")
+def quay_imageset(
+    selected: Path, endpoint: str, output: Path, units: tuple[str, ...]
+) -> None:
+    """Write the imageset mirroring the selected catalog and image units to Quay."""
+    try:
+        imageset = internal_imageset(selected, endpoint, list(units) or None)
+    except (QuayMirrorError, UnitMetadataError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    output.write_text(yaml.safe_dump(imageset, sort_keys=False), encoding="utf-8")
+    click.echo(f"[OK] wrote {output}")
+
+
+@cli.command("quay-release-copies", no_args_is_help=True)
+@click.option(
+    "--selected",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Output of `enclave tools validate-units --output`.",
+)
+@click.option("--endpoint", required=True, help="External registry host:port[/prefix].")
+@click.option("--quay", required=True, help="Quay Enterprise registry hostname.")
+@click.option(
+    "--work-dir",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Directory for temporary files.",
+)
+@click.option(
+    "--output",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="File to write 'SOURCE DESTINATION' copy lines to.",
+)
+@click.option(
+    "--mirror-sets-dir",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Directory whose idms-oc-mirror.yaml / itms-oc-mirror.yaml get the release mirror sets.",
+)
+def quay_release_copies(
+    selected: Path,
+    endpoint: str,
+    quay: str,
+    work_dir: Path,
+    output: Path,
+    mirror_sets_dir: Path,
+) -> None:
+    """List the OCP content to copy to Quay and add the release mirror sets."""
+    try:
+        copies = release_copies(selected, endpoint, quay, work_dir)
+    except (QuayMirrorError, UnitMetadataError, ImagePresenceError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    output.write_text(
+        "".join(f"{src} {dst}\n" for src, dst in copies), encoding="utf-8"
+    )
+    if copies:
+        mirror_sets_dir.mkdir(parents=True, exist_ok=True)
+        for kind, doc in release_mirror_sets(quay).items():
+            path = mirror_sets_dir / f"{kind}-oc-mirror.yaml"
+            docs = (
+                [
+                    d
+                    for d in yaml.safe_load_all(path.read_text(encoding="utf-8"))
+                    if isinstance(d, dict)
+                    and d["metadata"]["name"] != doc["metadata"]["name"]
+                ]
+                if path.is_file()
+                else []
+            )
+            path.write_text(
+                yaml.safe_dump_all([*docs, doc], sort_keys=False), encoding="utf-8"
+            )
+    click.echo(f"[OK] {len(copies)} copies written to {output}")
+
+
 check_certificate_chains.no_kubeconfig = True  # type: ignore[attr-defined]
 get_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
 check_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
@@ -642,6 +738,8 @@ materialize_cluster_resources.no_kubeconfig = True  # type: ignore[attr-defined]
 mirror_registries_conf.no_kubeconfig = True  # type: ignore[attr-defined]
 unit_metadata_pack.no_kubeconfig = True  # type: ignore[attr-defined]
 validate_units_command.no_kubeconfig = True  # type: ignore[attr-defined]
+quay_imageset.no_kubeconfig = True  # type: ignore[attr-defined]
+quay_release_copies.no_kubeconfig = True  # type: ignore[attr-defined]
 
 if __name__ == "__main__":
     cli()

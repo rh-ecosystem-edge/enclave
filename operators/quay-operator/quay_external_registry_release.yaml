@@ -1,0 +1,36 @@
+---
+# External registry mode: copy the selected OCP units (release image, component images and graph
+# image) by digest from the external registry to the Quay Enterprise repositories LZ mode uses,
+# and add the release IDMS/ITMS to the Quay workspace cluster resources, so
+# quay_disconnected_mirrors.yaml renames and applies them like the oc-mirror ones. No Cincinnati
+# access is needed.
+
+- name: List the OCP content to copy to Quay Enterprise
+  ansible.builtin.command:
+    argv:
+      - enclave
+      - tools
+      - quay-release-copies
+      - --selected
+      - "{{ workingDir }}/external-registry/selected.json"
+      - --endpoint
+      - "{{ mirror_endpoint }}"
+      - --quay
+      - "registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }}"
+      - --work-dir
+      - "{{ workingDir }}/external-registry/quay-release"
+      - --output
+      - "{{ workingDir }}/external-registry/quay-release-copies.txt"
+      - --mirror-sets-dir
+      - "{{ workingDir }}/config/oc-mirror-workspace-quay/working-dir/cluster-resources"
+  changed_when: true
+
+- name: Copy the OCP content to Quay Enterprise
+  ansible.builtin.shell: |
+    set -o pipefail
+    xargs -a {{ workingDir }}/external-registry/quay-release-copies.txt -P {{ ocMirrorParallelImages }} -L 1 \
+      sh -c 'skopeo copy --all --retry-times {{ ocMirrorRetryTimes }} \
+        --authfile {{ workingDir }}/config/pull-secret.quay.json \
+        --src-cert-dir {{ workingDir }}/external-registry/certs --dest-tls-verify=false \
+        "docker://$0" "docker://$1"'
+  changed_when: true

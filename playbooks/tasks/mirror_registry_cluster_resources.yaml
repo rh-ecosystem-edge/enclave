@@ -28,6 +28,37 @@
   register: r_catalog_apply
   changed_when: "'configured' in r_catalog_apply.stdout or 'created' in r_catalog_apply.stdout"
 
+# External registry mode applies the units' IDMS/ITMS on every sync, so the external registry
+# is a mirror for every repository the config needs (materialized with the entries already on
+# the cluster kept).
+- name: Find the materialized mirror sets
+  ansible.builtin.find:
+    paths: "{{ workingDir }}/config/cluster-resources/"
+    patterns:
+      - "idms-*.yaml"
+      - "itms-*.yaml"
+    recurse: false
+  register: r_mirror_set_manifests
+  when: mirror_mode == 'external'
+
+- name: Apply the mirror sets to the cluster
+  ansible.builtin.command:
+    argv:
+      - "{{ workingDir }}/bin/oc"
+      - apply
+      - --server-side
+      - --force-conflicts
+      - -f
+      - "{{ item }}"
+  loop: "{{ r_mirror_set_manifests.files | default([]) | map(attribute='path') | list }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  register: r_mirror_set_apply
+  changed_when: "'configured' in r_mirror_set_apply.stdout or 'created' in r_mirror_set_apply.stdout"
+  when: mirror_mode == 'external'
+
 - name: Wait for catalog sources to be ready
   kubernetes.core.k8s_info:
     api_version: operators.coreos.com/v1alpha1

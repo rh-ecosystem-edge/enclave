@@ -16,6 +16,8 @@ core_additional_images:
   - registry.connect.redhat.com/hashicorp/vault-enterprise:1.20.4-ent-ubi
   - registry.connect.redhat.com/hashicorp/vault-k8s:1.7.0-ubi
   - registry.connect.redhat.com/hashicorp/vault:1.20.4-ubi
+  # Used on the LZ to embed the installation gate into the agent ISO.
+  - quay.io/coreos/coreos-installer:release
 core_blocked_images:
   - registry.redhat.io/quay/quay-builder-qemu-rhcos-rhel8
   - registry.redhat.io/quay/quay-builder-rhel8

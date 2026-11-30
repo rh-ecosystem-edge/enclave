@@ -7,31 +7,74 @@
     file: "../../playbooks/tasks/collect_plugin_registries.yaml"
 
 - name: Copy imagesetconfiguration to imagesetconfiguration.internal.yaml
+  when: mirror_mode == 'lz'
   ansible.builtin.copy:
     src: "{{ workingDir }}/config/imagesetconfiguration.yaml"
     dest: "{{ workingDir }}/config/imagesetconfiguration.internal.yaml"
 
 - name: Replace redhat-operator-index with internal mirror
+  when: mirror_mode == 'lz'
   ansible.builtin.replace:
     path: "{{ workingDir }}/config/imagesetconfiguration.internal.yaml"
     regexp: 'catalog: {{ quayHostname }}:8443/redhat/redhat-operator-index'
     replace: "catalog: {{ quayHostname }}:8443/redhat/{{ mirror_rh_operator_catalog }}"
 
 - name: Replace certified-operator-index with internal mirror
+  when: mirror_mode == 'lz'
   ansible.builtin.replace:
     path: "{{ workingDir }}/config/imagesetconfiguration.internal.yaml"
     regexp: 'catalog: {{ quayHostname }}:8443/redhat/certified-operator-index'
     replace: "catalog: {{ quayHostname }}:8443/redhat/{{ mirror_certified_rh_operator_catalog }}"
 
 - name: Ensure .config/containers/ exists
+  when: mirror_mode == 'lz'
   ansible.builtin.file:
     path: "{{ lookup('env','HOME') }}/.config/containers/"
     state: directory
 
 - name: Generate registries.conf for the oc-mirror process
+  when: mirror_mode == 'lz'
   ansible.builtin.template:
     src: "../../templates/registries.conf.j2"
     dest: "{{ lookup('env','HOME') }}/.config/containers/registries.conf"
+
+# External registry mode: mirror the selected catalog and image units from the external registry
+# (catalogs by their validated digest), resolving image sources through a per-run, fail-closed
+# registries.conf instead of the user-level file. OCP units are copied by digest in
+# quay_disconnected_finish.yaml.
+- name: Prepare the Quay Enterprise mirror from the external registry
+  when: mirror_mode == 'external'
+  block:
+    - name: Write the Quay Enterprise imageset from the selected units
+      ansible.builtin.command:
+        argv:
+          - enclave
+          - tools
+          - quay-imageset
+          - --selected
+          - "{{ workingDir }}/external-registry/selected.json"
+          - --endpoint
+          - "{{ mirror_endpoint }}"
+          - --output
+          - "{{ workingDir }}/config/imagesetconfiguration.internal.yaml"
+      changed_when: true
+
+    - name: Find the materialized mirror sets for the Quay Enterprise mirror
+      ansible.builtin.find:
+        paths: "{{ workingDir }}/config/cluster-resources"
+        patterns:
+          - "idms-oc-mirror*.yaml"
+          - "itms-oc-mirror*.yaml"
+      register: r_quay_mirror_sets
+
+    - name: Write the per-run registries.conf for the Quay Enterprise mirror
+      ansible.builtin.command:
+        argv: >-
+          {{ ['enclave', 'tools', 'mirror-registries-conf',
+              '--output', workingDir ~ '/external-registry/registries-quay.conf']
+             + (r_quay_mirror_sets.files | map(attribute='path') | sort
+                | map('regex_replace', '^', '--mirror-set=') | list) }}
+      changed_when: true
 
 - name: Ensure oc-mirror log directory exists
   ansible.builtin.file:
@@ -61,7 +104,7 @@
       --workspace file://{{ workingDir }}/config/oc-mirror-workspace-quay \
       docker://registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }} \
       --dest-tls-verify=false \
-      --src-tls-verify=false \
+      --src-tls-verify={{ (mirror_mode == 'external') | lower }} \
       --parallel-images {{ ocMirrorParallelImages }} \
       --parallel-layers {{ ocMirrorParallelLayersLocalStorage if quayBackend == 'LocalStorage' else ocMirrorParallelLayers }} \
       --retry-times {{ ocMirrorRetryTimes }} \
@@ -77,6 +120,9 @@
       _retry=$((_retry+1))
       sleep $_delay
     done
+  environment: >-
+    {{ {'CONTAINERS_REGISTRIES_CONF': workingDir ~ '/external-registry/registries-quay.conf'}
+       if mirror_mode == 'external' else {} }}
   register: r_oc_mirror_quay
   # Async run
   async: 14400 # 4 hours timeout
