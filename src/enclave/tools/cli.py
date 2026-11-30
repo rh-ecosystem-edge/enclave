@@ -40,6 +40,12 @@ from enclave.tools.node_image_digests import main as collect_node_image_digests_
 from enclave.tools.quay_registry_ca import main as quay_registry_ca_main
 from enclave.tools.system_ca import find_system_ca_for_chain
 from enclave.tools.unit_metadata import UnitMetadataError, pack
+from enclave.tools.validate_units import (
+    Registry,
+    Runner,
+    ValidateUnitsError,
+    validate_units,
+)
 from enclave.utils import KubeconfigGroup, find_plugin_descriptor, package_data_path
 
 logger = logging.getLogger(__name__)
@@ -532,6 +538,100 @@ def unit_metadata_pack(
     click.echo(digest)
 
 
+@cli.command("validate-units", no_args_is_help=True)
+@click.option(
+    "--units",
+    "units_path",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Output of `enclave tools mirror-units`.",
+)
+@click.option("--endpoint", required=True, help="External registry host:port[/prefix].")
+@click.option(
+    "--authfile", required=True, help="Pull authfile for the external registry."
+)
+@click.option(
+    "--cert-dir", default=None, help="Directory with the registry CA (ca.crt)."
+)
+@click.option(
+    "--ca-bundle", default=None, help="CA bundle file for oc (SSL_CERT_FILE)."
+)
+@click.option(
+    "--work-dir",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Directory for extracted metadata and temporary files.",
+)
+@click.option(
+    "--output",
+    default=None,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write the outcomes as JSON here.",
+)
+@click.option("--oc", default="oc", show_default=True, help="oc binary.")
+@click.option(
+    "--oc-mirror", default="oc-mirror", show_default=True, help="oc-mirror binary."
+)
+@click.option("--skopeo", default="skopeo", show_default=True, help="skopeo binary.")
+@click.option(
+    "--parallel", default=8, show_default=True, help="Parallel presence checks."
+)
+def validate_units_command(
+    units_path: Path,
+    endpoint: str,
+    authfile: str,
+    cert_dir: str | None,
+    ca_bundle: str | None,
+    work_dir: Path,
+    output: Path | None,
+    oc: str,
+    oc_mirror: str,
+    skopeo: str,
+    parallel: int,
+) -> None:
+    """Select and validate the metadata of every unit in the external registry."""
+    try:
+        units = json.loads(units_path.read_text(encoding="utf-8"))["units"]
+    except (OSError, json.JSONDecodeError, KeyError) as exc:
+        raise click.ClickException(
+            f"cannot read units from {units_path}: {exc}"
+        ) from exc
+    registry = Registry(
+        endpoint=endpoint,
+        authfile=authfile,
+        cert_dir=cert_dir,
+        ca_bundle=ca_bundle,
+        skopeo=skopeo,
+        oc=oc,
+        oc_mirror=oc_mirror,
+        parallel=parallel,
+    )
+    work_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        outcomes = validate_units(Runner(registry), units, work_dir)
+    except ValidateUnitsError as exc:
+        raise click.ClickException(str(exc)) from exc
+    result = [outcome.to_dict() for outcome in outcomes]
+    if output is not None:
+        output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    for outcome in outcomes:
+        if outcome.ok:
+            exact = "exact key" if outcome.selected_key == outcome.key else "other key"
+            click.echo(f"[OK] {outcome.unit}: {outcome.selected_key} ({exact})")
+        else:
+            click.echo(
+                f"[FAIL] {outcome.unit}: no valid metadata for key {outcome.key}"
+            )
+            for tag, reason in outcome.rejected.items():
+                click.echo(f"       {tag}: {reason}")
+    if not all(outcome.ok for outcome in outcomes):
+        click.echo(
+            "Build the missing units with `external-registry.sh build` "
+            "(or `external-registry.sh build --plugin <name>`)."
+        )
+        sys.exit(1)
+
+
 check_certificate_chains.no_kubeconfig = True  # type: ignore[attr-defined]
 get_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
 check_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
@@ -541,6 +641,7 @@ check_images.no_kubeconfig = True  # type: ignore[attr-defined]
 materialize_cluster_resources.no_kubeconfig = True  # type: ignore[attr-defined]
 mirror_registries_conf.no_kubeconfig = True  # type: ignore[attr-defined]
 unit_metadata_pack.no_kubeconfig = True  # type: ignore[attr-defined]
+validate_units_command.no_kubeconfig = True  # type: ignore[attr-defined]
 
 if __name__ == "__main__":
     cli()

@@ -1,0 +1,208 @@
+---
+# Build one mirroring unit into the external registry and publish its metadata.
+#
+# Required variables: unit (from external_registry_units), external_registry_build_authfile
+
+- name: "{{ unit.name }} | Set build paths"
+  ansible.builtin.set_fact:
+    _unit_dir: "{{ external_registry_dir }}/build/{{ unit.name }}"
+    _unit_imageset: "{{ external_registry_dir }}/imagesets/{{ unit.name }}.yaml"
+    _skopeo_auth: >-
+      --authfile {{ external_registry_build_authfile }} --cert-dir {{ external_registry_cert_dir }}
+
+- name: "{{ unit.name }} | Reset the build directory"
+  ansible.builtin.file:
+    path: "{{ _unit_dir }}"
+    state: absent
+
+- name: "{{ unit.name }} | Create the build directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ _unit_dir }}/meta/cluster-resources"
+
+- name: "{{ unit.name }} | Mirror the unit"
+  ansible.builtin.include_tasks:
+    file: mirror_imageset.yaml
+  vars:
+    mirror_imageset_config: "{{ _unit_imageset }}"
+    mirror_imageset_workspace: "{{ _unit_dir }}/workspace"
+    mirror_imageset_destination: "docker://{{ mirror_endpoint }}"
+    mirror_imageset_authfile: "{{ external_registry_build_authfile }}"
+    mirror_imageset_extra_args:
+      - --ignore-release-signature
+    mirror_imageset_log_name: "oc-mirror-external-{{ unit.name }}"
+    mirror_imageset_description: "of unit {{ unit.name }} to the external registry"
+
+# A mirror-to-mirror dry-run writes the resolved image list without copying anything.
+- name: "{{ unit.name }} | List the unit images"
+  ansible.builtin.include_tasks:
+    file: mirror_imageset.yaml
+  vars:
+    mirror_imageset_config: "{{ _unit_imageset }}"
+    mirror_imageset_workspace: "{{ _unit_dir }}/dry-run"
+    mirror_imageset_destination: "docker://{{ mirror_endpoint }}"
+    mirror_imageset_authfile: "{{ external_registry_build_authfile }}"
+    mirror_imageset_dry_run: true
+    mirror_imageset_log_name: "oc-mirror-external-{{ unit.name }}-dry-run"
+    mirror_imageset_description: "dry-run of unit {{ unit.name }}"
+
+- name: "{{ unit.name }} | Write the image list"
+  ansible.builtin.shell: |
+    set -o pipefail
+    grep -v 'localhost:' {{ _unit_dir }}/dry-run/working-dir/dry-run/mapping.txt \
+      | cut -d= -f1 | sed 's|^docker://||' | sort -u > {{ _unit_dir }}/meta/images.txt
+  changed_when: false
+
+- name: "{{ unit.name }} | Find the unit cluster resources"
+  ansible.builtin.find:
+    paths: "{{ _unit_dir }}/workspace/working-dir/cluster-resources"
+    patterns:
+      - "idms-*.yaml"
+      - "itms-*.yaml"
+      - "cs-*.yaml"
+      - "signature-configmap.yaml"
+    recurse: false
+  register: r_unit_cluster_resources
+
+- name: "{{ unit.name }} | Keep the unit cluster resources"
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ _unit_dir }}/meta/cluster-resources/{{ item.path | basename }}"
+    remote_src: true
+    mode: "0640"
+  loop: "{{ r_unit_cluster_resources.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: "{{ unit.name }} | Pin the catalog by digest"
+  when: unit.kind == 'catalog'
+  vars:
+    _catalog: "{{ unit.imageset.mirror.operators[0] }}"
+    _catalog_repository: "{{ mirror_endpoint }}/{{ unit.imageset.mirror.operators[0].targetCatalog }}"
+  block:
+    - name: "{{ unit.name }} | Get the catalog digest"
+      ansible.builtin.shell: |
+        set -o pipefail
+        skopeo inspect --raw {{ _skopeo_auth }} docker://{{ _catalog_repository }}:{{ unit.key }} \
+          | sha256sum | cut -d' ' -f1
+      register: r_catalog_digest
+      changed_when: false
+
+    # Keeps the catalog tagged after a later build republishes the key, while installations
+    # still reference it by digest.
+    - name: "{{ unit.name }} | Tag the catalog with its digest"
+      ansible.builtin.command:
+        argv:
+          - skopeo
+          - copy
+          - --all
+          - --src-authfile
+          - "{{ external_registry_build_authfile }}"
+          - --dest-authfile
+          - "{{ external_registry_build_authfile }}"
+          - --src-cert-dir
+          - "{{ external_registry_cert_dir }}"
+          - --dest-cert-dir
+          - "{{ external_registry_cert_dir }}"
+          - "docker://{{ _catalog_repository }}@sha256:{{ r_catalog_digest.stdout }}"
+          - "docker://{{ _catalog_repository }}:sha256-{{ r_catalog_digest.stdout }}"
+      changed_when: true
+
+    - name: "{{ unit.name }} | Record the catalog"
+      ansible.builtin.set_fact:
+        _unit_meta_extra:
+          catalog:
+            source: "{{ _catalog.catalog }}"
+            source_tag: "{{ _catalog.catalog.split(':') | last }}"
+            target_catalog: "{{ _catalog.targetCatalog }}"
+            digest: "sha256:{{ r_catalog_digest.stdout }}"
+
+- name: "{{ unit.name }} | Record the release and graph image"
+  when: unit.kind == 'ocp'
+  vars:
+    _version: "{{ unit.name | regex_replace('^ocp-', '') }}"
+  block:
+    - name: "{{ unit.name }} | Get the release and graph image digests"
+      ansible.builtin.shell: |
+        set -o pipefail
+        skopeo inspect --raw {{ _skopeo_auth }} \
+          docker://{{ mirror_endpoint }}/openshift/release-images:{{ _version }}-x86_64 | sha256sum | cut -d' ' -f1
+        skopeo inspect --raw {{ _skopeo_auth }} \
+          docker://{{ mirror_endpoint }}/openshift/graph-image:latest | sha256sum | cut -d' ' -f1
+      register: r_release_digests
+      changed_when: false
+
+    - name: "{{ unit.name }} | Tag the graph image with its digest"
+      ansible.builtin.command:
+        argv:
+          - skopeo
+          - copy
+          - --src-authfile
+          - "{{ external_registry_build_authfile }}"
+          - --dest-authfile
+          - "{{ external_registry_build_authfile }}"
+          - --src-cert-dir
+          - "{{ external_registry_cert_dir }}"
+          - --dest-cert-dir
+          - "{{ external_registry_cert_dir }}"
+          - "docker://{{ mirror_endpoint }}/openshift/graph-image@sha256:{{ r_release_digests.stdout_lines[1] }}"
+          - "docker://{{ mirror_endpoint }}/openshift/graph-image:sha256-{{ r_release_digests.stdout_lines[1] }}"
+      changed_when: true
+
+    - name: "{{ unit.name }} | Record the release"
+      ansible.builtin.set_fact:
+        _unit_meta_extra:
+          release:
+            version: "{{ _version }}"
+            digest: "sha256:{{ r_release_digests.stdout_lines[0] }}"
+          graph_image_digest: "sha256:{{ r_release_digests.stdout_lines[1] }}"
+
+- name: "{{ unit.name }} | Write the unit metadata"
+  ansible.builtin.copy:
+    content: >-
+      {{ {
+           'format_version': 1,
+           'unit': unit.name,
+           'kind': unit.kind,
+           'key': unit.key,
+           'built_at': lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ'),
+           'oc_mirror_version': control_binaries.oc_mirror.url | regex_search('/ocp/([^/]+)/', '\1') | first,
+           'imageset': unit.imageset,
+           'images': lookup('ansible.builtin.file', _unit_dir ~ '/meta/images.txt').splitlines()
+         } | combine(_unit_meta_extra | default({})) | to_nice_json }}
+    dest: "{{ _unit_dir }}/meta/meta.json"
+    mode: "0640"
+
+- name: "{{ unit.name }} | Pack the unit metadata"
+  ansible.builtin.command:
+    argv:
+      - enclave
+      - tools
+      - unit-metadata-pack
+      - --source
+      - "{{ _unit_dir }}/meta"
+      - --layout
+      - "{{ _unit_dir }}/layout"
+      - --placeholder-endpoint
+      - "{{ mirror_endpoint }}"
+  changed_when: true
+
+- name: "{{ unit.name }} | Publish the unit metadata"
+  ansible.builtin.command:
+    argv:
+      - skopeo
+      - copy
+      - --dest-authfile
+      - "{{ external_registry_build_authfile }}"
+      - --dest-cert-dir
+      - "{{ external_registry_cert_dir }}"
+      - "oci:{{ _unit_dir }}/layout"
+      - "docker://{{ mirror_endpoint }}/enclave-metadata/{{ unit.name }}:{{ unit.key }}"
+  changed_when: true
+
+- name: "{{ unit.name }} | Reset per-unit facts"
+  ansible.builtin.set_fact:
+    _unit_meta_extra: {}

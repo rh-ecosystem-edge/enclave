@@ -1,0 +1,53 @@
+---
+# Validate the external registry for the rendered units, before changing anything: select, for
+# every unit, metadata whose images are all present (see the design doc validation procedure).
+#
+# Requires external_registry_prepare.yaml and external_registry_render.yaml.
+# Sets: external_registry_selected (list of outcomes with the extracted metadata directory)
+
+- name: Validate the external registry
+  ansible.builtin.command:
+    argv:
+      - enclave
+      - tools
+      - validate-units
+      - --units
+      - "{{ external_registry_units_file }}"
+      - --endpoint
+      - "{{ mirror_endpoint }}"
+      - --authfile
+      - "{{ external_registry_pull_authfile }}"
+      - --cert-dir
+      - "{{ external_registry_cert_dir }}"
+      - --ca-bundle
+      - "{{ external_registry_ca_bundle }}"
+      - --work-dir
+      - "{{ external_registry_dir }}/metadata"
+      - --output
+      - "{{ external_registry_dir }}/selected.json"
+      - --oc
+      - "{{ workingDir }}/bin/oc"
+      - --oc-mirror
+      - "{{ workingDir }}/bin/oc-mirror"
+  register: r_external_registry_validate
+  changed_when: false
+  failed_when: false
+
+- name: Show the validation result
+  ansible.builtin.debug:
+    msg: "{{ r_external_registry_validate.stdout_lines }}"
+
+- name: Fail if the external registry is not valid for this configuration
+  ansible.builtin.fail:
+    msg: |-
+      The external registry {{ mirror_endpoint }} does not hold every unit this configuration
+      needs. Nothing was changed.
+
+      {{ r_external_registry_validate.stdout }}
+      {{ r_external_registry_validate.stderr }}
+  when: r_external_registry_validate.rc != 0
+
+- name: Set the selected unit metadata
+  ansible.builtin.set_fact:
+    external_registry_selected: >-
+      {{ lookup('ansible.builtin.file', external_registry_dir ~ '/selected.json') | from_json }}

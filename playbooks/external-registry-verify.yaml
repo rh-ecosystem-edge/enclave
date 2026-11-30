@@ -1,0 +1,35 @@
+---
+# Check that the external registry holds every mirroring unit an enclave configuration
+# requires, without changing anything. Runs the same validation as bootstrap, sync and
+# deploy-plugin.
+#
+# Usage (see external-registry.sh):
+#   ansible-playbook playbooks/external-registry-verify.yaml -e fresh=false [-e external_registry_plugin=<name>]
+
+- name: Verify the external registry
+  hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: "{{ workingDir | default('') }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+  tasks:
+    - name: Load common variables
+      ansible.builtin.include_tasks:
+        file: common/load-vars.yaml
+
+    - name: Check the external registry configuration
+      ansible.builtin.assert:
+        that:
+          - mirror_mode == 'external'
+        fail_msg: externalRegistry must be set in config/global.yaml.
+
+    - name: Prepare access to the external registry
+      ansible.builtin.include_tasks:
+        file: tasks/external_registry_prepare.yaml
+
+    - name: Render the mirroring units
+      ansible.builtin.include_tasks:
+        file: tasks/external_registry_render.yaml
+
+    - name: Validate the external registry
+      ansible.builtin.include_tasks:
+        file: tasks/external_registry_validate.yaml

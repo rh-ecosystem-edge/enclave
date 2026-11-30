@@ -1,0 +1,31 @@
+---
+# Collect what one plugin contributes to the mirroring units: catalog, operators, additional
+# images (Helm-extracted ones included) and blocked images.
+#
+# Required variables: plugin_name
+
+- name: "{{ plugin_name }} | Load plugin context"
+  ansible.builtin.include_tasks:
+    file: load_plugin_context.yaml
+
+- name: "{{ plugin_name }} | Extract images from Helm charts"
+  ansible.builtin.include_tasks:
+    file: helm_extract_images.yaml
+  when:
+    - plugin.helm is defined
+    - plugin.helm
+      | selectattr('extractImages', 'defined')
+      | selectattr('extractImages', 'equalto', true)
+      | rejectattr('repo', 'defined')
+      | list | length > 0
+
+- name: "{{ plugin_name }} | Add the plugin to the render input"
+  ansible.builtin.set_fact:
+    _external_registry_plugins: >-
+      {{ _external_registry_plugins + [{
+           'name': plugin.name,
+           'catalog': plugin.catalog | default('redhat'),
+           'operators': plugin.operators | default([]),
+           'additionalImages': plugin.additionalImages | default([]),
+           'blockedImages': plugin.blockedImages | default([])
+         }] }}

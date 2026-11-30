@@ -1,0 +1,62 @@
+---
+# Build the mirroring units an enclave configuration requires into its external registry, and
+# publish their metadata. This is the only flow that writes to the external registry; it uses
+# push credentials that are never part of the installation config.
+#
+# Usage (see external-registry.sh):
+#   ansible-playbook playbooks/external-registry-build.yaml -e fresh=false \
+#     -e external_registry_push_authfile=/path/to/push-auth.json [-e external_registry_plugin=<name>]
+
+- name: Build the external registry
+  hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: "{{ workingDir | default('') }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+  tasks:
+    - name: Load common variables
+      ansible.builtin.include_tasks:
+        file: common/load-vars.yaml
+
+    - name: Check the external registry configuration
+      ansible.builtin.assert:
+        that:
+          - mirror_mode == 'external'
+          - external_registry_push_authfile | default('') | length > 0
+        fail_msg: >-
+          externalRegistry must be set in config/global.yaml and a push authfile given
+          (external_registry_push_authfile).
+
+    - name: Prepare access to the external registry
+      ansible.builtin.include_tasks:
+        file: tasks/external_registry_prepare.yaml
+
+    - name: Write the build authfile (upstream pull secret + external registry push credentials)
+      no_log: true
+      ansible.builtin.copy:
+        content: >-
+          {{ pullSecret | ansible.builtin.combine(
+               lookup('ansible.builtin.file', external_registry_push_authfile) | from_json,
+               recursive=true) | to_json }}
+        dest: "{{ external_registry_dir }}/build-auth.json"
+        mode: "0600"
+
+    - name: Set the build authfile
+      ansible.builtin.set_fact:
+        external_registry_build_authfile: "{{ external_registry_dir }}/build-auth.json"
+
+    - name: Render the mirroring units
+      ansible.builtin.include_tasks:
+        file: tasks/external_registry_render.yaml
+
+    - name: Build the units
+      ansible.builtin.include_tasks:
+        file: tasks/external_registry_build_unit.yaml
+      loop: "{{ external_registry_units }}"
+      loop_control:
+        loop_var: unit
+        label: "{{ unit.name }}"
+
+    - name: Remove the build authfile
+      ansible.builtin.file:
+        path: "{{ external_registry_build_authfile }}"
+        state: absent
