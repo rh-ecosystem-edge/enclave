@@ -95,7 +95,9 @@ Each Enclave tarball release includes:
     operator reconciliation starts. Versions must be accepted by the existing
     version comparator after CSV normalization (`+` becomes `-`); for example,
     `2.17.3`, `4.21.0-202610241344` and `4.20.1-rc.1` are supported, but
-    `v2.17.3` is not. Channels must match `[A-Za-z0-9][A-Za-z0-9._-]*`, such as
+    `v2.17.3` is not. Versions must not contain whitespace or control characters;
+    values are rejected rather than trimmed. Channels must match
+    `[A-Za-z0-9][A-Za-z0-9._-]*`, such as
     `stable-v1`, `v1` or `stable-3.15`; spaces are not allowed. Errors identify
     the source, operator and invalid field. Plugin channels remain optional.
 

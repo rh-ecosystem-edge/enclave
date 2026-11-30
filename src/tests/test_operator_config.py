@@ -350,7 +350,14 @@ def test_partial_fields_and_order(operator_files: tuple[Path, Path, Path]) -> No
 
 
 @pytest.mark.parametrize(
-    ("field", "value"), [("version", "v2.17.3"), ("channel", "stable 2.17")]
+    ("field", "value"),
+    [
+        ("version", "v2.17.3"),
+        ("channel", "stable 2.17"),
+        ("version", "2.17.4\n"),
+        ("version", "2.17.4 "),
+        ("version", "2.17.4-rc\x00"),
+    ],
 )
 @pytest.mark.parametrize("source", ["defaults", "override", "plugin", "explicit"])
 def test_operator_settings_reject_before_dispatch(
@@ -404,8 +411,52 @@ def test_operator_settings_reject_before_dispatch(
     result = CliRunner().invoke(cli, arguments, env={"KUBECONFIG": "/unused"})
     assert result.exit_code == 1, result.output
     assert all(
-        text in result.output for text in (expected_source, "second", field, value)
+        text in result.output
+        for text in (expected_source, "second", field, repr(value))
     )
+    dispatch.assert_not_called()
+    external.assert_not_called()
+
+
+@pytest.mark.parametrize("consumer", ["core", "tools"])
+def test_block_scalar_version_rejects_before_dispatch(
+    operator_files: tuple[Path, Path, Path],
+    mocker: MockerFixture,
+    consumer: str,
+) -> None:
+    """A later YAML literal scalar must not inject a newline into an exact CSV name."""
+    defaults, override, schema = operator_files
+    override.write_text("operators:\n- name: second\n  version: |\n    2.17.4\n")
+    assert yaml.safe_load(override.read_text())["operators"][0]["version"] == "2.17.4\n"
+    mocker.patch("enclave.reconcile.cli.defaults_path", return_value=defaults)
+    dispatch = mocker.patch("enclave.reconcile.cli.operator_versions_reconcile")
+    external = mocker.patch("enclave.reconcile.operator_versions.run_oc_command")
+    if consumer == "core":
+        result = CliRunner().invoke(
+            cli,
+            [
+                "operator-versions",
+                "--use-defaults",
+                "--operators-vars-file",
+                str(override),
+            ],
+            env={"KUBECONFIG": "/unused"},
+        )
+    else:
+        result = CliRunner().invoke(
+            tools_cli,
+            [
+                "resolve-core-operators",
+                "--defaults-file",
+                str(defaults),
+                "--config-file",
+                str(override),
+                "--schema-file",
+                str(schema),
+            ],
+        )
+    assert result.exit_code == 1, result.output
+    assert all(text in result.output for text in (str(override), "second", "version"))
     dispatch.assert_not_called()
     external.assert_not_called()
 
@@ -445,6 +496,7 @@ def test_loader_rejects_invalid_operator_settings(
         "4.21.0-202610241344",
         "4.20.1-rc.1.10",
         "4.20.1-rc10",
+        "1.2.3-RC.1",
         "1.2.3+build.4",
         "1.2",
         "01.2.3",
