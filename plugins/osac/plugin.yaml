@@ -39,7 +39,7 @@ additionalImages:
   - docker.io/envoyproxy/envoy:v1.33.0
   - quay.io/openshift/origin-cli:4.20.0
   - quay.io/keycloak/keycloak:26.3
-  - registry.redhat.io/rhel10/postgresql-18:latest
+  - "{{ osac_db_image }}"
   - quay.io/prometheus/prometheus:v3.8.1
   - docker.io/bitnami/kubectl:latest
   - ghcr.io/openbao/openbao:2.6.2
