@@ -18,6 +18,11 @@ import yaml
 
 SKOPEO_TIMEOUT = 120
 OC_MIRROR_CACHE_PREFIX = "localhost:"
+# skopeo stderr fragments that mean the manifest or repository does not exist.
+NOT_FOUND_MARKERS = ("manifest unknown", "name unknown", "not found", "404")
+PRESENT = "present"
+MISSING = "missing"
+ERROR = "error"
 
 
 class ImagePresenceError(RuntimeError):
@@ -40,11 +45,13 @@ class PresenceResult:
     present: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     unmapped: list[str] = field(default_factory=list)
+    # Images the registry could not be asked about (access, TLS, outage), with the cause.
+    errors: dict[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
         """Whether every image is mapped and present."""
-        return not self.missing and not self.unmapped
+        return not self.missing and not self.unmapped and not self.errors
 
     def to_dict(self) -> dict[str, Any]:
         """Return the result as a JSON-serializable dict."""
@@ -52,6 +59,7 @@ class PresenceResult:
             "present": len(self.present),
             "missing": sorted(self.missing),
             "unmapped": sorted(self.unmapped),
+            "errors": dict(sorted(self.errors.items())),
         }
 
 
@@ -95,6 +103,9 @@ def split_reference(reference: str) -> tuple[str, str]:
     """Split an image reference into repository and ``@digest`` or ``:tag`` suffix."""
     if "@" in reference:
         repository, digest = reference.split("@", 1)
+        # A tag next to the digest (repo:tag@digest) is not part of the repository.
+        if repository.rfind(":") > repository.rfind("/"):
+            repository = repository[: repository.rfind(":")]
         return repository, f"@{digest}"
     slash = reference.rfind("/")
     colon = reference.rfind(":")
@@ -154,10 +165,15 @@ def read_release_components(path: Path) -> list[str]:
     return sorted({tag["from"]["name"] for tag in tags if tag.get("from")})
 
 
-def manifest_exists(
+def probe_manifest(
     location: str, authfile: str | None, cert_dir: str | None, skopeo: str
-) -> bool:
-    """Return whether the registry serves a manifest at ``location``."""
+) -> tuple[str, str]:
+    """Ask the registry for the manifest at ``location``.
+
+    Returns ``(PRESENT, "")``, ``(MISSING, "")`` when the registry reports that the
+    manifest or repository does not exist, or ``(ERROR, cause)`` when the registry
+    could not answer (access denied, TLS, outage, timeout, no skopeo).
+    """
     command = [skopeo, "inspect", "--raw"]
     if authfile:
         command += ["--authfile", authfile]
@@ -168,12 +184,29 @@ def manifest_exists(
         result = subprocess.run(
             command,
             capture_output=True,
+            text=True,
             check=False,
             timeout=SKOPEO_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        return False
-    return result.returncode == 0
+        return ERROR, f"timed out after {SKOPEO_TIMEOUT}s"
+    except OSError as exc:
+        return ERROR, str(exc)
+    if result.returncode == 0:
+        return PRESENT, ""
+    stderr = (result.stderr or "").strip()
+    if any(marker in stderr.lower() for marker in NOT_FOUND_MARKERS):
+        return MISSING, ""
+    return ERROR, stderr.splitlines()[
+        -1
+    ] if stderr else f"skopeo exit {result.returncode}"
+
+
+def manifest_exists(
+    location: str, authfile: str | None, cert_dir: str | None, skopeo: str
+) -> bool:
+    """Return whether the registry serves a manifest at ``location``."""
+    return probe_manifest(location, authfile, cert_dir, skopeo)[0] == PRESENT
 
 
 def check_presence(
@@ -199,10 +232,15 @@ def check_presence(
         outcomes = executor.map(
             lambda item: (
                 item[0],
-                manifest_exists(item[1], authfile, cert_dir, skopeo),
+                probe_manifest(item[1], authfile, cert_dir, skopeo),
             ),
             locations.items(),
         )
-        for reference, exists in outcomes:
-            (result.present if exists else result.missing).append(reference)
+        for reference, (status, cause) in outcomes:
+            if status == PRESENT:
+                result.present.append(reference)
+            elif status == MISSING:
+                result.missing.append(reference)
+            else:
+                result.errors[reference] = cause
     return result

@@ -144,8 +144,14 @@ def materialize(
     plugin_sets: dict[str, list[dict[str, Any]]] = {}
     signatures: list[dict[str, Any]] = []
 
+    plugins = {path.resolve(): name for path, name in (day2_plugins or {}).items()}
+    unmatched = set(plugins) - {path.resolve() for path in unit_dirs}
+    if unmatched:
+        raise ClusterResourcesError(
+            f"day-2 plugin directories match no unit directory: {sorted(map(str, unmatched))}"
+        )
     for unit_dir in unit_dirs:
-        plugin = (day2_plugins or {}).get(unit_dir)
+        plugin = plugins.get(unit_dir.resolve())
         mirror_sets = plugin_sets.setdefault(plugin, []) if plugin else core_sets
         written += _collect_unit(unit_dir, endpoint, output, mirror_sets, signatures)
 
@@ -253,7 +259,11 @@ def registries_conf(mirror_sets: list[dict[str, Any]], *, blocked: bool = True) 
 
 def placeholder_cluster_resources(directory: Path, endpoint: str) -> None:
     """Replace the registry endpoint with the placeholder in a unit's resources."""
-    pattern = re.compile(re.escape(endpoint) + r"(?=[/\s\"']|$)", re.MULTILINE)
+    # Only whole references: the endpoint not preceded by a host character, and
+    # followed by "/", a quote, whitespace or the end of the line.
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9.-])" + re.escape(endpoint) + r"(?=[/\s\"']|$)", re.MULTILINE
+    )
     for path in directory.glob("*.yaml"):
         text = path.read_text(encoding="utf-8")
         path.write_text(pattern.sub(ENDPOINT_PLACEHOLDER, text), encoding="utf-8")

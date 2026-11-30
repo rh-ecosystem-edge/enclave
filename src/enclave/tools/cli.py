@@ -416,6 +416,8 @@ def check_images(
         click.echo(f"[UNMAPPED] {reference}")
     for reference in sorted(result.missing):
         click.echo(f"[MISSING] {reference}")
+    for reference, cause in sorted(result.errors.items()):
+        click.echo(f"[ERROR] {reference}: {cause}")
     click.echo(json.dumps(result.to_dict()))
     if not result.ok:
         sys.exit(1)

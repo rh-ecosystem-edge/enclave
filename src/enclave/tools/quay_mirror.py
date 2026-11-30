@@ -102,6 +102,7 @@ def release_copies(
     """
     work.mkdir(parents=True, exist_ok=True)
     copies: list[tuple[str, str]] = []
+    graphs: list[tuple[str, str]] = []
     for meta, directory in _selected(selected_path, None):
         if meta["kind"] != "ocp":
             continue
@@ -120,10 +121,15 @@ def release_copies(
                 destination = f"{quay}/openshift/release:{digest.replace(':', '-')}"
             copies.append((source, destination))
         if meta.get("graph_image_digest"):
-            copies.append((
-                f"{endpoint}/openshift/graph-image@{meta['graph_image_digest']}",
-                f"{quay}/openshift/graph-image:latest",
-            ))
+            graphs.append((str(meta.get("built_at", "")), meta["graph_image_digest"]))
+    # One graph image under the tag OSUS reads: the one of the newest OCP unit build,
+    # whose graph data includes what the older builds had.
+    if graphs:
+        _, digest = max(graphs)
+        copies.append((
+            f"{endpoint}/openshift/graph-image@{digest}",
+            f"{quay}/openshift/graph-image:latest",
+        ))
     return sorted(set(copies))
 
 

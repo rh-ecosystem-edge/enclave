@@ -87,3 +87,11 @@ def test_read_meta_errors(tmp_path: Path) -> None:
     path.write_text(json.dumps({"format_version": 99}))
     with pytest.raises(UnitMetadataError, match="unsupported"):
         read_meta(path)
+
+
+def test_read_meta_rejects_non_object(tmp_path: Path) -> None:
+    """Metadata that is not a JSON object is rejected."""
+    path = tmp_path / "meta.json"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(UnitMetadataError, match="JSON object"):
+        read_meta(path)

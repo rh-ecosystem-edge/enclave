@@ -18,6 +18,7 @@ tested without a registry.
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -30,6 +31,7 @@ import yaml
 
 from enclave.tools.cluster_resources import ENDPOINT_PLACEHOLDER, merge_mirror_sets
 from enclave.tools.image_presence import (
+    ImagePresenceError,
     PresenceResult,
     check_presence,
     load_mirror_rules,
@@ -45,10 +47,36 @@ from enclave.tools.unit_metadata import (
 
 COMMAND_TIMEOUT = 1800
 RELEASE_REPOSITORY = "quay.io/openshift-release-dev/ocp-release"
+# Registry-supplied strings used in local paths are checked against these.
+TAG_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+DIGEST_PATTERN = re.compile(r"^sha256:[a-f0-9]{64}$")
+REPOSITORY_NOT_FOUND_MARKERS = (
+    "name unknown",
+    "repository name not known",
+    "not found",
+    "404",
+)
 
 
 class ValidateUnitsError(RuntimeError):
     """Raised when an external command fails in an unexpected way."""
+
+
+# Errors a malformed or hostile metadata image, or bad candidate content, can raise.
+# They reject that candidate instead of aborting the validation of every unit.
+CANDIDATE_ERRORS = (
+    ValidateUnitsError,
+    UnitMetadataError,
+    ImagePresenceError,
+    OSError,
+    KeyError,
+    IndexError,
+    TypeError,
+    AttributeError,
+    ValueError,
+    tarfile.TarError,
+    yaml.YAMLError,
+)
 
 
 @dataclass
@@ -156,8 +184,19 @@ def list_metadata_tags(runner: Runner, unit: str) -> list[str]:
         f"docker://{registry.endpoint}/{METADATA_REPOSITORY}/{unit}",
     ])
     if result.returncode != 0:
-        return []
-    return list(json.loads(result.stdout).get("Tags") or [])
+        stderr = result.stderr.strip()
+        if any(m in stderr.lower() for m in REPOSITORY_NOT_FOUND_MARKERS):
+            return []
+        raise ValidateUnitsError(
+            f"cannot list the metadata of {unit} in {registry.endpoint}: "
+            f"{stderr.splitlines()[-1] if stderr else 'skopeo failed'}"
+        )
+    try:
+        return list(json.loads(result.stdout).get("Tags") or [])
+    except (json.JSONDecodeError, AttributeError) as exc:
+        raise ValidateUnitsError(
+            f"unexpected list-tags output for {unit}: {exc}"
+        ) from exc
 
 
 def fetch_metadata(
@@ -181,7 +220,10 @@ def fetch_metadata(
                 f"cannot fetch metadata {unit}:{tag}: {result.stderr.strip()}"
             )
         manifest = json.loads((image_dir / "manifest.json").read_text(encoding="utf-8"))
-        layer = image_dir / manifest["layers"][0]["digest"].removeprefix("sha256:")
+        digest = manifest["layers"][0]["digest"]
+        if not isinstance(digest, str) or not DIGEST_PATTERN.match(digest):
+            raise ValidateUnitsError(f"unexpected layer digest in {unit}:{tag}")
+        layer = image_dir / digest.removeprefix("sha256:")
         if destination.exists():
             shutil.rmtree(destination)
         destination.mkdir(parents=True)
@@ -300,10 +342,13 @@ def check_candidate(
 ) -> str | None:
     """Return why a candidate is rejected, or None when it is valid."""
     work.mkdir(parents=True, exist_ok=True)
-    rules, idms = _mirror_rules_files(unit_dir, runner.registry.endpoint, work)
+    try:
+        rules, idms = _mirror_rules_files(unit_dir, runner.registry.endpoint, work)
+    except CANDIDATE_ERRORS as exc:
+        return f"invalid candidate: {exc}"
     try:
         references = _resolve(runner, kind, meta, idms, work)
-    except (ValidateUnitsError, KeyError) as exc:
+    except CANDIDATE_ERRORS as exc:
         return f"cannot resolve images: {exc}"
     graph = meta.get("graph_image_digest")
     if (
@@ -314,7 +359,21 @@ def check_candidate(
         )
     ):
         return "graph image missing"
-    result = runner.check_presence(references, [rules])
+    try:
+        result = runner.check_presence(references, [rules])
+    except CANDIDATE_ERRORS as exc:
+        return f"invalid candidate: {exc}"
+    return _presence_reason(result)
+
+
+def _presence_reason(result: PresenceResult) -> str | None:
+    """Return why a presence check rejects a candidate, or None."""
+    if result.errors:
+        reference, cause = next(iter(sorted(result.errors.items())))
+        return (
+            f"{len(result.errors)} images could not be checked (registry access: "
+            f"{cause}; first: {reference})"
+        )
     if not result.ok:
         problems = [f"missing {r}" for r in result.missing[:3]]
         problems += [f"unmapped {r}" for r in result.unmapped[:3]]
@@ -330,10 +389,13 @@ def validate_unit(runner: Runner, unit: dict[str, Any], work: Path) -> UnitOutco
     tags = list_metadata_tags(runner, name)
     candidates: list[tuple[str, Path, dict[str, Any]]] = []
     for tag in tags:
+        if not TAG_PATTERN.match(tag):
+            outcome.rejected[tag] = "invalid tag name"
+            continue
         directory = work / name / tag
         try:
             meta = fetch_metadata(runner, name, tag, directory)
-        except (ValidateUnitsError, UnitMetadataError, OSError, KeyError) as exc:
+        except CANDIDATE_ERRORS as exc:
             outcome.rejected[tag] = f"unreadable metadata: {exc}"
             continue
         candidates.append((tag, directory, meta))

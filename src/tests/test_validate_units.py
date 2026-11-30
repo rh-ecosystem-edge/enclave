@@ -20,6 +20,7 @@ from enclave.tools.validate_units import Registry, Runner, UnitOutcome
 
 ENDPOINT = "reg.example.com:8443/enclave"
 DIGEST = "sha256:" + "e" * 64
+LAYER_DIGEST = "sha256:" + "f" * 64
 
 
 def _idms(source: str, mirror: str) -> str:
@@ -77,9 +78,9 @@ class FakeRunner(Runner):
             files["meta.json"] = json.dumps({
                 k: v for k, v in meta.items() if k != "files"
             })
-            (target / "layer").write_bytes(_layer(files))
+            (target / LAYER_DIGEST.removeprefix("sha256:")).write_bytes(_layer(files))
             (target / "manifest.json").write_text(
-                json.dumps({"layers": [{"digest": "sha256:layer"}]})
+                json.dumps({"layers": [{"digest": LAYER_DIGEST}]})
             )
             return subprocess.CompletedProcess(command, 0, "", "")
         if "--dry-run" in command:
@@ -397,3 +398,90 @@ def test_validate_units_cli_bad_units(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert "cannot read units" in result.output
+
+
+def test_list_tags_errors() -> None:
+    """An absent repository has no candidates; access errors and bad output fail loudly."""
+    runner = FakeRunner({})
+    original = runner.run
+
+    def answer(stderr: str, stdout: str = "", code: int = 1) -> None:
+        def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+            if command[1] == "list-tags":
+                return subprocess.CompletedProcess(command, code, stdout, stderr)
+            return original(command)
+
+        runner.run = run  # type: ignore[method-assign]
+
+    answer("repository name not known to registry")
+    assert vu.list_metadata_tags(runner, "images-core") == []
+    answer("unauthorized: authentication required")
+    with pytest.raises(vu.ValidateUnitsError, match="unauthorized"):
+        vu.list_metadata_tags(runner, "images-core")
+    answer("", stdout="not json", code=0)
+    with pytest.raises(vu.ValidateUnitsError, match="unexpected list-tags output"):
+        vu.list_metadata_tags(runner, "images-core")
+
+
+def test_hostile_or_broken_candidates_are_rejected(tmp_path: Path) -> None:
+    """Bad tags, layer digests, archives and mirror sets reject only that candidate."""
+    good = _image_meta(
+        "good", "2026-01-01T00:00:00Z", ["registry.redhat.io/ubi8/ubi:latest"]
+    )
+    bad_sets = _image_meta(
+        "badsets", "2026-12-01T00:00:00Z", ["registry.redhat.io/ubi8/ubi:latest"]
+    )
+    bad_sets["files"] = {"itms-oc-mirror.yaml": "kind: ImageTagMirrorSet\nspec: ["}
+    runner = FakeRunner({
+        "images-core": {
+            "good": good,
+            "badsets": bad_sets,
+            "badlayer": good,
+            "badtar": good,
+            "../x": good,
+        }
+    })
+    original = runner.run
+
+    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+        result = original(command)
+        if command[1] == "copy":
+            target = Path(command[-1].removeprefix("dir:"))
+            if ":badlayer" in command[-2]:
+                (target / "manifest.json").write_text(
+                    json.dumps({"layers": [{"digest": "/etc/passwd"}]})
+                )
+            if ":badtar" in command[-2]:
+                (target / LAYER_DIGEST.removeprefix("sha256:")).write_bytes(
+                    b"not a tar"
+                )
+        return result
+
+    runner.run = run  # type: ignore[method-assign]
+    outcome = vu.validate_unit(runner, {**UNIT, "key": "wanted"}, tmp_path)
+    assert outcome.selected_key == "good"
+    assert outcome.rejected["../x"] == "invalid tag name"
+    assert "unexpected layer digest" in outcome.rejected["badlayer"]
+    assert "unreadable metadata" in outcome.rejected["badtar"]
+    assert "invalid candidate" in outcome.rejected["badsets"]
+
+
+def test_presence_errors_reason(tmp_path: Path) -> None:
+    """Registry access errors are reported as such, not as missing images."""
+    runner = FakeRunner({
+        "images-core": {
+            "k1": _image_meta("k1", "t", ["registry.redhat.io/ubi8/ubi:latest"])
+        }
+    })
+
+    def errors(references: list[str], _rules_files: list[Path]) -> PresenceResult:
+        return PresenceResult(
+            errors=dict.fromkeys(references, "x509: unknown authority")
+        )
+
+    runner.check_presence = errors  # type: ignore[method-assign,assignment]
+    outcome = vu.validate_unit(runner, UNIT, tmp_path)
+    assert (
+        "could not be checked (registry access: x509: unknown authority"
+        in outcome.rejected["k1"]
+    )

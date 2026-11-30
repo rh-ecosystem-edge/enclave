@@ -286,3 +286,36 @@ def test_placeholder_cluster_resources(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == (
         f"mirrors:\n- {P}/a\n- {ENDPOINT}x/b\nimage: '{P}'\n"
     )
+
+
+def test_placeholder_keeps_other_registries(tmp_path: Path) -> None:
+    """A registry whose name ends with the endpoint is not replaced."""
+    path = tmp_path / "idms-oc-mirror.yaml"
+    path.write_text(
+        f"mirrors:\n- upstream-{ENDPOINT}/a\n- {ENDPOINT}/b\n", encoding="utf-8"
+    )
+    placeholder_cluster_resources(tmp_path, ENDPOINT)
+    assert (
+        path.read_text(encoding="utf-8")
+        == f"mirrors:\n- upstream-{ENDPOINT}/a\n- {P}/b\n"
+    )
+
+
+def test_materialize_day2_paths_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Day-2 plugin directories match their unit in any spelling, and unmatched ones fail."""
+    unit = _unit(
+        tmp_path,
+        "images-rhbk",
+        {"idms-oc-mirror.yaml": [_idms("idms-generic-0", [("s", f"{P}/m")])]},
+    )
+    monkeypatch.chdir(tmp_path)
+    written = materialize(
+        [unit], ENDPOINT, tmp_path / "out", day2_plugins={Path("images-rhbk"): "rhbk"}
+    )
+    assert written == ["idms-oc-mirror-plugin-rhbk.yaml"]
+    with pytest.raises(ClusterResourcesError, match="match no unit"):
+        materialize(
+            [unit], ENDPOINT, tmp_path / "out2", day2_plugins={tmp_path / "other": "x"}
+        )

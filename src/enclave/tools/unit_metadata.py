@@ -125,9 +125,11 @@ def write_meta(path: Path, meta: dict[str, Any]) -> None:
 def read_meta(path: Path) -> dict[str, Any]:
     """Read and check ``meta.json`` of an extracted metadata image."""
     try:
-        meta: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+        meta: Any = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise UnitMetadataError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise UnitMetadataError(f"{path}: expected a JSON object")
     if meta.get("format_version") != METADATA_FORMAT_VERSION:
         raise UnitMetadataError(
             f"{path}: unsupported metadata format {meta.get('format_version')!r}"

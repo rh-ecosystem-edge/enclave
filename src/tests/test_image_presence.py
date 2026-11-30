@@ -166,8 +166,10 @@ def test_check_presence(rules: list[MirrorRule], mocker: MockerFixture) -> None:
     """Images are reported as present, missing or unmapped."""
     exists = mocker.patch.object(
         image_presence,
-        "manifest_exists",
-        side_effect=lambda location, *_: "missing" not in location,
+        "probe_manifest",
+        side_effect=lambda location, *_: (
+            ("missing", "") if "missing" in location else ("present", "")
+        ),
     )
     result = check_presence(
         [
@@ -225,3 +227,62 @@ def test_manifest_exists_failure_and_timeout(mocker: MockerFixture) -> None:
         side_effect=subprocess.TimeoutExpired("skopeo", 1),
     )
     assert not manifest_exists("reg/a:b", None, None, "skopeo")
+
+
+def test_split_reference_tag_and_digest() -> None:
+    """A tag next to a digest is not part of the repository."""
+    assert split_reference(f"quay.io/a/b:1@{DIGEST}") == ("quay.io/a/b", f"@{DIGEST}")
+    assert split_reference(f"localhost:5000/a@{DIGEST}") == (
+        "localhost:5000/a",
+        f"@{DIGEST}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr", "expected"),
+    [
+        (0, "", ("present", "")),
+        (1, "manifest unknown: manifest unknown", ("missing", "")),
+        (1, "reading manifest: name unknown", ("missing", "")),
+        (
+            1,
+            "line\nunauthorized: authentication required",
+            ("error", "unauthorized: authentication required"),
+        ),
+        (1, "", ("error", "skopeo exit 1")),
+    ],
+)
+def test_probe_manifest(
+    mocker: MockerFixture, returncode: int, stderr: str, expected: tuple[str, str]
+) -> None:
+    """Missing manifests are told apart from access errors."""
+    mocker.patch.object(
+        image_presence.subprocess,
+        "run",
+        return_value=subprocess.CompletedProcess([], returncode, "", stderr),
+    )
+    assert image_presence.probe_manifest("reg/a:b", None, None, "skopeo") == expected
+
+
+def test_probe_manifest_no_skopeo(mocker: MockerFixture) -> None:
+    """A missing skopeo binary is an access error, not a traceback."""
+    mocker.patch.object(
+        image_presence.subprocess, "run", side_effect=FileNotFoundError("skopeo")
+    )
+    status, cause = image_presence.probe_manifest("reg/a:b", None, None, "skopeo")
+    assert status == "error"
+    assert "skopeo" in cause
+
+
+def test_check_presence_errors(rules: list[MirrorRule], mocker: MockerFixture) -> None:
+    """Access errors are reported with their cause and fail the check."""
+    mocker.patch.object(
+        image_presence,
+        "probe_manifest",
+        return_value=("error", "x509: unknown authority"),
+    )
+    result = check_presence([f"registry.redhat.io/lvms4/op@{DIGEST}"], rules)
+    assert result.errors == {
+        f"registry.redhat.io/lvms4/op@{DIGEST}": "x509: unknown authority"
+    }
+    assert not result.ok

@@ -305,3 +305,44 @@ def test_quay_cli_errors(tmp_path: Path) -> None:
         result = CliRunner().invoke(cli, command)
         assert result.exit_code != 0
         assert "cannot read" in result.output
+
+
+def test_release_copies_single_graph(selected: Path, tmp_path: Path) -> None:
+    """Several OCP units publish exactly one graph image, the newest build's."""
+    outcomes = json.loads(selected.read_text(encoding="utf-8"))
+    ocp = Path(next(o["directory"] for o in outcomes if o["unit"] == "ocp-4.21.32"))
+    meta = json.loads((ocp / "meta.json").read_text(encoding="utf-8"))
+    newer = _unit(
+        tmp_path,
+        "ocp-4.21.33",
+        {
+            **{k: v for k, v in meta.items() if k not in {"unit", "format_version"}},
+            "release": {"version": "4.21.33", "digest": D2},
+            "graph_image_digest": D1,
+            "built_at": "2026-12-01T00:00:00Z",
+        },
+        {
+            "idms-oc-mirror.yaml": yaml.safe_load(
+                (ocp / "cluster-resources" / "idms-oc-mirror.yaml").read_text(
+                    encoding="utf-8"
+                )
+            )
+        },
+    )
+    Path(f"{newer}.check").mkdir()
+    Path(f"{newer}.check/release-info.json").write_text("{}", encoding="utf-8")
+    meta["built_at"] = "2026-11-01T00:00:00Z"
+    (ocp / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    outcomes.append({"unit": "ocp-4.21.33", "directory": str(newer)})
+    selected.write_text(json.dumps(outcomes), encoding="utf-8")
+    graphs = [
+        c
+        for c in release_copies(selected, ENDPOINT, QUAY, tmp_path / "work")
+        if "graph-image" in c[1]
+    ]
+    assert graphs == [
+        (
+            f"{ENDPOINT}/openshift/graph-image@{D1}",
+            f"{QUAY}/openshift/graph-image:latest",
+        )
+    ]

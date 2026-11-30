@@ -109,7 +109,11 @@ def test_check_images(tmp_path: Path, mocker: MockerFixture) -> None:
         encoding="utf-8",
     )
     mocker.patch.object(
-        image_presence, "manifest_exists", side_effect=lambda loc, *_: "rel" not in loc
+        image_presence,
+        "probe_manifest",
+        side_effect=lambda loc, *_: (
+            ("missing", "") if "rel" in loc else ("present", "")
+        ),
     )
     result = CliRunner().invoke(
         cli,
@@ -134,7 +138,7 @@ def test_check_images_ok(tmp_path: Path, mocker: MockerFixture) -> None:
     """check-images exits 0 when every image is present."""
     sets = tmp_path / "idms.yaml"
     sets.write_text(yaml.safe_dump(IDMS), encoding="utf-8")
-    mocker.patch.object(image_presence, "manifest_exists", return_value=True)
+    mocker.patch.object(image_presence, "probe_manifest", return_value=("present", ""))
     result = CliRunner().invoke(
         cli,
         [
