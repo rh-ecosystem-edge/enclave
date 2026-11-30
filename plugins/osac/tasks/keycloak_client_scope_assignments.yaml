@@ -1,0 +1,100 @@
+---
+# Reusable task: reconcile default and optional client-scope assignments,
+# including moving a scope between the two classifications.
+#
+# Required variables (set by caller via include_tasks vars):
+#   _kc_client_uuid          — UUID of the Keycloak client
+#   _kc_default_client_scopes — desired default scope names
+#   _kc_optional_client_scopes — desired optional scope names
+#
+# Required variables (in scope from post-operators.yaml):
+#   _osac_keycloak_hostname, _osac_kc_token, osac_keycloak_realm,
+#   osac_keycloak_validate_certs, _osac_keycloak_ca_path
+
+- name: "{{ _kc_client_id | default('client') }} | Get realm client scopes"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/client-scopes"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_assignment_realm_scopes
+  no_log: true
+
+- name: "{{ _kc_client_id | default('client') }} | Get current default client scopes"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_client_uuid }}/default-client-scopes"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_assignment_default_scopes
+  no_log: true
+
+- name: "{{ _kc_client_id | default('client') }} | Get current optional client scopes"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_client_uuid }}/optional-client-scopes"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_assignment_optional_scopes
+  no_log: true
+
+- name: "{{ _kc_client_id | default('client') }} | Remove default scopes from optional assignments"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_client_uuid }}/optional-client-scopes/{{ (__r_kc_assignment_realm_scopes.json | selectattr('name', 'equalto', item) | first).id }}"
+    method: DELETE
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  loop: "{{ _kc_default_client_scopes | default([]) }}"
+  when: item in (__r_kc_assignment_optional_scopes.json | map(attribute='name') | list)
+  no_log: true
+
+- name: "{{ _kc_client_id | default('client') }} | Assign missing default client scopes"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_client_uuid }}/default-client-scopes/{{ (__r_kc_assignment_realm_scopes.json | selectattr('name', 'equalto', item) | first).id }}"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  loop: "{{ _kc_default_client_scopes | default([]) }}"
+  when: item not in (__r_kc_assignment_default_scopes.json | map(attribute='name') | list)
+  no_log: true
+
+- name: "{{ _kc_client_id | default('client') }} | Remove optional scopes from default assignments"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_client_uuid }}/default-client-scopes/{{ (__r_kc_assignment_realm_scopes.json | selectattr('name', 'equalto', item) | first).id }}"
+    method: DELETE
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  loop: "{{ _kc_optional_client_scopes | default([]) }}"
+  when: item in (__r_kc_assignment_default_scopes.json | map(attribute='name') | list)
+  no_log: true
+
+- name: "{{ _kc_client_id | default('client') }} | Assign missing optional client scopes"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_client_uuid }}/optional-client-scopes/{{ (__r_kc_assignment_realm_scopes.json | selectattr('name', 'equalto', item) | first).id }}"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  loop: "{{ _kc_optional_client_scopes | default([]) }}"
+  when: item not in (__r_kc_assignment_optional_scopes.json | map(attribute='name') | list)
+  no_log: true

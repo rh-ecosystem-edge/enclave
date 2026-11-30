@@ -1,5 +1,6 @@
 ---
-# Reusable task: create or update a Keycloak client scope (idempotent).
+# Reusable task: create or update a Keycloak client scope and reconcile its
+# protocol mappers (idempotent).
 #
 # Required variables (set by caller via include_tasks vars):
 #   _kc_scope — dict with keys: name, description, protocolMappers, and
@@ -92,6 +93,37 @@
       }}
     validate_certs: "{{ osac_keycloak_validate_certs }}"
     ca_path: "{{ _osac_keycloak_ca_path }}"
-    status_code: 200
+    status_code: [200, 204]
   when: _kc_scope_update_required
   no_log: true
+
+- name: "{{ _kc_scope.name }} | Fetch client scope after reconciliation"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/client-scopes"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: _kc_client_scopes_after
+  no_log: true
+
+- name: "{{ _kc_scope.name }} | Set client scope UUID"
+  ansible.builtin.set_fact:
+    _kc_scope_uuid: >-
+      {{
+        _kc_client_scopes_after.json
+        | selectattr('name', 'equalto', _kc_scope.name)
+        | map(attribute='id')
+        | first
+      }}
+  no_log: true
+
+- name: "{{ _kc_scope.name }} | Reconcile protocol mappers"
+  ansible.builtin.include_tasks: keycloak_protocol_mapper.yaml
+  vars:
+    _kc_mapper: "{{ item }}"
+  loop: "{{ _kc_scope.protocolMappers | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"

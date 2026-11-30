@@ -1,0 +1,198 @@
+---
+# Reusable task: create or update a confidential Keycloak service client.
+#
+# Required variables (set by caller via include_tasks vars):
+#   _kc_service_client — dict with keys:
+#     clientId, name, description, defaultClientScopes,
+#     optionalClientScopes, realmRoles
+#
+# Required variables (in scope from post-operators.yaml):
+#   _osac_keycloak_hostname, _osac_kc_token, osac_keycloak_realm,
+#   osac_keycloak_validate_certs, _osac_keycloak_ca_path
+
+- name: "{{ _kc_service_client.clientId }} | Check if client exists"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients?clientId={{ _kc_service_client.clientId }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_service_client_check
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Create service client"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      clientId: "{{ _kc_service_client.clientId }}"
+      name: "{{ _kc_service_client.name }}"
+      description: "{{ _kc_service_client.description }}"
+      enabled: true
+      publicClient: false
+      serviceAccountsEnabled: true
+      standardFlowEnabled: false
+      implicitFlowEnabled: false
+      directAccessGrantsEnabled: false
+      clientAuthenticatorType: client-secret
+      protocol: openid-connect
+      fullScopeAllowed: false
+      redirectUris: []
+      webOrigins: []
+      defaultClientScopes: "{{ _kc_service_client.defaultClientScopes }}"
+      optionalClientScopes: "{{ _kc_service_client.optionalClientScopes }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [201]
+  when: __r_kc_service_client_check.json | length == 0
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Update service client"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ __r_kc_service_client_check.json[0].id }}"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+      Content-Type: application/json
+    body_format: json
+    body: >-
+      {{ __r_kc_service_client_check.json[0] | combine({
+        'name': _kc_service_client.name,
+        'description': _kc_service_client.description,
+        'enabled': true,
+        'publicClient': false,
+        'serviceAccountsEnabled': true,
+        'standardFlowEnabled': false,
+        'implicitFlowEnabled': false,
+        'directAccessGrantsEnabled': false,
+        'clientAuthenticatorType': 'client-secret',
+        'protocol': 'openid-connect',
+        'fullScopeAllowed': false,
+        'redirectUris': [],
+        'webOrigins': [],
+      }, recursive=True) }}
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  when: __r_kc_service_client_check.json | length > 0
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Fetch client UUID"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients?clientId={{ _kc_service_client.clientId }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_service_client_details
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Set client UUID fact"
+  ansible.builtin.set_fact:
+    _kc_service_client_uuid: "{{ __r_kc_service_client_details.json[0].id }}"
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Reconcile client scope assignments"
+  ansible.builtin.include_tasks: keycloak_client_scope_assignments.yaml
+  vars:
+    _kc_client_id: "{{ _kc_service_client.clientId }}"
+    _kc_client_uuid: "{{ _kc_service_client_uuid }}"
+    _kc_default_client_scopes: "{{ _kc_service_client.defaultClientScopes }}"
+    _kc_optional_client_scopes: "{{ _kc_service_client.optionalClientScopes }}"
+
+- name: "{{ _kc_service_client.clientId }} | Fetch current client realm scope mappings"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_service_client_uuid }}/scope-mappings/realm"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_service_client_scope_roles
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Fetch realm roles"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/roles/{{ item | urlencode }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_service_client_role
+  loop: "{{ _kc_service_client.realmRoles }}"
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Assign missing client realm scope mappings"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_service_client_uuid }}/scope-mappings/realm"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      - "{{ item.json }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  loop: "{{ __r_kc_service_client_role.results }}"
+  when:
+    - item is succeeded
+    - item is not skipped
+    - item.item not in (__r_kc_service_client_scope_roles.json | map(attribute='name') | list)
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Fetch service account user"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _kc_service_client_uuid }}/service-account-user"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_service_account_user
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Fetch current service-account realm role mappings"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/users/{{ __r_kc_service_account_user.json.id }}/role-mappings/realm"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_kc_service_account_roles
+  no_log: true
+
+- name: "{{ _kc_service_client.clientId }} | Assign missing service-account realm roles"
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/users/{{ __r_kc_service_account_user.json.id }}/role-mappings/realm"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+      Content-Type: application/json
+    body_format: json
+    body:
+      - "{{ item.json }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: [204]
+  loop: "{{ __r_kc_service_client_role.results }}"
+  when:
+    - item is succeeded
+    - item is not skipped
+    - item.item not in (__r_kc_service_account_roles.json | map(attribute='name') | list)
+  no_log: true
