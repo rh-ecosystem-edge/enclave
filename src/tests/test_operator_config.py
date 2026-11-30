@@ -68,7 +68,7 @@ def installed_cli(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def offline_cli_env(tmp_path: Path, installed_cli: Path) -> dict[str, str]:
-    """Replace only oc, rejecting writes so installed CLI tests cannot mutate a cluster."""
+    """Use a pending CSV above release defaults and reject all oc writes."""
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     fake_oc = fake_bin / "oc"
@@ -77,7 +77,7 @@ def offline_cli_env(tmp_path: Path, installed_cli: Path) -> dict[str, str]:
         "printf '%s\\n' "
         '\'{"spec":{"channel":"baseline"},"items":['
         '{"metadata":{"name":"test-plan"},"status":{"phase":"RequiresApproval"},'
-        '"spec":{"clusterServiceVersionNames":["quay-operator.v3.15.10"]}}'
+        '"spec":{"clusterServiceVersionNames":["quay-operator.v99.0.0"]}}'
         "]}'\n",
     )
     fake_oc.chmod(0o755)
@@ -97,7 +97,7 @@ def offline_cli_env(tmp_path: Path, installed_cli: Path) -> dict[str, str]:
     [
         None,
         "operators: []",
-        "operators: [{name: quay-operator, version: 3.15.10, channel: fast-test}]",
+        "operators: [{name: quay-operator, version: 99.0.0, channel: fast-test}]",
     ],
 )
 def test_installed_operator_config_outside_checkout(
@@ -131,7 +131,7 @@ def test_installed_operator_config_outside_checkout(
         "quay-enterprise/quay-operator channel=fast-test" in result.stderr
     ) == overridden
     assert (
-        "[UPDATE] quay-enterprise/quay-operator:3.15.10" in result.stderr
+        "[UPDATE] quay-enterprise/quay-operator:99.0.0" in result.stderr
     ) == overridden
     assert result.stderr.count("Updating Subscription ") == 15
 
@@ -152,6 +152,52 @@ def _operator_upgrade_dry_run_tasks(root: Path) -> list[dict[str, Any]]:
     command = selected[1]["ansible.builtin.command"]
     command["argv"] = "{{ (" + command["argv"].strip()[2:-2] + ") + ['--dry-run'] }}"
     return selected
+
+
+def test_upgrade_sync_and_operator_phase_order() -> None:
+    """Keep current/new-release sync separate from the ordered upgrade phases."""
+    root = package_data_path("defaults", "operators.yaml").parent.parent
+    guide = (root / "docs/UPGRADE.md").read_text()
+    steps = guide.split("### Upgrade Steps", 1)[1].split("## Migration System", 1)[0]
+    current_sync, new_sync, upgrade = (
+        steps.index("./sync.sh"),
+        steps.rindex("./sync.sh"),
+        steps.index("./upgrade.sh"),
+    )
+    assert steps.count("    ./sync.sh") == 2
+    assert current_sync < steps.index("**Extract tarball**") < new_sync < upgrade
+    commands = [
+        "mgmt-cluster-version --use-defaults",
+        "plugin-operator-versions --plugin=<storage plugin",
+        "operator-versions --use-defaults --operators-vars-file",
+        "plugin-operator-versions --plugin=<enabled addon plugin",
+    ]
+    positions = [steps.index(command) for command in commands]
+    assert positions == sorted(positions)
+    tasks = yaml.safe_load((root / "playbooks/upgrade.yaml").read_text())[0]["tasks"]
+    names = [task["name"] for task in tasks]
+    assert len(names) == len(set(names))
+    phases = [
+        "Run migrations",
+        "Run metal3 upgrade tasks",
+        "Upgrade management cluster OpenShift version",
+        "Upgrade foundation plugin operator versions",
+        "Check for optional core operator override",
+        "Upgrade operator versions",
+        "Upgrade addon plugin operator versions",
+    ]
+    positions = [names.index(phase) for phase in phases]
+    assert positions == sorted(positions)
+    for plugin_type in ("foundation", "addon"):
+        discovery = tasks[
+            names.index(f"Discover {plugin_type} plugin operators to upgrade")
+        ]
+        assert discovery["vars"]["plugin_type"] == plugin_type
+        assert discovery["when"] == "upgrade_operators | default(true) | bool"
+    assert (root / "sync.sh").read_text().count("playbooks/02-mirror.yaml") == 1
+    upgrade_script = (root / "upgrade.sh").read_text()
+    assert upgrade_script.count("ansible-playbook playbooks/upgrade.yaml") == 1
+    assert "./sync.sh" not in upgrade_script
 
 
 @pytest.mark.parametrize(
@@ -330,10 +376,12 @@ def test_operator_settings_reject_before_dispatch(
         arguments += ["--operators-vars-file", str(override)]
         expected_source = str(override)
     elif source == "plugin":
-        plugin_file = defaults.parent / "plugin.yaml"
+        plugin_dir = defaults.parent / "plugins/test"
+        plugin_dir.mkdir(parents=True)
+        plugin_file = plugin_dir / "plugin.yaml"
         plugin_file.write_text(yaml.safe_dump({"operators": entries}))
         mocker.patch(
-            "enclave.reconcile.cli.package_data_path", return_value=plugin_file
+            "enclave.reconcile.cli.package_data_path", return_value=plugin_dir.parent
         )
         arguments = ["plugin-operator-versions", "--plugin", "test"]
         expected_source = "Plugin 'test'"
@@ -409,7 +457,9 @@ def test_plugin_settings_preserve_consumer_accepted_forms(
     tmp_path: Path, mocker: MockerFixture, version: str, channel: str | None
 ) -> None:
     """Preflight retains numeric components, custom suffixes and optional channels."""
-    plugin_file = tmp_path / "plugin.yaml"
+    plugin_dir = tmp_path / "plugins/test"
+    plugin_dir.mkdir(parents=True)
+    plugin_file = plugin_dir / "plugin.yaml"
     plugin_file.write_text(
         yaml.safe_dump({
             "operators": [
@@ -422,7 +472,9 @@ def test_plugin_settings_preserve_consumer_accepted_forms(
             ]
         })
     )
-    mocker.patch("enclave.reconcile.cli.package_data_path", return_value=plugin_file)
+    mocker.patch(
+        "enclave.reconcile.cli.package_data_path", return_value=plugin_dir.parent
+    )
     dispatch = mocker.patch("enclave.reconcile.cli.operator_versions_reconcile")
     result = CliRunner().invoke(
         cli,
@@ -743,7 +795,7 @@ def test_dangling_override_symlink_fails(
         (None, True),
         ("operators: []", True),
         (
-            "operators: [{name: quay-operator, version: 3.15.10}, {name: multicluster-engine, channel: fast-test}]",
+            "operators: [{name: quay-operator, version: 99.0.0}, {name: multicluster-engine, channel: fast-test}]",
             True,
         ),
         ("operators: [{name: lvms-operator, version: 9.9.9}]", False),
@@ -862,8 +914,8 @@ def test_ansible_install_and_mirror_consumers(
             f"{operator['namespace']}/{operator['name']} channel={operator['channel']}"
             in upgrade_log
         )
-    assert ("[UPDATE] quay-enterprise/quay-operator:3.15.10" in upgrade_log) == (
-        content is not None and "3.15.10" in content
+    assert ("[UPDATE] quay-enterprise/quay-operator:99.0.0" in upgrade_log) == (
+        content is not None and "99.0.0" in content
     )
     _assert_upgrade_matches(
         tmp_path / "defaults/operators.yaml", override, effective["operators"], mocker
