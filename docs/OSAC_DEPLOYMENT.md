@@ -137,6 +137,10 @@ The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
 
 > **Note:** AAP takes 30+ minutes to become fully available. The deploy step waits up to 45 minutes for the AAP gateway.
 
+### External tenant OIDC IdP CA trust
+
+RHBK mounts the shared trust-manager `ca-bundle` ConfigMap and uses it as the Keycloak outbound truststore. To trust a private-CA external tenant OIDC IdP, set `rhbk_oidc_idp_ca_file` in `config/plugins/rhbk.yaml` to a PEM-encoded CA file on the Landing Zone before deploying RHBK. If the setting is added, changed, or removed after RHBK has already been deployed, rerun the RHBK deployment so Enclave updates the shared trust bundle accordingly. This is the Enclave equivalent of the upstream `keycloak.oidcIdpTrust.caPem` value. Enclave validates that the file contains only parseable X.509 certificates by using OpenSSL, merges those certificates into the shared trust bundle, and removes them from that bundle when the setting is unset. Keycloak uses the resulting bundle for outbound TLS to the IdP.
+
 ### Experience Bundle
 
 The `osac` experience defines the complete plugin stack:

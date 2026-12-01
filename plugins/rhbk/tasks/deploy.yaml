@@ -10,7 +10,18 @@
   ansible.builtin.set_fact:
     rhbk_hostname: "keycloak.{{ __r_ingress_config.resources[0].spec.domain }}"
 
-- name: Ensure namespace exists
+- name: Load trust-manager defaults
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../plugins/trust-manager/defaults.yaml"
+    name: _rhbk_trust_manager_defaults
+
+- name: Resolve trust-manager bundle settings without overriding user configuration
+  ansible.builtin.set_fact:
+    trust_manager_ca_bundle_name: "{{ trust_manager_ca_bundle_name | default(_rhbk_trust_manager_defaults.trust_manager_ca_bundle_name) }}"
+    trust_manager_ca_bundle_key: "{{ trust_manager_ca_bundle_key | default(_rhbk_trust_manager_defaults.trust_manager_ca_bundle_key) }}"
+    trust_manager_ca_bundle_label: "{{ trust_manager_ca_bundle_label | default(_rhbk_trust_manager_defaults.trust_manager_ca_bundle_label) }}"
+
+- name: Ensure namespace exists with CA bundle label
   kubernetes.core.k8s:
     state: present
     definition:
@@ -18,10 +29,77 @@
       kind: Namespace
       metadata:
         name: "{{ rhbk_ns }}"
+        labels: "{{ { trust_manager_ca_bundle_label: 'true' } }}"
   register: __r_rhbk_ns
   retries: "{{ k8s_retries }}"
   delay: "{{ k8s_delay }}"
   until: __r_rhbk_ns is success
+
+- name: Create external tenant OIDC IdP CA Secret
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: keycloak-oidc-idp-ca
+        namespace: cert-manager
+        labels:
+          osac.openshift.io/ca-bundle: additional
+      type: Opaque
+      stringData:
+        ca.crt: "{{ lookup('ansible.builtin.file', rhbk_oidc_idp_ca_file) }}"
+  register: __r_oidc_idp_ca_secret
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_oidc_idp_ca_secret is success
+  when: rhbk_oidc_idp_ca_file | default('') | length > 0
+  no_log: true
+
+- name: Remove external tenant OIDC IdP CA Secret when the setting is unset
+  kubernetes.core.k8s:
+    state: absent
+    api_version: v1
+    kind: Secret
+    name: keycloak-oidc-idp-ca
+    namespace: cert-manager
+  register: __r_oidc_idp_ca_secret_absent
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_oidc_idp_ca_secret_absent is success
+  when: rhbk_oidc_idp_ca_file | default('') | length == 0
+
+- name: Wait for CA bundle in RHBK namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: "{{ trust_manager_ca_bundle_name }}"
+    namespace: "{{ rhbk_ns }}"
+  register: __r_rhbk_ca_bundle
+  retries: 30
+  delay: 10
+  until:
+    - __r_rhbk_ca_bundle.resources | length > 0
+    - __r_rhbk_ca_bundle.resources[0].data[trust_manager_ca_bundle_key] is defined
+    - __r_rhbk_ca_bundle.resources[0].data[trust_manager_ca_bundle_key] | length > 0
+
+- name: Wait for configured external tenant OIDC IdP CA in distributed bundle
+  ansible.builtin.command:
+    argv:
+      - "{{ plugin_dir }}/files/ca_bundle_wait.sh"
+  environment:
+    OC_BIN: "{{ workingDir }}/bin/oc"
+    BUNDLE_NAME: "{{ trust_manager_ca_bundle_name }}"
+    BUNDLE_NAMESPACE: "{{ rhbk_ns }}"
+    BUNDLE_KEY: "{{ trust_manager_ca_bundle_key }}"
+    HELPER_PATH: "{{ plugin_dir }}/files/ca_bundle.py"
+    EXPECTED_PATH: "{{ rhbk_oidc_idp_ca_file }}"
+  register: __r_oidc_idp_ca_bundle_check
+  retries: 30
+  delay: 10
+  until: __r_oidc_idp_ca_bundle_check.rc == 0
+  changed_when: false
+  when: rhbk_oidc_idp_ca_file | default('') | length > 0
 
 - name: Read existing database credentials Secret
   kubernetes.core.k8s_info:
@@ -273,6 +351,10 @@
           hostname: "{{ rhbk_hostname }}"
         http:
           tlsSecret: rhbk-tls
+        truststores:
+          ca-bundle:
+            configMap:
+              name: "{{ trust_manager_ca_bundle_name }}"
         db:
           vendor: postgres
           host: "{{ rhbk_db_name }}"
@@ -305,6 +387,10 @@
           hostname: "{{ rhbk_hostname }}"
         http:
           tlsSecret: rhbk-tls
+        truststores:
+          ca-bundle:
+            configMap:
+              name: "{{ trust_manager_ca_bundle_name }}"
   register: __r_keycloak
   retries: "{{ k8s_retries }}"
   delay: "{{ k8s_delay }}"
