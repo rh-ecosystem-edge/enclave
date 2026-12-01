@@ -26,6 +26,7 @@
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ r_uid.stdout }}/bus"
     _quay_config_path: "{{ workingDir }}/data/quay-config/config.yaml"
     _quay_app_unit: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-app.service"
+   # Do not change this since it is used by scripts/upgrade/teardown_mirror_registry_1x.sh
     _pg_marker: "{{ workingDir }}/data/.pg-migration-done"
 
 - name: Migrate Quay backend to PostgreSQL
