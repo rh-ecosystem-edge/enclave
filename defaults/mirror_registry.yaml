@@ -6,6 +6,7 @@ quayHostname: "mirror.{{ baseDomain }}"
 quayCAPath: "{{ workingDir }}/data/quay-rootCA/rootCA.pem"
 
 # Quay root CA, TLS certificate and key reused when installing mirror-registry
+# Do not change without updating scripts/upgrade/teardown_mirror_registry_1x.sh
 quayPreservedCertDir: "{{ workingDir }}/quay-ca-preserved"
 
 # PostgreSQL backend migration (KCS 7140667)
