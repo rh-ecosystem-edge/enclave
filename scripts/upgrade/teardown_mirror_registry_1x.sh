@@ -36,9 +36,17 @@ container_running() {
     [ "$(podman container inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]
 }
 
-container_has_env() {
-    podman container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
-        | grep -q "^$2="
+# Prints "present" or "absent" for environment variable $2 of container $1, or "unknown"
+# when the container cannot be inspected.
+container_env_state() {
+    local env
+    if ! env="$(podman container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null)"; then
+        echo unknown
+    elif grep -q "^$2=" <<< "${env}"; then
+        echo present
+    else
+        echo absent
+    fi
 }
 
 if [ ! -e "${quayAppUnit}" ] && ! podman container exists quay-app \
@@ -53,11 +61,24 @@ info "Detected state: pg-migration marker=$([ -e "${pgMarker}" ] && echo present
 info "Detected state: quay-app running=$(container_running quay-app && echo yes || echo no)"
 info "Detected state: quay-postgres running=$(container_running quay-postgres && echo yes || echo no), image=${pgImage:-none}"
 
-if [ -e "${pgMarker}" ] \
-        || container_has_env quay-postgres POSTGRESQL_MAX_CONNECTIONS; then
+if [ -e "${pgMarker}" ]; then
     info "mirror-registry 2.x detected, nothing to do"
     exit 0
 fi
+
+pgMaxConnections="$(container_env_state quay-postgres POSTGRESQL_MAX_CONNECTIONS)"
+info "Detected state: quay-postgres POSTGRESQL_MAX_CONNECTIONS=${pgMaxConnections}"
+case "${pgMaxConnections}" in
+    present)
+        info "mirror-registry 2.x detected, nothing to do"
+        exit 0
+        ;;
+    unknown)
+        error "Cannot inspect the quay-postgres container, refusing to continue"
+        error "Make sure the quay-pod, quay-postgres and quay-app services are running and re-run"
+        exit 1
+        ;;
+esac
 
 if ! container_running quay-app \
         || ! container_running quay-postgres \
@@ -77,36 +98,29 @@ declare -A preservedFiles=(
     [ssl.key]="${dataDir}/quay-config/ssl.key"
 )
 
-preserved_complete() {
-    local name
-    for name in "${!preservedFiles[@]}"; do
-        [ -s "${preservedDir}/${name}" ] || return 1
-    done
-}
-
-if preserved_complete; then
-    info "Quay certificates already preserved in ${preservedDir}"
-else
-    for name in "${!preservedFiles[@]}"; do
-        if [ ! -s "${preservedFiles[${name}]}" ]; then
-            error "Missing ${preservedFiles[${name}]}, refusing to remove mirror-registry 1.x"
-            exit 1
-        fi
-    done
-    if ! openssl x509 -checkend 0 -noout -in "${preservedFiles[ssl.cert]}" >/dev/null; then
-        error "Quay certificate ${preservedFiles[ssl.cert]} is expired, refusing to remove mirror-registry 1.x"
+for name in "${!preservedFiles[@]}"; do
+    if [ ! -s "${preservedFiles[${name}]}" ]; then
+        error "Missing ${preservedFiles[${name}]}, refusing to remove mirror-registry 1.x"
         exit 1
     fi
-
-    info "Preserving Quay certificates in ${preservedDir}"
-    tmpDir="$(mktemp -d "${workingDir}/.quay-ca-preserved.XXXXXX")"
-    for name in "${!preservedFiles[@]}"; do
-        cp -p -- "${preservedFiles[${name}]}" "${tmpDir}/${name}"
-    done
-    chmod 0700 "${tmpDir}"
-    rm -rf -- "${preservedDir}"
-    mv -- "${tmpDir}" "${preservedDir}"
+done
+if ! openssl x509 -checkend 0 -noout -in "${preservedFiles[ssl.cert]}" >/dev/null; then
+    error "Quay certificate ${preservedFiles[ssl.cert]} is expired, refusing to remove mirror-registry 1.x"
+    exit 1
 fi
+
+info "Preserving Quay certificates in ${preservedDir}"
+tmpDir="$(mktemp -d "${workingDir}/.quay-ca-preserved.XXXXXX")"
+for name in "${!preservedFiles[@]}"; do
+    cp -p -- "${preservedFiles[${name}]}" "${tmpDir}/${name}"
+done
+chmod 0700 "${tmpDir}"
+if [ -e "${preservedDir}" ]; then
+    backupDir="${preservedDir}.$(date +%Y%m%d_%H%M%S)"
+    info "Moving existing ${preservedDir} to ${backupDir}"
+    mv -- "${preservedDir}" "${backupDir}"
+fi
+mv -- "${tmpDir}" "${preservedDir}"
 
 info "Uninstalling mirror-registry 1.x"
 "${workingDir}/bin/mirror-registry" uninstall --quayRoot "${dataDir}" --autoApprove -v
