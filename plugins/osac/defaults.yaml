@@ -57,6 +57,10 @@ osac_keycloak_validate_certs: true
 osac_keycloak_realm_roles:
   - name: tenant-admin
     description: Full administration of a tenant
+  - name: tenant-reader
+    description: Read-only access within the user's existing tenant scope
+  - name: cloud-provider-reader
+    description: Read-only access within the user's existing provider scope
   - name: tenant-user-manager
     description: Manage users within a tenant
   - name: tenant-idp-manager
@@ -98,6 +102,32 @@ osac_keycloak_client_scopes:
           introspection.token.claim: "true"
           multivalued: "false"
           aggregate.attrs: "false"
+  - name: organization
+    description: Additional claims about the organization a subject belongs to
+    attributes:
+      include.in.token.scope: "true"
+      consent.screen.text: "${organizationScopeConsentText}"
+      display.on.consent.screen: "true"
+    protocolMappers:
+      - name: organization
+        protocol: openid-connect
+        protocolMapper: oidc-organization-membership-mapper
+        consentRequired: false
+        config:
+          introspection.token.claim: "true"
+          multivalued: "true"
+          userinfo.token.claim: "true"
+          id.token.claim: "true"
+          access.token.claim: "true"
+          claim.name: organization
+      - name: organization-groups
+        protocol: openid-connect
+        protocolMapper: oidc-organization-group-membership-mapper
+        consentRequired: false
+        config:
+          id.token.claim: "true"
+          access.token.claim: "true"
+          userinfo.token.claim: "true"
   - name: osac-api
     description: OSAC API
     attributes:

@@ -130,12 +130,23 @@ The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
 
 1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists
 2. **mirror** — mirrors images (disconnected environments only)
-3. **post-operators** — creates osac namespace, the Keycloak realm (roles, client scopes, clients; `osac-controller` tokens carry the `osac-api` audience OpenBao requires), PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
+3. **post-operators** — creates the OSAC Keycloak realm, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
 4. **helm deploy** — installs the OSAC Helm chart
 5. **deploy** — waits for AAP, creates access token, patches the OSAC operator
 6. **post-validate** — verifies all components are healthy
 
 > **Note:** AAP takes 30+ minutes to become fully available. The deploy step waits up to 45 minutes for the AAP gateway.
+
+### OSAC Keycloak realm configuration
+
+The OSAC plugin reconciles the `osac` realm to the OSAC realm contract:
+
+- Realm roles: `tenant-admin`, `tenant-reader`, `cloud-provider-reader`, `tenant-user-manager`, `tenant-idp-manager`, and `osac-csi-driver`.
+- Public clients: `osac-cli` and `osac-ui`.
+- Confidential service clients: `osac-controller`, `osac-admin`, and `osac-csi-driver`.
+- Client scopes: `groups`, `username`, `organization`, and `osac-api`.
+
+The `osac-ui` redirect URIs and web origins are derived from the cluster ingress domain. The `osac-csi-driver` service account is mapped to the `osac-csi-driver` realm role. Client-scope protocol mappers and default/optional client-scope assignments are reconciled idempotently, including moving a scope between those classifications.
 
 ### Experience Bundle
 

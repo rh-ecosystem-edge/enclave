@@ -11,6 +11,9 @@
 #   5.  Get Keycloak admin credentials
 #   6.  Obtain Keycloak admin access token via REST API
 #   7.  Create osac realm (idempotent)
+#   7a. Create OSAC realm roles
+#   7b. Create OSAC client scopes
+#   7c. Create OSAC public and service clients
 #   8.  Create and configure osac-controller client (via keycloak_client.yaml)
 #   8b. Create and configure osac-admin client (via keycloak_client.yaml)
 #   9.  Fetch client UUID + secret, create fulfillment-controller-credentials
@@ -93,6 +96,10 @@
 - name: Set Keycloak hostname
   ansible.builtin.set_fact:
     _osac_keycloak_hostname: "{{ osac_keycloak_name }}.{{ __r_ingress_config.resources[0].spec.domain }}"
+
+- name: Set OSAC UI URL
+  ansible.builtin.set_fact:
+    _osac_ui_url: "https://osac-ui-osac.{{ __r_ingress_config.resources[0].spec.domain }}"
 
 # =====================================================================
 # 4. Add Keycloak route hostname to /etc/hosts (connected mode only)
@@ -217,51 +224,85 @@
   loop: "{{ osac_keycloak_client_scopes }}"
 
 # =====================================================================
-# 7c. Create osac-cli public client for UI/CLI login
+# 7c. Create the public osac-cli client for UI/CLI login
 # =====================================================================
 
-- name: Check if osac-cli client exists
-  ansible.builtin.uri:
-    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients?clientId=osac-cli"
-    method: GET
-    headers:
-      Authorization: "Bearer {{ _osac_kc_token }}"
-    validate_certs: "{{ osac_keycloak_validate_certs }}"
-    ca_path: "{{ _osac_keycloak_ca_path }}"
-    status_code: 200
-  register: __r_osac_cli_check
-  no_log: true
-
-- name: Create osac-cli public client
-  ansible.builtin.uri:
-    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients"
-    method: POST
-    headers:
-      Authorization: "Bearer {{ _osac_kc_token }}"
-      Content-Type: application/json
-    body_format: json
-    body:
+- name: Set up osac-cli public client
+  ansible.builtin.include_tasks: keycloak_public_client.yaml
+  vars:
+    _kc_public_client:
       clientId: osac-cli
-      enabled: true
-      publicClient: true
-      standardFlowEnabled: true
-      directAccessGrantsEnabled: false
-      serviceAccountsEnabled: false
-      protocol: openid-connect
+      name: OSAC CLI
+      description: OSAC command-line interface
+      rootUrl: ""
+      redirectUris:
+        - http://localhost
+      webOrigins:
+        - http://localhost
       defaultClientScopes:
         - groups
         - basic
         - username
+        - organization
+        - roles
+        - osac-api
+        - email
+        - profile
+      optionalClientScopes: []
+
+# =====================================================================
+# 7c1. Create the public osac-ui client used by the OSAC web console
+# =====================================================================
+
+- name: Set up osac-ui public client
+  ansible.builtin.include_tasks: keycloak_public_client.yaml
+  vars:
+    _kc_public_client:
+      clientId: osac-ui
+      name: OSAC UI
+      description: OSAC web console
+      rootUrl: "{{ _osac_ui_url }}"
+      redirectUris:
+        - "{{ _osac_ui_url }}/callback"
+        - "{{ _osac_ui_url }}/*"
+      webOrigins:
+        - "{{ _osac_ui_url }}"
+      defaultClientScopes:
+        - groups
+        - basic
+        - username
+        - organization
         - roles
         - osac-api
       optionalClientScopes: []
-      redirectUris:
-        - http://localhost
-    validate_certs: "{{ osac_keycloak_validate_certs }}"
-    ca_path: "{{ _osac_keycloak_ca_path }}"
-    status_code: [201]
-  when: __r_osac_cli_check.json | length == 0
-  no_log: true
+
+# =====================================================================
+# 7c2. Create the confidential osac-csi-driver service client
+# =====================================================================
+
+- name: Set up osac-csi-driver service client
+  ansible.builtin.include_tasks: keycloak_service_client.yaml
+  vars:
+    _kc_service_client:
+      clientId: osac-csi-driver
+      name: OSAC CSI driver
+      description: OSAC CSI driver service account for fulfillment-service access
+      defaultClientScopes:
+        - web-origins
+        - acr
+        - profile
+        - roles
+        - basic
+        - email
+        - osac-api
+      optionalClientScopes:
+        - address
+        - phone
+        - organization
+        - offline_access
+        - microprofile-jwt
+      realmRoles:
+        - osac-csi-driver
 
 # =====================================================================
 # 7d. Create groups and test users
