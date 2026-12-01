@@ -372,6 +372,9 @@ cephadm shell -- ceph config set global mon_allow_pool_size_one true
 # condition that blocks Available. Replica-less single-node pools are
 # intentional here, so silence the resulting warning.
 cephadm shell -- ceph config set global mon_warn_on_pool_no_redundancy false
+# The mon's default 30% free warning fires on the LZ's single disk before the
+# OSD full_ratio does; 20% aligns it with the real constraint.
+cephadm shell -- ceph config set global mon_data_avail_warn 20
 success "Single-node replication configured"
 
 # Step 7: Deploy RadosGW

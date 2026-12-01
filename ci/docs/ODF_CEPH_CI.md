@@ -77,15 +77,25 @@ wall throughout a disconnected mirror.
 
 ### OSD sizing
 
-CI runs **3 x 300GB** loopback OSDs = 900GB raw, ~855GB usable at
-`osd_pool_default_size=1`. This is set in `setup_ceph_on_lz.sh`
-(`OSD_SIZE_GB=300`), overriding the `setup_ceph.sh` standalone default of 50GB.
+`vm_infra.py` emits `ENCLAVE_CEPH_OSD_SIZE_GB` in `cluster-env.sh` and owns the
+sizing together with the LZ disk; `setup_ceph_on_lz.sh` consumes it (an explicit
+`OSD_SIZE_GB` env still wins). Plain ODF runs **3 x 300GB** loopback OSDs =
+900GB raw, ~855GB usable at `osd_pool_default_size=1`; ODF+SNO runs
+**3 x 500GB** = 1500GB raw, on a **3000 GiB** LZ disk. `setup_ceph.sh` also
+tunes `mon_data_avail_warn` from the default 30% down to 20%: the mon's disk
+warning would otherwise fire on the LZ's space-constrained single disk before
+the OSD `full_ratio` — the real constraint — does.
 
-Why 300GB: a disconnected mirror pushes **~512GB** of image blobs into RadosGW's
-`default.rgw.buckets.data`. The earlier 200GB OSDs (600GB raw) overflowed --
-one OSD crossed `full_ratio` and froze the whole cluster (see below). 300GB
-keeps the hottest OSD near ~63% for the current imageset, leaving headroom for
-imageset growth.
+Why 300GB for plain ODF: a disconnected mirror pushes **~512GB** of image blobs
+into RadosGW's `default.rgw.buckets.data`. The earlier 200GB OSDs (600GB raw)
+overflowed -- one OSD crossed `full_ratio` and froze the whole cluster (see
+below). 300GB keeps the hottest OSD near ~63% for the current imageset, leaving
+headroom for imageset growth.
+
+Why 500GB for ODF+SNO: the SNO's hub-side PVC footprint plus the openshift-ai
+Quay re-mirror overflow the 3x300GB sizing. 3x500GB keeps the hottest OSD below
+the wall for that combination; the 3000 GiB LZ disk keeps the measured peak (~2050-2100 GiB)
+under 80% of the filesystem while the runner's 2850 GB NVMe stays under ~90%.
 
 ### The full-ratio failure mode (read this before touching sizing)
 
@@ -261,7 +271,7 @@ The script is idempotent. Environment variables for customization:
 | `CEPH_HOST_IP` | auto-detected | Host IP for Ceph to bind to |
 | `CEPH_RELEASE` | `reef` | Ceph release to install |
 | `OSD_COUNT` | `3` | Number of loopback OSDs |
-| `OSD_SIZE_GB` | `50` | Size per OSD (sparse). CI overrides this to **300** via `setup_ceph_on_lz.sh` -- see [Capacity and sizing](#capacity-and-sizing) |
+| `OSD_SIZE_GB` | `50` | Size per OSD (sparse). CI uses **300** (plain ODF) or **500** (ODF+SNO) from `cluster-env.sh`'s `ENCLAVE_CEPH_OSD_SIZE_GB` — see [Capacity and sizing](#capacity-and-sizing) |
 | `RGW_PORT` | `7480` | RadosGW port |
 | `LOOP_DIR` | `/var/lib/ceph-loops` | Directory for loopback image files |
 | `SKIP_LOOPBACK_SERVICE` | `false` | Skip systemd loopback service |
