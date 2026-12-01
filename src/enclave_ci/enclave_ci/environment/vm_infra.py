@@ -247,10 +247,9 @@ class Config:
             default_master_mem = 49152
             default_master_vcpu = 16
             default_master_extra = 60
-            # ODF additionally keeps a second copy of the mirror on the LZ: oc-mirror's
-            # local container cache plus the Ceph loopback OSD files (~900 GB raw, 3x
-            # OSD_SIZE_GB) that back RadosGW/RBD, on top of the mirror/OS/buffer.
-            default_lz_disk = 2000 if additional_sno_vm else 1500
+            # ODF keeps a second mirror copy on the LZ plus the Ceph loopback
+            # OSD backing files; the SNO variant needs the extra room.
+            default_lz_disk = 3000 if additional_sno_vm else 1500
             # ODF stands up a single-node Ceph cluster (MON + MGR + OSDs) on the
             # LZ alongside Quay and oc-mirror; 8 GB (and even 16 GB) is not enough
             # and the guest OOM-kills Quay during the operators phase, so give ODF
@@ -1061,6 +1060,15 @@ def _cluster_env_lines(cfg: Config, macs: dict[str, dict[str, str]]) -> list[str
             (f"ENCLAVE_MASTER_{i}_CLUSTER_IP", cfg.master_cluster_ip(i)),
             (f"ENCLAVE_MASTER_{i}_UUID", vm_uuid(cfg.cluster_name, name)),
         ]
+    # Ceph runs only on ODF, on the LZ disk vm_infra sizes. Emit the per-OSD
+    # size so setup_ceph_on_lz.sh consumes it instead of deriving it; the SNO
+    # variant needs larger OSDs for the hub-side plus openshift-ai workload.
+    if cfg.storage_plugin == "odf":
+        pairs.append((
+            "ENCLAVE_CEPH_OSD_SIZE_GB",
+            str(500 if cfg.additional_sno_vm else 300),
+        ))
+
     # Additional SNO VM. ENABLED is always emitted so downstream can branch on it;
     # identity follows only when the VM is created. It reuses ENCLAVE_BMC_ENDPOINT
     # and ENCLAVE_BASE_DOMAIN (already emitted).

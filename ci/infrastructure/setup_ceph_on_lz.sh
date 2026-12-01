@@ -10,7 +10,8 @@
 #
 # Usage: ./setup_ceph_on_lz.sh
 # Environment:
-#   OSD_SIZE_GB            - Size per OSD in GB (default: 20)
+#   OSD_SIZE_GB            - Size per OSD in GB (default: ENCLAVE_CEPH_OSD_SIZE_GB
+#                            from cluster-env.sh — 300 plain ODF, 500 ODF+SNO)
 #   ENCLAVE_CLUSTER_NAME   - Cluster name (default: enclave-test)
 
 set -euo pipefail
@@ -51,11 +52,9 @@ fi
 setup_ssh_config "$CLUSTER_IP"
 
 # 3 loopback OSDs of this size back the LZ Ceph (RadosGW object store + RBD).
-# 200GB (600GB raw) overflowed: the disconnected mirror pushes ~512GB of blobs
-# into RadosGW, one OSD crossed the 0.95 full_ratio, Ceph froze all writes and
-# Quay's boot.py hung on its Postgres RBD commit. 300GB (900GB raw, ~855 usable)
-# keeps the hottest OSD near 63% for the current imageset.
-OSD_SIZE_GB="${OSD_SIZE_GB:-300}"
+# vm_infra.py emits ENCLAVE_CEPH_OSD_SIZE_GB in cluster-env.sh and owns the
+# sizing with the LZ disk: 300GB for plain ODF, 500GB for ODF+SNO.
+OSD_SIZE_GB="${OSD_SIZE_GB:-${ENCLAVE_CEPH_OSD_SIZE_GB:-300}}"
 
 info "========================================="
 info "Ceph Setup on Landing Zone"

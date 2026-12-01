@@ -254,7 +254,7 @@ sushy-tools uses them as Redfish system IDs (`bmcSystemId`).
 | `MASTER_DISK` | no | 120 | Master primary disk in GiB |
 | `MASTER_EXTRA_DISK` | derived | 1200 (disconnected+lvms) / 60 | Master extra disk in GiB; not directly overridable — derived from `STORAGE_PLUGIN` and `ENCLAVE_DEPLOYMENT_MODE` |
 | `LANDINGZONE_MEMORY` | no | 16384 / 24576 (odf) | Landing Zone RAM in MiB; the odf default gives Ceph-on-LZ headroom |
-| `LANDINGZONE_DISK` | no | 600 (connected) / 1000 (disconnected) / 1500 (disconnected + SNO) / 1500 (odf) / 2000 (odf + SNO) | Landing Zone disk in GiB. Disconnected mirrors the full release locally; disconnected + SNO/OpenShift AI gets extra mirror headroom; odf additionally needs ~900 GB for the Ceph loopback OSD files and gets 2000 GiB with SNO |
+| `LANDINGZONE_DISK` | no | 600 (connected) / 1000 (disconnected) / 1500 (disconnected + SNO) / 1500 (odf) / 3000 (odf + SNO) | Landing Zone disk in GiB. Disconnected mirrors the full release locally; disconnected + SNO/OpenShift AI gets extra mirror headroom; odf additionally hosts the Ceph loopback OSD files (3x `ENCLAVE_CEPH_OSD_SIZE_GB`) and gets 3000 GiB with SNO |
 | `LANDINGZONE_VCPU` | no | 16 | Landing Zone vCPU count |
 | `SNO_VM_MEMORY` | no | 32768 | SNO VM RAM in MiB |
 | `SNO_VM_VCPU` | no | 16 | SNO VM vCPU count |
