@@ -22,13 +22,25 @@
     # the cluster instead of generating a new one.
     - name: Deploy mirror-registry
       no_log: true
-      ansible.builtin.command: |
-        {{ workingDir }}/bin/mirror-registry  install --quayHostname "{{ quayHostname }}" --quayRoot {{ workingDir }}/data --initPassword "{{ quayPassword }}" --initUser "{{ quayUser }}"
-        {{ _ssl_args }}
+      ansible.builtin.command:
+        argv: "{{ _install_argv + (_ssl_argv if (r_preserved_cert.stat.exists and r_preserved_key.stat.exists) else []) }}"
       vars:
-        _ssl_args: >-
-          {{ ('--sslCert ' ~ quayPreservedCertDir ~ '/ssl.cert --sslKey ' ~ quayPreservedCertDir ~ '/ssl.key')
-             if (r_preserved_cert.stat.exists and r_preserved_key.stat.exists) else '' }}
+        _install_argv:
+          - "{{ workingDir }}/bin/mirror-registry"
+          - install
+          - --quayHostname
+          - "{{ quayHostname }}"
+          - --quayRoot
+          - "{{ workingDir }}/data"
+          - --initPassword
+          - "{{ quayPassword }}"
+          - --initUser
+          - "{{ quayUser }}"
+        _ssl_argv:
+          - --sslCert
+          - "{{ quayPreservedCertDir }}/ssl.cert"
+          - --sslKey
+          - "{{ quayPreservedCertDir }}/ssl.key"
       register: r_mirror_registry
 
 - name: Migrate mirror-registry to PostgreSQL backend
