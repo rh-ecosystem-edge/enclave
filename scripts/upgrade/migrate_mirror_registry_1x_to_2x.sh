@@ -161,7 +161,7 @@ if [ ! -f "${stateDir}/upgraded" ]; then
     bash -e ./setup_ansible.sh
     load_pg_settings
     ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/01-prepare.yaml -e fresh=false --tags download-control-binaries
-    "${workingDir}/bin/mirror-registry" --version 2>/dev/null | grep -q 'version v2\.' \
+    "${workingDir}/bin/mirror-registry" --version 2>/dev/null | grep -qE 'version v?2\.' \
         || fail "${workingDir}/bin/mirror-registry is not mirror-registry 2.x"
 
     phase "B. Baseline"
