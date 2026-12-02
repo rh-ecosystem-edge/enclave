@@ -164,5 +164,5 @@
 #   -----BEGIN CERTIFICATE-----
 #   ...
 #   -----END CERTIFICATE-----
-# osacNetboxCaSecret: "osac-netbox-ca"             # chart default name
-# osacNetboxAllowInsecureHTTP: false               # allow http:// NetBox URLs
+# osacNetboxCaSecret: "osac-netbox-ca"             # chart default name (key ca.crt)
+# osacNetboxAllowInsecureHTTP: false               # allow http:// (bmf.netbox.clientAllowInsecureHTTP)

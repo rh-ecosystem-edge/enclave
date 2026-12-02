@@ -1,0 +1,10 @@
+---
+# Fixture: NetBox HTTP URL explicitly allowed
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacProfilesList:
+  - bmaas
+osacNetboxEnabled: true
+osacNetboxUrl: "http://netbox.placeholder.example.com"
+osacNetboxBmhNamespace: "openshift-machine-api"
+osacNetboxAllowInsecureHTTP: true
+osacNetboxTokenValue: "placeholder-netbox-token"

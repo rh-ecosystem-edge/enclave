@@ -18,15 +18,72 @@
     _osac_netbox_token_skip_generate: false
     _osac_netbox_token_need_generate: false
 
+# Reject cleartext NetBox URLs before any request that sends a token or
+# superuser credentials, unless the deployer explicitly allows HTTP.
+- name: Reject insecure NetBox URL unless allowInsecureHTTP is true
+  when:
+    - _osac_netbox_api_base is match('^http://')
+    - not (osacNetboxAllowInsecureHTTP | default(false) | bool)
+  ansible.builtin.fail:
+    msg: >-
+      osacNetboxUrl '{{ _osac_netbox_api_base }}' uses HTTP but
+      osacNetboxAllowInsecureHTTP is false. Use HTTPS, or set
+      osacNetboxAllowInsecureHTTP: true to allow cleartext (maps to
+      bmf.netbox.clientAllowInsecureHTTP).
+
 # osacNetboxCaCert is mapped to bmf.netbox.caCert for Helm, but ansible.builtin.uri
 # also needs that PEM for pre-Helm probes/provision (ca_path). Without it, HTTPS
 # NetBox endpoints that rely on the custom CA fail or retry indefinitely here
-# even though Helm values validate.
+# even though Helm values validate. When only osacNetboxCaSecret is set (BYO
+# Secret in the osac namespace, key ca.crt per BMF chart contract), load that
+# PEM for the same host-side calls.
 - name: Prepare NetBox custom CA for TLS validation
-  when:
-    - osacNetboxCaCert is defined
-    - osacNetboxCaCert | length > 0
+  when: >-
+    (osacNetboxCaCert is defined and (osacNetboxCaCert | length > 0))
+    or (osacNetboxCaSecret is defined and (osacNetboxCaSecret | length > 0))
   block:
+    - name: Resolve NetBox CA PEM from inline cert
+      when:
+        - osacNetboxCaCert is defined
+        - osacNetboxCaCert | length > 0
+      ansible.builtin.set_fact:
+        _osac_netbox_ca_pem: "{{ osacNetboxCaCert }}"
+
+    - name: Look up NetBox CA Secret when inline cert is absent
+      when:
+        - _osac_netbox_ca_pem is not defined
+        - osacNetboxCaSecret is defined
+        - osacNetboxCaSecret | length > 0
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ osacNetboxCaSecret }}"
+        namespace: osac
+      register: __r_osac_netbox_ca_secret
+
+    - name: Fail when NetBox CA Secret is missing for pre-Helm TLS
+      when:
+        - _osac_netbox_ca_pem is not defined
+        - >-
+          (__r_osac_netbox_ca_secret.resources | default([]) | length == 0)
+          or (
+            (__r_osac_netbox_ca_secret.resources | length > 0)
+            and (__r_osac_netbox_ca_secret.resources[0].data['ca.crt']
+                 is not defined)
+          )
+      ansible.builtin.fail:
+        msg: >-
+          osacNetboxCaSecret '{{ osacNetboxCaSecret }}' is set but Secret
+          'osac/{{ osacNetboxCaSecret }}' with key 'ca.crt' was not found.
+          Create that Secret before deploy, or set osacNetboxCaCert so
+          pre-Helm NetBox probes can trust the CA.
+
+    - name: Decode NetBox CA PEM from Secret
+      when: _osac_netbox_ca_pem is not defined
+      ansible.builtin.set_fact:
+        _osac_netbox_ca_pem: >-
+          {{ __r_osac_netbox_ca_secret.resources[0].data['ca.crt'] | b64decode }}
+
     - name: Create temp file for NetBox CA certificate
       ansible.builtin.tempfile:
         state: file
@@ -35,7 +92,7 @@
 
     - name: Write NetBox CA certificate to temp file
       ansible.builtin.copy:
-        content: "{{ osacNetboxCaCert }}"
+        content: "{{ _osac_netbox_ca_pem }}"
         dest: "{{ __r_osac_netbox_ca_file.path }}"
         mode: "0600"
 
@@ -94,6 +151,8 @@
             else ('Token ' ~ _osac_netbox_existing_token)
           }}
 
+    # Transport failures (status -1) must keep retrying; only a real HTTP
+    # response ends the loop. On retry exhaustion the Secret is left untouched.
     - name: Probe NetBox API with existing token
       ansible.builtin.uri:
         url: "{{ _osac_netbox_api_base }}/api/"
@@ -104,10 +163,14 @@
         ca_path: "{{ _osac_netbox_ca_path | default(omit) }}"
         status_code: [200, 401, 403]
       register: __r_osac_netbox_token_probe
-      failed_when: __r_osac_netbox_token_probe.status is not defined
+      failed_when: >-
+        __r_osac_netbox_token_probe.status is not defined
+        or (__r_osac_netbox_token_probe.status | int) < 100
       retries: 10
       delay: 5
-      until: __r_osac_netbox_token_probe.status is defined
+      until: >-
+        __r_osac_netbox_token_probe.status is defined
+        and (__r_osac_netbox_token_probe.status | int) >= 100
 
     - name: Skip generation when existing token authenticates
       when: __r_osac_netbox_token_probe.status | int == 200
@@ -123,6 +186,7 @@
       when:
         - __r_osac_netbox_token_probe.status | int != 200
         - __r_osac_netbox_token_probe.status | int not in [401, 403]
+      no_log: false
       ansible.builtin.fail:
         msg: >-
           Cannot validate stored NetBox API token in Secret
@@ -170,6 +234,7 @@
 
     - name: Fail when NetBox superuser Secret is missing
       when: __r_osac_netbox_superuser.resources | default([]) | length == 0
+      no_log: false
       ansible.builtin.fail:
         msg: >-
           NetBox API token generation is required (osacNetboxEnabled, no
@@ -200,6 +265,7 @@
           until: __r_osac_netbox_login is success
       rescue:
         - name: Fail when NetBox API is unreachable
+          no_log: false
           ansible.builtin.fail:
             msg: >-
               NetBox API token generation is required but Preconditions are not
@@ -249,6 +315,7 @@
             "{{ _osac_netbox_token_secret_key }}": "{{ _osac_netbox_provisioned_token }}"
 
     - name: Log NetBox API token Secret written
+      no_log: false
       ansible.builtin.debug:
         msg: >-
           Wrote NetBox API token Secret
