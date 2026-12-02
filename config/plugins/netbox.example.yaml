@@ -10,7 +10,6 @@
 # netboxNamespace: netbox
 # netboxRelease: netbox
 # netboxChartVersion: "8.3.91"
-# netboxCreateSCC: true
 # netboxCreateRoute: true
 
 # Passthrough Helm values for the upstream netbox-community chart
@@ -33,11 +32,14 @@
 #     enabled: true
 #     size: 5Gi
 #
-# After install, wire OSAC BMaaS inventory (plugins/osac) for example:
+# OSAC BMaaS wiring (plugins/osac) is NOT available yet — the OSAC config
+# schema does not accept osacNetbox* keys. Do not copy these into
+# config/plugins/osac.yaml until that integration lands. Illustrative only:
 #   osacNetboxEnabled: true
-#   osacNetboxUrl: "http://netbox.netbox.svc.cluster.local"
+#   osacNetboxUrl: "http://netbox.netbox.svc.cluster.local:<service.port>"
 #   osacNetboxBmhNamespace: openshift-machine-api
 #   osacNetboxTokenSecret: osac-netbox-token
 #   osacNetboxTokenSecretKey: token
 # Token Secret creation before OSAC deploy is a separate concern (OSAC-8535);
 # you may also pass osacNetboxTokenValue or bring your own Secret.
+

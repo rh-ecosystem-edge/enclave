@@ -2,7 +2,6 @@
 netboxNamespace: netbox
 netboxRelease: netbox
 netboxChartVersion: "8.3.91"
-netboxCreateSCC: false
 netboxCreateRoute: true
 netboxValues:
   global:

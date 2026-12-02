@@ -42,5 +42,5 @@ requires:
       description: Helm values template for the upstream NetBox chart
     - path: tasks/post-operators.yaml
       description: >-
-        Ensure NetBox namespace exists; optional custom SCC escape hatch
-        (default uses adaptSecurityContext under restricted-v2)
+        Ensure NetBox namespace exists (OpenShift uses adaptSecurityContext
+        under restricted-v2)

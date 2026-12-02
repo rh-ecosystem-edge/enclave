@@ -31,6 +31,6 @@
   ansible.builtin.debug:
     msg: >-
       NetBox deployment '{{ netboxFullname }}' is available in namespace
-      '{{ netboxNamespace }}'. Point OSAC at
-      http://{{ netboxFullname }}.{{ netboxNamespace }}.svc.cluster.local
-      via osacNetbox* (external NetBox remains valid without this plugin).
+      '{{ netboxNamespace }}' (Service port
+      {{ (netboxValues.service | default({})).port | default(80) }}).
+

@@ -5,10 +5,9 @@ netboxRelease: netbox
 # Pinned to the same netbox-community chart revision osac-infra vendors.
 netboxChartVersion: "8.3.91"
 
-# OpenShift Route helper (optional). Custom SCC is off by default — prefer
+# OpenShift Route helper (optional). Admission uses
 # global.compatibility.openshift.adaptSecurityContext under netboxValues so
 # pods stay on restricted-v2 (see schemas/defaults.yaml).
-netboxCreateSCC: false
 netboxCreateRoute: true
 
 # Passthrough Helm values for the upstream netbox-community chart.
