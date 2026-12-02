@@ -1,0 +1,28 @@
+---
+# Mirror Bitnami common.names.fullname for the standalone NetBox release and its
+# postgresql/valkey subcharts so waits, Route, and SCC match chart object names.
+
+- name: Derive NetBox resource fullnames
+  ansible.builtin.set_fact:
+    "{{ item.key }}": >-
+      {{
+        ((
+          item.fullname_override
+          if item.fullname_override | length > 0
+          else (
+            netboxRelease
+            if item.name in netboxRelease
+            else (netboxRelease ~ '-' ~ item.name)
+          )
+        )[:63]) | regex_replace('-+$', '')
+      }}
+  loop:
+    - key: netboxFullname
+      name: "{{ netboxValues.nameOverride | default('netbox', true) }}"
+      fullname_override: "{{ netboxValues.fullnameOverride | default('', true) }}"
+    - key: netboxPostgresqlFullname
+      name: "{{ (netboxValues.postgresql | default({})).nameOverride | default('postgresql', true) }}"
+      fullname_override: "{{ (netboxValues.postgresql | default({})).fullnameOverride | default('', true) }}"
+    - key: netboxValkeyFullname
+      name: "{{ (netboxValues.valkey | default({})).nameOverride | default('valkey', true) }}"
+      fullname_override: "{{ (netboxValues.valkey | default({})).fullnameOverride | default('', true) }}"

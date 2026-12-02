@@ -1,6 +1,9 @@
 ---
 # Post-Helm helpers modeled on osac-infra NetBox wiring (Route + readiness).
 
+- name: Derive NetBox chart resource names
+  ansible.builtin.include_tasks: netbox_set_names.yaml
+
 - name: Apply OpenShift Route for NetBox
   kubernetes.core.k8s:
     state: present
@@ -15,7 +18,7 @@
   kubernetes.core.k8s_info:
     api_version: apps/v1
     kind: Deployment
-    name: "{{ netboxRelease }}"
+    name: "{{ netboxFullname }}"
     namespace: "{{ netboxNamespace }}"
   register: __r_netbox_deploy
   retries: 60
@@ -27,7 +30,7 @@
 - name: Debug NetBox readiness
   ansible.builtin.debug:
     msg: >-
-      NetBox deployment '{{ netboxRelease }}' is available in namespace
+      NetBox deployment '{{ netboxFullname }}' is available in namespace
       '{{ netboxNamespace }}'. Point OSAC at
-      http://{{ netboxRelease }}.{{ netboxNamespace }}.svc.cluster.local
+      http://{{ netboxFullname }}.{{ netboxNamespace }}.svc.cluster.local
       via osacNetbox* (external NetBox remains valid without this plugin).

@@ -23,16 +23,19 @@ properties:
   netboxCreateSCC:
     type: boolean
     description: >-
-      Create an OpenShift SecurityContextConstraints object for Bitnami UID
-      1000 (same pattern as osac-infra NetBox).
+      Optional escape hatch: create a custom OpenShift SCC (RunAsAny). Default
+      false. Prefer netboxValues.global.compatibility.openshift.adaptSecurityContext
+      so pods stay on restricted-v2.
   netboxCreateRoute:
     type: boolean
     description: >-
       Create an edge-terminated OpenShift Route for the NetBox Service after
-      Helm install (same pattern as osac-infra NetBox).
+      Helm install.
   netboxValues:
     type: object
     description: >-
       Passthrough Helm values for the upstream netbox-community chart.
       Field names match the chart values.yaml; Enclave does not rename them.
+      Defaults include global.compatibility.openshift.adaptSecurityContext: auto
+      for OpenShift restricted-v2. Keep that key when replacing this mapping.
     additionalProperties: true

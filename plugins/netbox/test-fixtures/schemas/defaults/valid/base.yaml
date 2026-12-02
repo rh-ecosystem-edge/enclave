@@ -2,9 +2,13 @@
 netboxNamespace: netbox
 netboxRelease: netbox
 netboxChartVersion: "8.3.91"
-netboxCreateSCC: true
+netboxCreateSCC: false
 netboxCreateRoute: true
 netboxValues:
+  global:
+    compatibility:
+      openshift:
+        adaptSecurityContext: auto
   superuser:
     name: admin
     email: admin@example.com

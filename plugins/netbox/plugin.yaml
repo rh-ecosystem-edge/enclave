@@ -41,4 +41,6 @@ requires:
     - path: templates/values.yaml.j2
       description: Helm values template for the upstream NetBox chart
     - path: tasks/post-operators.yaml
-      description: OpenShift SCC for Bitnami UID 1000 (osac-infra pattern)
+      description: >-
+        Ensure NetBox namespace exists; optional custom SCC escape hatch
+        (default uses adaptSecurityContext under restricted-v2)

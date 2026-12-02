@@ -1,9 +1,11 @@
 {#
-  OpenShift SCC for the NetBox chart (Bitnami UID 1000 + seccomp).
-  Modeled on osac-installer/charts/osac-infra/templates/netbox.yaml.
-  ServiceAccount names follow Bitnami common.names.fullname for a release
-  whose name equals the chart name ("netbox" → SA "netbox") plus the
-  postgresql/valkey subchart fullnames when those subcharts are enabled.
+  OPTIONAL escape hatch (netboxCreateSCC: true). Prefer
+  global.compatibility.openshift.adaptSecurityContext: auto so NetBox stays
+  on restricted-v2. This SCC relaxes runAsUser/fsGroup to RunAsAny and is not
+  the Enclave production default.
+  ServiceAccount names use netboxFullname / netboxPostgresqlFullname /
+  netboxValkeyFullname from tasks/netbox_set_names.yaml (Bitnami
+  common.names.fullname for the release and postgresql/valkey subcharts).
 #}
 apiVersion: security.openshift.io/v1
 kind: SecurityContextConstraints
@@ -15,7 +17,8 @@ metadata:
     app.kubernetes.io/managed-by: enclave
   annotations:
     kubernetes.io/description: >-
-      SCC for NetBox chart — allows Bitnami hardcoded UID 1000 and seccomp
+      Optional NetBox SCC escape hatch — RunAsAny for fixed chart UIDs when
+      adaptSecurityContext cannot be used
 allowPrivilegedContainer: false
 allowHostDirVolumePlugin: false
 allowHostIPC: false
@@ -47,11 +50,11 @@ volumes:
   - projected
   - secret
 users:
-  - system:serviceaccount:{{ netboxNamespace }}:{{ netboxRelease }}
+  - system:serviceaccount:{{ netboxNamespace }}:{{ netboxFullname }}
 {% if (netboxValues.postgresql.enabled | default(true)) | bool %}
-  - system:serviceaccount:{{ netboxNamespace }}:{{ netboxRelease }}-postgresql
+  - system:serviceaccount:{{ netboxNamespace }}:{{ netboxPostgresqlFullname }}
 {% endif %}
 {% if (netboxValues.valkey.enabled | default(true)) | bool %}
-  - system:serviceaccount:{{ netboxNamespace }}:{{ netboxRelease }}-valkey
+  - system:serviceaccount:{{ netboxNamespace }}:{{ netboxValkeyFullname }}
 {% endif %}
 groups: []
