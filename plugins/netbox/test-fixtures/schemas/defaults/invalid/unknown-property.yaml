@@ -4,7 +4,7 @@
 netboxNamespace: netbox
 netboxRelease: netbox
 netboxChartVersion: "8.3.91"
-netboxCreateSCC: true
+netboxCreateSCC: false
 netboxCreateRoute: true
 netboxValues: {}
 netboxUnknownField: this-should-fail

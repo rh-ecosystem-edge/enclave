@@ -5,15 +5,24 @@ netboxRelease: netbox
 # Pinned to the same netbox-community chart revision osac-infra vendors.
 netboxChartVersion: "8.3.91"
 
-# OpenShift helpers modeled on osac-infra NetBox wiring.
-netboxCreateSCC: true
+# OpenShift Route helper (optional). Custom SCC is off by default — prefer
+# global.compatibility.openshift.adaptSecurityContext under netboxValues so
+# pods stay on restricted-v2 (see schemas/defaults.yaml).
+netboxCreateSCC: false
 netboxCreateRoute: true
 
 # Passthrough Helm values for the upstream netbox-community chart.
 # Keys match the chart's values.yaml — do not invent Enclave-only field names
 # here. Override or extend via config/plugins/netbox.yaml (include_vars
-# replaces the whole mapping).
+# replaces the whole mapping). Keep global.compatibility.openshift when
+# replacing netboxValues so OpenShift adaptation is not lost.
 netboxValues:
+  # Strip hardcoded runAsUser/runAsGroup/fsGroup on OpenShift so the chart
+  # works under restricted-v2 (Bitnami common.compatibility.renderSecurityContext).
+  global:
+    compatibility:
+      openshift:
+        adaptSecurityContext: auto
   # Chart auto-generates secret_key and superuser credentials when empty.
   superuser:
     name: admin

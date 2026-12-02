@@ -14,8 +14,8 @@ metadata:
 spec:
   to:
     kind: Service
-    # Standalone chart with release name "netbox" collapses fullname to "netbox".
-    name: {{ netboxRelease }}
+    # Bitnami common.names.fullname (see tasks/netbox_set_names.yaml).
+    name: {{ netboxFullname }}
     weight: 100
   port:
     targetPort: http
