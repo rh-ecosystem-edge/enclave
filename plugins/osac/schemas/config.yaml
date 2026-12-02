@@ -291,8 +291,11 @@ properties:
     type: string
     minLength: 1
     description: >-
-      Optional plaintext NetBox API token. When the named Secret is missing,
-      the OSAC chart creates it from this value (maps to bmf.netbox.tokenValue)
+      Optional plaintext NetBox API token (maps to bmf.netbox.tokenValue).
+      When set, this plugin skips API token generation and the BMF chart
+      (in OSAC's chart) creates the Secret on missing (create-on-missing).
+      When NetBox is Enclave-managed prefer OSAC-owned generation path and omit
+      this field.
   osacNetboxCaCert:
     type: string
     minLength: 1
