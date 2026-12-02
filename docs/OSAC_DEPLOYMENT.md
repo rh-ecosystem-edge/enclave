@@ -323,9 +323,10 @@ At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
 
 #### NetBox (`osacNetbox*`)
 
-Required fields when NetBox is enabled: `osacNetboxUrl` and
-`osacNetboxBmhNamespace`. Optional TLS/HTTP fields:
-`osacNetboxCaCert`, `osacNetboxCaSecret`, and `osacNetboxAllowInsecureHTTP`.
+NetBox is the third exclusive BMaaS inventory backend. Required fields when
+enabled: `osacNetboxUrl` and `osacNetboxBmhNamespace`. Optional TLS/HTTP
+fields include `osacNetboxCaCert`, `osacNetboxCaSecret`, and
+`osacNetboxAllowInsecureHTTP` (maps to `bmf.netbox.allowInsecureHTTP`).
 
 Provide NetBox API token material with one of these current paths:
 
