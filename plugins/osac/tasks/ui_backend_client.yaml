@@ -1,0 +1,94 @@
+---
+# Reconcile the OSAC UI backend identity.
+#
+# This task reconciles the confidential `osac-ui-backend` Keycloak client and
+# mirrors its credentials into the Kubernetes Secret expected by the OSAC UI
+# proxy. Credential-bearing requests and facts are kept under `no_log`.
+
+- name: Set up osac-ui-backend Keycloak client
+  ansible.builtin.include_tasks: keycloak_service_client.yaml
+  vars:
+    _kc_service_client:
+      clientId: osac-ui-backend
+      name: OSAC UI backend
+      description: Service account for the OSAC UI proxy (gRPC reflection and internal calls)
+      defaultClientScopes:
+        - web-origins
+        - acr
+        - profile
+        - roles
+        - basic
+        - email
+        - osac-api
+      optionalClientScopes:
+        - address
+        - phone
+        - organization
+        - offline_access
+        - microprofile-jwt
+      realmRoles: []
+
+- name: Fetch osac-ui-backend client details
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients?clientId=osac-ui-backend"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_ui_backend_client_details
+  no_log: true
+
+- name: Set osac-ui-backend client UUID fact
+  ansible.builtin.set_fact:
+    _osac_ui_backend_client_uuid: "{{ __r_ui_backend_client_details.json[0].id }}"
+  no_log: true
+
+- name: Fetch osac-ui-backend client secret
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _osac_ui_backend_client_uuid }}/client-secret"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_ui_backend_client_secret
+  no_log: true
+
+- name: Generate osac-ui-backend client secret when Keycloak did not return one
+  ansible.builtin.uri:
+    url: "https://{{ _osac_keycloak_hostname }}/admin/realms/{{ osac_keycloak_realm }}/clients/{{ _osac_ui_backend_client_uuid }}/client-secret"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _osac_kc_token }}"
+    validate_certs: "{{ osac_keycloak_validate_certs }}"
+    ca_path: "{{ _osac_keycloak_ca_path }}"
+    status_code: 200
+  register: __r_ui_backend_generated_secret
+  when: __r_ui_backend_client_secret.json.value | default('') | length == 0
+  no_log: true
+
+- name: Set osac-ui-backend client secret fact
+  ansible.builtin.set_fact:
+    _osac_ui_backend_client_secret: >-
+      {{ __r_ui_backend_generated_secret.json.value
+         if __r_ui_backend_client_secret.json.value | default('') | length == 0
+         else __r_ui_backend_client_secret.json.value }}
+  no_log: true
+
+- name: Create osac-ui-backend-credentials secret
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: osac-ui-backend-credentials
+        namespace: osac
+      type: Opaque
+      stringData:
+        client-id: osac-ui-backend
+        client-secret: "{{ _osac_ui_backend_client_secret }}"
+  no_log: true

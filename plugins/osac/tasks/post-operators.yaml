@@ -16,6 +16,7 @@
 #   7c. Create OSAC public and service clients
 #   8.  Create and configure osac-controller client (via keycloak_client.yaml)
 #   8b. Create and configure osac-admin client (via keycloak_client.yaml)
+#   8c. Reconcile the OSAC UI backend identity (via ui_backend_client.yaml)
 #   9.  Fetch client UUID + secret, create fulfillment-controller-credentials
 #   10. Deploy PostgreSQL (when not BYO): certs, init secret, config, Deployment, Service, NetworkPolicy
 #   11. Create postgres-client-cert-service Certificate CR (when not BYO)
@@ -479,6 +480,13 @@
   ansible.builtin.include_tasks: keycloak_client.yaml
   vars:
     _kc_setup_client_id: "{{ osac_keycloak_admin_client_id }}"
+
+# =====================================================================
+# 8c. Reconcile the OSAC UI backend identity
+# =====================================================================
+
+- name: Reconcile OSAC UI backend identity
+  ansible.builtin.include_tasks: ui_backend_client.yaml
 
 # =====================================================================
 # 9. Fetch client UUID + secret, create fulfillment-controller-credentials
