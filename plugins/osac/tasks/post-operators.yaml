@@ -22,8 +22,9 @@
 #   12. Wait for certificate issuance
 #   13. Create fulfillment-db secret (when not BYO, or BYO with osacDatabaseUrl)
 #   14. Create config-as-code-manifest-ig secret (AAP license)
-#   15. Deploy the OpenBao secret store (via openbao.yaml)
-#   16. Provision the OSAC Kafka cluster (namespace, listener cert, Kafka CRs)
+#   15. Create NetBox API token Secret when token material is provided (OSAC-8535)
+#   16. Deploy the OpenBao secret store (via openbao.yaml)
+#   17. Provision the OSAC Kafka cluster (namespace, listener cert, Kafka CRs)
 
 # =====================================================================
 # 1. Create osac namespace with ca-bundle label
@@ -910,7 +911,38 @@
   no_log: true
 
 # =====================================================================
-# 15. Deploy the OpenBao secret store
+# 15. Create NetBox API token Secret (when token material is provided)
+# =====================================================================
+# Option 2 (OSAC-8535): create/update the NetBox token Secret in the OSAC
+# release namespace before Helm. Uses osacNetboxTokenValue as the material
+# source and passthrough Secret name/key defaults. Leave Helm ownership
+# labels unset so the chart treats the Secret as BYO (see chart template
+# netbox-secrets.yaml). The osacNetboxTokenValue passthrough path in
+# values.yaml.j2 remains available for chart create-on-missing.
+
+- name: Create NetBox API token Secret
+  vars:
+    _osac_netbox_token_secret_name: "{{ osacNetboxTokenSecret | default('osac-netbox-token') }}"
+    _osac_netbox_token_secret_key: "{{ osacNetboxTokenSecretKey | default('token') }}"
+    _osac_netbox_token_string_data: "{{ { _osac_netbox_token_secret_key: osacNetboxTokenValue } }}"
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ _osac_netbox_token_secret_name }}"
+        namespace: osac
+      type: Opaque
+      stringData: "{{ _osac_netbox_token_string_data }}"
+  when:
+    - osacNetboxEnabled | default(false) | bool
+    - osacNetboxTokenValue is defined
+    - osacNetboxTokenValue | length > 0
+  no_log: true
+
+# =====================================================================
+# 16. Deploy the OpenBao secret store
 # =====================================================================
 # Deploy the enclave-managed OpenBao (see tasks/openbao.yaml). Must run after the
 # Keycloak osac realm exists (step 7) — the bootstrap configures OIDC discovery
@@ -920,7 +952,7 @@
   ansible.builtin.include_tasks: openbao.yaml
 
 # =====================================================================
-# 16. Provision the OSAC Kafka cluster (AMQ Streams / Strimzi)
+# 17. Provision the OSAC Kafka cluster (AMQ Streams / Strimzi)
 # =====================================================================
 # The main OSAC Helm chart renders a KafkaUser in the osac-kafka namespace and a
 # Job that waits for its SCRAM secret, so the cluster and its user operator must
