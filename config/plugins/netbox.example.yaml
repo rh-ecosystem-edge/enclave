@@ -47,4 +47,3 @@
 #   osacNetboxTokenSecretKey: token
 # Token Secret creation before OSAC deploy is a separate concern (OSAC-8535);
 # you may also pass osacNetboxTokenValue or bring your own Secret.
-
