@@ -42,11 +42,6 @@ definitions:
       global:
         type: boolean
         description: Configure operator to watch the entire cluster.
-      fleetGlobal:
-        type: boolean
-        description: >-
-          Use an AllNamespaces OperatorGroup for this operator on selected
-          fleet clusters. Defaults to false.
     dependencies:
       csvMirror:
       - csvNames
@@ -280,19 +275,6 @@ properties:
       Only applicable when clusterSelector is defined.
       Set to false to deploy only the catalog source to fleet (not operator subscriptions).
       Defaults to true.
-  connectedFleetCatalogSource:
-    type: string
-    minLength: 1
-    description: >-
-      Existing CatalogSource in openshift-marketplace to use on fleet clusters
-      in connected mode. When omitted, use the generated plugin CatalogSource.
-      Disconnected mode always uses the generated policy.
-  requireFleetMirrors:
-    type: boolean
-    description: >-
-      In disconnected mode, wait for the plugin's registry mirror policy
-      before installing fleet operators, and retry failed OLM bundle unpack
-      jobs while the mirrors propagate to nodes. Defaults to false.
   clusterSelector:
     $ref: "#/definitions/selector"
   helm:
@@ -344,31 +326,6 @@ properties:
 dependencies:
   installOperatorsFleet:
     - clusterSelector
-  connectedFleetCatalogSource:
-    required: [clusterSelector]
-    properties:
-      installOperatorsFleet:
-        const: true
-  requireFleetMirrors:
-    if:
-      properties:
-        requireFleetMirrors:
-          const: true
-    then:
-      required: [clusterSelector, installOperators, operators, registries]
-      properties:
-        clusterSelector:
-          minProperties: 1
-        installOperators:
-          const: false
-        installOperatorsFleet:
-          const: true
-        operators:
-          minItems: 1
-        registries:
-          minItems: 1
-        helm:
-          maxItems: 0
 required:
   - name
   - type

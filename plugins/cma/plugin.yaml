@@ -3,17 +3,16 @@ name: cma
 type: addon
 order: 120
 
+# The shared fleet policies require the catalog mirrored into hub Quay.
 catalog: redhat
-connectedFleetCatalogSource: redhat-operators
 operators:
   - name: openshift-custom-metrics-autoscaler-operator
     version: 2.19.0-4
     channel: stable
+    # Fleet OLM uses OwnNamespace. The default KedaController watches all workload namespaces.
     namespace: openshift-keda
-    fleetGlobal: true
 
 installOperators: false
-requireFleetMirrors: true
 clusterSelector:
   matchLabels:
     sovcloud.open-cluster-management.io/cma: "true"

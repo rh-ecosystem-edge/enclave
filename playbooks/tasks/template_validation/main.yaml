@@ -8,9 +8,6 @@
 - name: Validate imagesetconfiguration templates
   ansible.builtin.include_tasks: test_imagesetconfiguration.yaml
 
-- name: Validate the CMA fleet addon
-  ansible.builtin.include_tasks: test_cma_fleet_addon.yaml
-
 - name: Validate agent-config template
   ansible.builtin.include_tasks: test_agent_config.yaml
 

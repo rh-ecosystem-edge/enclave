@@ -70,12 +70,10 @@ registries:
 | `type` | `foundation` -- deploys before core operators (storage, networking). `addon` -- deploys after core operators and Quay mirroring. |
 | `order` | Deploy order among same-type plugins. Lower = first. LVMS is 10, ODF is 10. |
 | `catalog` | Operator catalog name (`redhat` or `certified`). Defaults to `redhat`. |
-| `operators` | List of OLM operators to install. Set `fleetGlobal: true` on an operator to use an AllNamespaces OperatorGroup on the selected fleet clusters. |
+| `operators` | List of OLM operators to install. Each entry is passed to `configure_operator.yaml`. |
 | `installOperators` | Set to `false` to skip operator installation on the management cluster. Defaults to `true`. A plugin that lists `operators` with `installOperators: false` and has no `helm` charts (which run on the management cluster) targets only managed clusters: in disconnected mode its content is still mirrored and added to MCE `custom-registries`, but its IDMS/ITMS and CatalogSource are not applied to the management cluster, so deploying it does not roll out the management cluster (unless the deploy changes the management cluster's Quay CA, which rolls it out for any plugin; a rollout or CA change an interrupted earlier run left unfinished is still guarded and waited for). Instead, an ACM policy (`plugin-mirrors-<name>`) creates the IDMS/ITMS for its `registries`, pointing at the management cluster's Quay, on the clusters its PlacementRules select, including clusters installed before the plugin or labeled later. |
 | `clusterSelector` | Label-matching expressions to identify and select specific managed clusters for deploying the plugin (using ACM policies). |
 | `installOperatorsFleet` | With `clusterSelector`, install the plugin's operators on the selected managed clusters through ACM policies. Set to `false` to deploy only the CatalogSource to them. Defaults to `true`. It does not affect the management cluster's mirror sets, which depend on `installOperators`. |
-| `connectedFleetCatalogSource` | Optional name of an existing CatalogSource in `openshift-marketplace` for fleet operator installation in connected mode. The deployment uses the generated plugin CatalogSource in disconnected mode and when this field is omitted. |
-| `requireFleetMirrors` | Set to `true` for a fleet-only plugin to require its registry mirror policy before OLM installs operators in disconnected mode. OLM retries failed bundle unpack jobs while registry settings propagate to nodes. |
 | `defaults` | Variables loaded into Ansible scope before tasks run. Alternative to `defaults.yaml` — cannot use both. All top-level property names must be prefixed with the plugin name (e.g. `lvmsDefaults`, not just `Defaults`). DO NOT USE, this property has been deprecated.|
 | `registries` | Registry mirror entries for MCE `custom-registries` (new managed cluster installs) and `registries.conf`. For managed-cluster-only plugins, also the source of the `plugin-mirrors-<name>` ACM policy (see `installOperators`). The plugin descriptor is the only place to list them. |
 | `additionalImages` | Extra images to include in the plugin's oc-mirror image set. |
@@ -414,41 +412,4 @@ No core files need to be modified.
 | `odf` | foundation | 10 | OpenShift Data Foundation (external Ceph) |
 | `openshift-ai` | addon | 100 | OpenShift AI (RHOAI) with service mesh and dependencies |
 | `nvidia-gpu` | addon | 110 | NVIDIA GPU operator for GPU-accelerated workloads |
-| `cma` | addon | 120 | Red Hat Custom Metrics Autoscaler (KEDA) on selected fleet clusters |
 | `example` | addon | 999 | Reference implementation (does nothing useful) |
-
-### Red Hat Custom Metrics Autoscaler
-
-To enable CMA during initial deployment, append `cma` to `enabled_plugins` in
-`config/global.yaml`. To enable it on an existing Enclave, run
-`make deploy-plugin PLUGIN=cma DISCONNECTED=false` for a connected deployment
-or `make deploy-plugin PLUGIN=cma DISCONNECTED=true` for a disconnected
-deployment. Run the command from the landing zone.
-
-On the ACM hub, label each managed cluster that should run CMA. Set
-`MANAGED_CLUSTER` to its ACM ManagedCluster name before running the command.
-
-```bash
-oc label managedcluster "$MANAGED_CLUSTER" sovcloud.open-cluster-management.io/cma=true
-```
-
-The placement requires this label and excludes the ACM `local-cluster` even
-if it has the CMA label. The operator and its KEDA operands run on the
-selected clusters in `openshift-keda`. ACM reconciles the installation for
-clusters labeled after the addon is deployed.
-
-- **Connected:** The Subscription uses the spoke's built-in `redhat-operators`
-  CatalogSource and tracks its `stable` channel. The CatalogSource must be
-  enabled, and the spoke must be able to pull from `registry.redhat.io`.
-- **Disconnected:** Enclave mirrors the descriptor's pinned `stable` bundle
-  and its related images into the hub Quay registry. ACM supplies the
-  mirrored CatalogSource and image mirror sets to the same selected clusters.
-  The operator policy waits for the catalog and mirror policies to become
-  compliant. OLM retries failed bundle unpack jobs while the nodes pick up
-  the mirror settings.
-
-CMA uses an AllNamespaces OperatorGroup (`operators[].fleetGlobal: true`).
-On a fresh installation the operator creates the default `KedaController`
-named `keda`. Configure it on the spoke as needed. Enclave leaves that
-resource under the operator's and cluster administrator's control.
-See the [OpenShift CMA installation and configuration guide](https://github.com/openshift/openshift-docs/blob/enterprise-4.21/nodes/cma/nodes-cma-autoscaling-custom-install.adoc).

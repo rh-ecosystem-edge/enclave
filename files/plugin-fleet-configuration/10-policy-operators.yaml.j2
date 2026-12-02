@@ -1,6 +1,3 @@
-{% set fleet_disconnected = disconnected | default(true) | bool %}
-{% set connected_source = '' if fleet_disconnected else plugin.connectedFleetCatalogSource | default('') %}
-{% set require_fleet_mirrors = fleet_disconnected and (plugin.requireFleetMirrors | default(false) | bool) %}
 apiVersion: policy.open-cluster-management.io/v1
 kind: Policy
 metadata:
@@ -11,21 +8,12 @@ metadata:
   name: {{ plugin.name }}-operators
   namespace: openshift-acm-policies
 spec:
-{% if not connected_source %}
   dependencies:
   - apiVersion: policy.open-cluster-management.io/v1
     compliance: Compliant
     kind: Policy
     name: {{ plugin.name }}-catalogsource
     namespace: openshift-acm-policies
-{% if require_fleet_mirrors %}
-  - apiVersion: policy.open-cluster-management.io/v1
-    compliance: Compliant
-    kind: Policy
-    name: plugin-mirrors-{{ plugin.name }}
-    namespace: openshift-acm-policies
-{% endif %}
-{% endif %}
   disabled: false
   remediationAction: enforce
   policy-templates:
@@ -55,17 +43,9 @@ spec:
             metadata:
               name: {{ operator.name }}
               namespace: {{ operator.namespace }}
-{% if require_fleet_mirrors %}
-              annotations:
-                operatorframework.io/bundle-unpack-min-retry-interval: 1m
-{% endif %}
-{% if operator.fleetGlobal | default(false) | bool %}
-            spec: {}
-{% else %}
             spec:
               targetNamespaces:
               - {{ operator.namespace }}
-{% endif %}
         - complianceType: mustonlyhave
           metadataComplianceType: musthave
           objectDefinition:
@@ -78,6 +58,6 @@ spec:
               channel: {{ operator.channel }}
               installPlanApproval: Automatic
               name: {{ operator.name }}
-              source: {{ connected_source or operator.source | default(catalog_mirror) }}
+              source: {{ operator.source | default(catalog_mirror) }}
               sourceNamespace: openshift-marketplace
 {% endfor %}

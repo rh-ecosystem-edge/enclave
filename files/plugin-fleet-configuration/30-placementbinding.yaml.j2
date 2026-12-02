@@ -8,11 +8,9 @@ placementRef:
   kind: PlacementRule
   name: {{ plugin.name }}-fleet-configuration
 subjects:
-{% if (disconnected | default(true) | bool) or plugin.connectedFleetCatalogSource is not defined %}
 - apiGroup: policy.open-cluster-management.io
   kind: Policy
   name: {{ plugin.name }}-catalogsource
-{% endif %}
 {% if plugin.installOperatorsFleet | default(true) | bool %}
 - apiGroup: policy.open-cluster-management.io
   kind: Policy
