@@ -11,7 +11,7 @@
 # Usage: ./setup_ceph_on_lz.sh
 # Environment:
 #   OSD_SIZE_GB            - Size per OSD in GB (default: ENCLAVE_CEPH_OSD_SIZE_GB
-#                            from cluster-env.sh — 300 plain ODF, 500 ODF+SNO)
+#                            from cluster-env.sh — 300 plain ODF, 700 ODF+SNO)
 #   ENCLAVE_CLUSTER_NAME   - Cluster name (default: enclave-test)
 
 set -euo pipefail
@@ -53,7 +53,7 @@ setup_ssh_config "$CLUSTER_IP"
 
 # 3 loopback OSDs of this size back the LZ Ceph (RadosGW object store + RBD).
 # vm_infra.py emits ENCLAVE_CEPH_OSD_SIZE_GB in cluster-env.sh and owns the
-# sizing with the LZ disk: 300GB for plain ODF, 500GB for ODF+SNO.
+# sizing with the LZ disk: 300GB for plain ODF, 700GB for ODF+SNO.
 OSD_SIZE_GB="${OSD_SIZE_GB:-${ENCLAVE_CEPH_OSD_SIZE_GB:-300}}"
 
 info "========================================="
