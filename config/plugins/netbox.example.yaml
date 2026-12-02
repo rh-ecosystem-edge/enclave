@@ -1,0 +1,43 @@
+---
+##############################################################################
+# NETBOX PLUGIN CONFIGURATION TEMPLATE
+# Instructions: Copy this file to 'config/plugins/netbox.yaml' and set values.
+# Enable the plugin by adding 'netbox' to enabled_plugins (or an experience).
+# This plugin is optional — external NetBox remains valid for OSAC BMaaS.
+##############################################################################
+
+# Optional: override release identity / OpenShift helpers.
+# netboxNamespace: netbox
+# netboxRelease: netbox
+# netboxChartVersion: "8.3.91"
+# netboxCreateSCC: true
+# netboxCreateRoute: true
+
+# Passthrough Helm values for the upstream netbox-community chart
+# (https://github.com/netbox-community/netbox-chart). Field names match the
+# chart values.yaml — Enclave does not rename them. include_vars replaces the
+# whole netboxValues mapping from defaults when you set it here.
+#
+# netboxValues:
+#   superuser:
+#     name: admin
+#     email: admin@example.com
+#   # NetBox 4.7 needs at least one pepper to create v2 HMAC API tokens.
+#   apiTokenPeppers:
+#     1: "replace-with-a-long-random-string-do-not-commit-real-secrets"
+#   postgresql:
+#     enabled: true
+#   valkey:
+#     enabled: true
+#   persistence:
+#     enabled: true
+#     size: 5Gi
+#
+# After install, wire OSAC BMaaS inventory (plugins/osac) for example:
+#   osacNetboxEnabled: true
+#   osacNetboxUrl: "http://netbox.netbox.svc.cluster.local"
+#   osacNetboxBmhNamespace: openshift-machine-api
+#   osacNetboxTokenSecret: osac-netbox-token
+#   osacNetboxTokenSecretKey: token
+# Token Secret creation before OSAC deploy is a separate concern (OSAC-8535);
+# you may also pass osacNetboxTokenValue or bring your own Secret.

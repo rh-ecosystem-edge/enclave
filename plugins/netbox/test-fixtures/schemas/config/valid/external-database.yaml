@@ -1,0 +1,14 @@
+---
+# External database via upstream chart fields (no Enclave DSL).
+netboxCreateRoute: false
+netboxValues:
+  postgresql:
+    enabled: false
+  externalDatabase:
+    host: postgres.example.svc.cluster.local
+    port: 5432
+    database: netbox
+    username: netbox
+    password: "changeme"
+  valkey:
+    enabled: true

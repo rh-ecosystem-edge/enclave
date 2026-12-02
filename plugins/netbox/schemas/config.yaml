@@ -1,0 +1,29 @@
+---
+"$schema": "http://json-schema.org/draft-07/schema"
+type: object
+additionalProperties: false
+properties:
+  netboxNamespace:
+    "$ref": "#/definitions/nonEmptyString"
+    description: Override Kubernetes namespace for the NetBox Helm release.
+  netboxRelease:
+    "$ref": "#/definitions/nonEmptyString"
+    description: Override Helm release name for the upstream NetBox chart.
+  netboxChartVersion:
+    "$ref": "#/definitions/nonEmptyString"
+    description: Override netbox-community/netbox chart version.
+  netboxCreateSCC:
+    type: boolean
+    description: Override whether to create the OpenShift SCC for Bitnami UID 1000.
+  netboxCreateRoute:
+    type: boolean
+    description: Override whether to create an OpenShift Route for NetBox.
+  netboxValues:
+    type: object
+    description: >-
+      Passthrough Helm values for the upstream netbox-community chart
+      (replaces the defaults mapping when set). Use chart field names only —
+      for example superuser, postgresql, externalDatabase, valkey, persistence,
+      apiTokenPeppers. See the chart values.yaml and osac-infra bmaas-netbox-ci
+      overlay for examples.
+    additionalProperties: true

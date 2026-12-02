@@ -1,0 +1,25 @@
+{#
+  Edge-terminated Route for the NetBox Service (osac-infra pattern).
+  Host is left empty so OpenShift generates one from the ingress domain.
+#}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: netbox
+  namespace: {{ netboxNamespace }}
+  labels:
+    app.kubernetes.io/name: netbox
+    app.kubernetes.io/instance: {{ netboxRelease }}
+    app.kubernetes.io/managed-by: enclave
+spec:
+  to:
+    kind: Service
+    # Standalone chart with release name "netbox" collapses fullname to "netbox".
+    name: {{ netboxRelease }}
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None

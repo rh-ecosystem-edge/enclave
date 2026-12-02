@@ -1,0 +1,17 @@
+---
+netboxNamespace: netbox
+netboxRelease: netbox
+netboxChartVersion: "8.3.91"
+netboxCreateSCC: true
+netboxCreateRoute: true
+netboxValues:
+  superuser:
+    name: admin
+    email: admin@example.com
+  postgresql:
+    enabled: true
+  valkey:
+    enabled: true
+  persistence:
+    enabled: true
+    size: 5Gi

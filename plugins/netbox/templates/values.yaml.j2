@@ -1,0 +1,2 @@
+{# Passthrough upstream NetBox chart values. No Enclave-specific DSL. #}
+{{ netboxValues | default({}) | to_nice_yaml(indent=2) }}

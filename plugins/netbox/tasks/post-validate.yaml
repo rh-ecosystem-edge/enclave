@@ -1,0 +1,18 @@
+---
+- name: Verify NetBox Service exists
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Service
+    name: "{{ netboxRelease }}"
+    namespace: "{{ netboxNamespace }}"
+  register: __r_netbox_svc
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_netbox_svc.resources | length > 0
+
+- name: Assert NetBox Service is present
+  ansible.builtin.assert:
+    that: __r_netbox_svc.resources | length > 0
+    fail_msg: >-
+      NetBox Service '{{ netboxRelease }}' not found in namespace
+      '{{ netboxNamespace }}'

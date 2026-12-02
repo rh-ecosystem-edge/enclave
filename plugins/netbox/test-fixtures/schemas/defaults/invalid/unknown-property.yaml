@@ -1,0 +1,10 @@
+---
+# Fixture: unknown top-level property
+# Expected failure: additionalProperties is false
+netboxNamespace: netbox
+netboxRelease: netbox
+netboxChartVersion: "8.3.91"
+netboxCreateSCC: true
+netboxCreateRoute: true
+netboxValues: {}
+netboxUnknownField: this-should-fail

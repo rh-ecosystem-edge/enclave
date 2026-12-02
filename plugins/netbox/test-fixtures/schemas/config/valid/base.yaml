@@ -1,0 +1,8 @@
+---
+# Minimal user config: override chart values only (passthrough).
+netboxValues:
+  superuser:
+    name: admin
+    email: ops@example.com
+  apiTokenPeppers:
+    1: "example-pepper-replace-with-a-long-random-string-for-production-use"
