@@ -1,11 +1,7 @@
 ---
-# Ensure the NetBox namespace exists before Helm. A custom SCC is opt-in only
-# (netboxCreateSCC); the default path is
+# Ensure the NetBox namespace exists before Helm. OpenShift admission uses
 # netboxValues.global.compatibility.openshift.adaptSecurityContext: auto so
-# pods admit under restricted-v2 without relaxing cluster SCCs.
-
-- name: Derive NetBox chart resource names
-  ansible.builtin.include_tasks: netbox_set_names.yaml
+# pods stay on restricted-v2 (no custom SCC).
 
 - name: Ensure NetBox namespace exists
   kubernetes.core.k8s:
@@ -22,13 +18,3 @@
   retries: "{{ k8s_retries }}"
   delay: "{{ k8s_delay }}"
   until: __r_netbox_ns is success
-
-- name: Apply optional OpenShift SCC for NetBox (escape hatch)
-  kubernetes.core.k8s:
-    state: present
-    definition: "{{ lookup('template', plugin_dir ~ '/templates/scc.yaml.j2') | from_yaml }}"
-  register: __r_netbox_scc
-  retries: "{{ k8s_retries }}"
-  delay: "{{ k8s_delay }}"
-  until: __r_netbox_scc is success
-  when: netboxCreateSCC | default(false) | bool

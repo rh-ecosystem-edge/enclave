@@ -6,7 +6,6 @@ required:
   - netboxNamespace
   - netboxRelease
   - netboxChartVersion
-  - netboxCreateSCC
   - netboxCreateRoute
   - netboxValues
 properties:
@@ -20,12 +19,6 @@ properties:
     "$ref": "#/definitions/nonEmptyString"
     description: >-
       netbox-community/netbox chart version (pinned to match osac-infra).
-  netboxCreateSCC:
-    type: boolean
-    description: >-
-      Optional escape hatch: create a custom OpenShift SCC (RunAsAny). Default
-      false. Prefer netboxValues.global.compatibility.openshift.adaptSecurityContext
-      so pods stay on restricted-v2.
   netboxCreateRoute:
     type: boolean
     description: >-

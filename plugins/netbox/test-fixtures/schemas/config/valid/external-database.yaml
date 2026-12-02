@@ -1,5 +1,7 @@
 ---
 # External database via upstream chart fields (no Enclave DSL).
+# Supply credentials through chart secret refs (for example
+# externalDatabase.existingSecretName / existingSecretKey), not literals.
 netboxCreateRoute: false
 netboxValues:
   postgresql:
@@ -9,6 +11,7 @@ netboxValues:
     port: 5432
     database: netbox
     username: netbox
-    password: "changeme"
+    existingSecretName: netbox-external-db
+    existingSecretKey: password
   valkey:
     enabled: true
