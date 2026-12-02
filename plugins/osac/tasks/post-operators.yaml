@@ -22,7 +22,7 @@
 #   12. Wait for certificate issuance
 #   13. Create fulfillment-db secret (when not BYO, or BYO with osacDatabaseUrl)
 #   14. Create config-as-code-manifest-ig secret (AAP license)
-#   15. Create NetBox API token Secret when token material is provided (OSAC-8535)
+#   15. Create NetBox API token Secret when token is provided
 #   16. Deploy the OpenBao secret store (via openbao.yaml)
 #   17. Provision the OSAC Kafka cluster (namespace, listener cert, Kafka CRs)
 
@@ -911,7 +911,7 @@
   no_log: true
 
 # =====================================================================
-# 15. Create NetBox API token Secret (when token material is provided)
+# 15. Create NetBox API token Secret (when token is provided)
 # =====================================================================
 # OSAC-8535: If a NetBox API token is provided (osacNetboxTokenValue), create
 # or update its Secret in the osac namespace before Helm runs. Use the default
