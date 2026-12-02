@@ -301,7 +301,7 @@ service-mapped controllers below are derived by the chart from
 |---------|---------------------------|---------------------|
 | `caas`  | clusterOrder | MCE; must be paired with `vmaas` or `bmaas` (chart requirement) |
 | `vmaas` | computeInstance | Dedicated CNV-enabled workload cluster (the `cnv` plugin) |
-| `bmaas` | bareMetalInstance | MCE; optionally a bare-metal inventory backend (BCM or Metal3) |
+| `bmaas` | bareMetalInstance | MCE; optionally a bare-metal inventory backend (BCM, Metal3, or NetBox) |
 
 - **MCE** (Multicluster Engine) is part of Enclave core infrastructure (ACM-based platform) and is always available.
 - **CaaS** cannot run alone: the chart requires it to be paired with a compute
@@ -309,10 +309,41 @@ service-mapped controllers below are derived by the chart from
   without OpenShift Virtualization.
 - **VMaaS** requires a separate OpenShift cluster with CNV (OpenShift Virtualization) — VM workloads run on dedicated clusters, not on the management cluster.
 - **BMaaS** enables the Bare Metal Fulfillment (BMF) subchart. When no inventory
-  backend (`osacBcmEnabled` or `osacMetal3Enabled`) is configured, BMF is scaled
-  to zero replicas — the service is registered for the caas pairing but does not
-  run against absent bare-metal infrastructure (mirrors upstream caas-ci).
-  Configure a backend to run a functional BMF.
+  backend (`osacBcmEnabled`, `osacMetal3Enabled`, or `osacNetboxEnabled`) is
+  configured, BMF is scaled to zero replicas — the service is registered for the
+  caas pairing but does not run against absent bare-metal infrastructure
+  (mirrors upstream caas-ci). Configure a backend to run a functional BMF.
+
+### Bare-metal inventory backends
+
+At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
+(`osacNetboxEnabled`) may be enabled. Enabling any backend also requires
+`bmaas` in `osacProfilesList`. Commented examples live in
+`config/plugins/osac.example.yaml`.
+
+#### NetBox (`osacNetbox*`)
+
+NetBox is the third exclusive BMaaS inventory backend. Required fields when
+enabled: `osacNetboxUrl` and `osacNetboxBmhNamespace`. Optional TLS/HTTP
+fields include `osacNetboxCaCert`, `osacNetboxCaSecret`, and
+`osacNetboxAllowInsecureHTTP` (maps to `bmf.netbox.allowInsecureHTTP`).
+
+Provide NetBox API token material with one of these coexisting paths:
+
+1. **Bring-your-own Secret** — create the Kubernetes Secret in the OSAC release
+   namespace yourself (or via another plugin), then set
+   `osacNetboxTokenSecret` / `osacNetboxTokenSecretKey` (chart defaults:
+   `osac-netbox-token` / `token`).
+2. **Enclave-created Secret** — Enclave can create or update the token Secret
+   before OSAC deploy (tracked as OSAC-8535), then pass the same Secret
+   name/key into chart values.
+3. **`osacNetboxTokenValue` passthrough** — set a plaintext token so the OSAC
+   chart creates the Secret when it is missing (maps to
+   `bmf.netbox.tokenValue`). Prefer placeholders in committed examples; never
+   store real tokens in git.
+
+If the named token Secret is missing and `osacNetboxTokenValue` is empty, Helm
+render fails.
 
 ## Networking (`osacNetworking` → `global.networking`)
 
