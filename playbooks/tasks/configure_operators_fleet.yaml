@@ -20,6 +20,7 @@
   retries: "{{ k8s_retries }}"
   delay: "{{ k8s_delay }}"
   until: r_acm_policy_cs is success
+  when: disconnected | default(true) | bool or plugin.connectedFleetCatalogSource is not defined
 
 - name: Create ACM Policy for Plugin Operators
   environment:

@@ -1,0 +1,119 @@
+---
+- name: Load fleet addon validation inputs
+  ansible.builtin.set_fact:
+    cma_plugin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../plugins/cma/plugin.yaml') | from_yaml }}"
+    cma_fleet_templates: "{{ playbook_dir ~ '/../../files/plugin-fleet-configuration/' }}"
+    cma_catalog_defaults: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../defaults/catalogs.yaml') | from_yaml }}"
+
+- name: Verify CMA placement excludes the hub even with the opt-in label
+  vars:
+    plugin: "{{ cma_plugin }}"
+    placement: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '20-placementrule.yaml.j2') | from_yaml }}"
+    selector: "{{ placement.spec.clusterSelector }}"
+    hub_exclusion: "{{ selector.matchExpressions | first }}"
+  ansible.builtin.assert:
+    that:
+      - placement.metadata.name == 'cma-fleet-configuration'
+      - "selector.matchLabels == {'sovcloud.open-cluster-management.io/cma': 'true'}"
+      - "hub_exclusion == {'key': 'local-cluster', 'operator': 'NotIn', 'values': ['true']}"
+      - (item.labels.get('sovcloud.open-cluster-management.io/cma') == 'true'
+         and item.labels.get(hub_exclusion.key) not in hub_exclusion['values']) == item.selected
+  loop:
+    - labels: {"sovcloud.open-cluster-management.io/cma": "true"}
+      selected: true
+    - labels: {"sovcloud.open-cluster-management.io/cma": "true", "local-cluster": "true"}
+      selected: false
+    - labels: {}
+      selected: false
+
+- name: Verify CMA operator and catalog policy in each connectivity mode
+  vars:
+    plugin: "{{ cma_plugin }}"
+    disconnected: "{{ item.disconnected }}"
+    catalog_mirror: "{{ cma_catalog_defaults.mirror_rh_operator_catalog ~ '-cma' }}"
+    catalog_version: "{{ cma_catalog_defaults.rh_operator_catalog_version }}"
+    operator_policy: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '10-policy-operators.yaml.j2') | from_yaml }}"
+    objects: "{{ operator_policy.spec['policy-templates'][0].objectDefinition.spec['object-templates'] | map(attribute='objectDefinition') | list }}"
+    group: "{{ objects | selectattr('kind', 'equalto', 'OperatorGroup') | first }}"
+    subscription: "{{ objects | selectattr('kind', 'equalto', 'Subscription') | first }}"
+    catalog_policy: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '09-policy-catalogsource.yaml.j2') | from_yaml }}"
+    catalog_source: "{{ catalog_policy.spec['policy-templates'][0].objectDefinition.spec['object-templates'][0].objectDefinition }}"
+    binding: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '30-placementbinding.yaml.j2') | from_yaml }}"
+    bound_policies: "{{ binding.subjects | map(attribute='name') | list }}"
+  ansible.builtin.assert:
+    that:
+      - group.metadata.namespace == 'openshift-keda'
+      - group.spec | length == 0
+      - subscription.metadata.namespace == 'openshift-keda'
+      - subscription.spec.name == 'openshift-custom-metrics-autoscaler-operator'
+      - subscription.spec.channel == 'stable'
+      - subscription.spec.sourceNamespace == 'openshift-marketplace'
+      - subscription.spec.source == (catalog_source.metadata.name if disconnected else 'redhat-operators')
+      - catalog_source.spec.image == 'registry-quay-quay-enterprise.apps.' ~ clusterName ~ '.' ~ baseDomain ~ '/redhat/' ~ catalog_mirror ~ ':' ~ catalog_version
+      - (operator_policy.spec.dependencies is defined) == disconnected
+      - not disconnected or operator_policy.spec.dependencies[0].name == 'cma-catalogsource'
+      - "'cma-operators' in bound_policies"
+      - "('cma-catalogsource' in bound_policies) == disconnected"
+      - binding.placementRef.name == 'cma-fleet-configuration'
+      - "'KedaController' not in (objects | map(attribute='kind') | list)"
+  loop:
+    - disconnected: false
+    - disconnected: true
+
+- name: Verify legacy fleet plugins retain the generated catalog and namespace scope
+  vars:
+    plugin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../plugins/vast-csi/plugin.yaml') | from_yaml }}"
+    disconnected: false
+    catalog_mirror: mirror-certified-operators-vast-csi
+    operator_policy: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '10-policy-operators.yaml.j2') | from_yaml }}"
+    objects: "{{ operator_policy.spec['policy-templates'][0].objectDefinition.spec['object-templates'] | map(attribute='objectDefinition') | list }}"
+    group: "{{ objects | selectattr('kind', 'equalto', 'OperatorGroup') | first }}"
+    subscription: "{{ objects | selectattr('kind', 'equalto', 'Subscription') | first }}"
+    binding: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '30-placementbinding.yaml.j2') | from_yaml }}"
+  ansible.builtin.assert:
+    that:
+      - group.spec.targetNamespaces == ['vast-csi']
+      - subscription.spec.source == catalog_mirror
+      - operator_policy.spec.dependencies[0].name == 'vast-csi-catalogsource'
+      - (binding.subjects | map(attribute='name') | list) == ['vast-csi-catalogsource', 'vast-csi-operators']
+
+- name: Verify CMA operator mirroring and fleet mirror policy use the shared paths
+  vars:
+    plugin: "{{ cma_plugin }}"
+    catalog_image: "{{ cma_catalog_defaults.rh_operator_catalog }}"
+    catalog_version: "{{ cma_catalog_defaults.rh_operator_catalog_version }}"
+    catalog_mirror: "{{ cma_catalog_defaults.mirror_rh_operator_catalog ~ '-cma' }}"
+    imageset: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../../templates/plugin-imageset.yaml.j2') | from_yaml }}"
+    package: "{{ imageset.mirror.operators[0].packages[0] }}"
+    mirror_policy: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../../files/plugin-fleet-mirrors/10-policy-mirrors.yaml.j2') | from_yaml }}"
+    objects: "{{ mirror_policy.spec['policy-templates'][0].objectDefinition.spec['object-templates'] | map(attribute='objectDefinition') | list }}"
+    registry_mapping:
+      - source: registry.redhat.io/custom-metrics-autoscaler
+        mirrors: ["registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }}/custom-metrics-autoscaler"]
+    deploy_tasks: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../tasks/deploy_plugin.yaml') | from_yaml }}"
+    fleet_mirrors: "{{ deploy_tasks | selectattr('name', 'search', 'Deliver plugin mirrors to its managed clusters') | first }}"
+    hub_operators: "{{ deploy_tasks | selectattr('name', 'search', 'Install plugin operators$') | first }}"
+    mirror_tasks: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../tasks/configure_plugin_fleet_mirrors.yaml') | from_yaml }}"
+    mirror_binding: "{{ mirror_tasks | selectattr('name', 'search', 'Bind the plugin mirrors Policy') | first }}"
+  ansible.builtin.assert:
+    that:
+      - plugin.type == 'addon'
+      - not plugin.installOperators
+      - plugin.helm is not defined
+      - "'plugin.installOperators | default(true)' in hub_operators.when"
+      - fleet_mirrors['ansible.builtin.include_tasks'].file == 'tasks/configure_plugin_fleet_mirrors.yaml'
+      - "'disconnected | default(true) | bool' in fleet_mirrors.when"
+      - "'not (plugin.installOperators | default(true) | bool)' in fleet_mirrors.when"
+      - mirror_binding['kubernetes.core.k8s'].definition.placementRef.kind == 'PlacementRule'
+      - imageset.mirror.operators[0].catalog == catalog_image ~ ':' ~ catalog_version
+      - imageset.mirror.operators[0].targetCatalog == 'redhat/' ~ catalog_mirror
+      - package.name == 'openshift-custom-metrics-autoscaler-operator'
+      - package.defaultChannel == 'stable'
+      - package.channels[0].minVersion == plugin.operators[0].version
+      - package.channels[0].maxVersion == plugin.operators[0].version
+      - imageset.mirror.additionalImages is not defined
+      - mirror_policy.metadata.name == 'plugin-mirrors-cma'
+      - objects[0].kind == 'ImageDigestMirrorSet'
+      - objects[0].spec.imageDigestMirrors == registry_mapping
+      - objects[1].kind == 'ImageTagMirrorSet'
+      - objects[1].spec.imageTagMirrors == registry_mapping

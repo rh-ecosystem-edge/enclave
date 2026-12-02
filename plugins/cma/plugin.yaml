@@ -1,0 +1,27 @@
+---
+name: cma
+type: addon
+order: 120
+
+catalog: redhat
+connectedFleetCatalogSource: redhat-operators
+operators:
+  - name: openshift-custom-metrics-autoscaler-operator
+    version: 2.19.0-4
+    channel: stable
+    namespace: openshift-keda
+    fleetGlobal: true
+
+installOperators: false
+clusterSelector:
+  matchLabels:
+    sovcloud.open-cluster-management.io/cma: "true"
+  matchExpressions:
+    - key: local-cluster
+      operator: NotIn
+      values:
+        - "true"
+
+registries:
+  - location: registry.redhat.io/custom-metrics-autoscaler
+    mirror: custom-metrics-autoscaler
