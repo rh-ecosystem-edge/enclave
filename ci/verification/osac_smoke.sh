@@ -15,8 +15,8 @@
 #      image, read the controller credentials, and log in.
 #   4. API read checks — confirm identity and perform read calls end-to-end.
 #   5. Tenant provisioning — create a Tenant CR, wait for the operator to mark it
-#      Ready, then tear it down (creates/deletes cluster resources; for the
-#      ephemeral e2e cluster).
+#      Ready, verify its metering heartbeat, then tear it down (creates/deletes
+#      cluster resources; for the ephemeral e2e cluster).
 #
 # Must run on the Landing Zone, where oc is on PATH and KUBECONFIG points at the
 # managed cluster. No external network access is required: the CLI comes from the
@@ -33,6 +33,9 @@
 #                        (optional; the CLI is taken from the deployed image)
 #   KEYCLOAK_NAMESPACE   Namespace of the Keycloak deployment (default: keycloak)
 #   OSAC_KEYCLOAK_REALM  OSAC Keycloak realm name (default: osac)
+#   OSAC_KAFKA_NAMESPACE Namespace of the OSAC Kafka cluster (default: osac-kafka)
+#   OSAC_METERING_READER_NAME  Name of the chart-managed metering reader
+#                        KafkaUser/Secret (default: enclave-smoke-reader)
 #   OSAC_CONTROLLER_IDENTITY  Expected controller identity reported by whoami
 #                        (default: service-account-osac-controller)
 
@@ -64,6 +67,7 @@ HOSTS_ENTRY=""
 TENANT_NAME=""
 TENANT_SC=""
 TENANT_SC_ORIG=""
+METERING_READER_NAME=""
 cleanup() {
     rm -rf "${WORK}"
     if [ -n "${HOSTS_ENTRY}" ]; then
@@ -91,6 +95,24 @@ export OSAC_CACHE="${WORK}/cache"
 mkdir -p "${OSAC_CONFIG}" "${OSAC_CACHE}"
 
 OSAC_BIN="${WORK}/osac"
+OSAC_CA_BUNDLE="${WORK}/ca-bundle.pem"
+
+# Build one local trust bundle for every HTTPS route check. The OSAC namespace
+# bundle trusts cert-manager-issued routes; the router CA trusts edge-terminated
+# routes that use the cluster ingress certificate.
+prepare_ca_bundle() {
+    oc -n "${NS}" get configmap ca-bundle \
+        -o jsonpath='{.data.bundle\.pem}' > "${OSAC_CA_BUNDLE}"
+    if oc -n openshift-ingress-operator get secret router-ca \
+            -o jsonpath='{.data.tls\.crt}' > "${WORK}/router-ca.pem" 2>/dev/null; then
+        printf '\n' >> "${OSAC_CA_BUNDLE}"
+        cat "${WORK}/router-ca.pem" >> "${OSAC_CA_BUNDLE}"
+    fi
+    if [ ! -s "${OSAC_CA_BUNDLE}" ]; then
+        error "could not build the OSAC CA bundle"
+        return 1
+    fi
+}
 
 # Run a read-only `osac get <object>` call, failing on any error. `osac get`
 # exits 0 even for an unknown object type (printing "There is no object named
@@ -136,6 +158,46 @@ assert_deployments_available() {
     return "${rc}"
 }
 
+# Check the OSAC UI and metering resources that the post-deploy smoke test must
+# cover. The UI check proves its Route answers /health; the metering checks prove
+# its Deployment is available and its Strimzi KafkaUser is Ready.
+check_ui_and_metering() {
+    local ui_route ui_ip ui_code metering_ready
+    ui_route="$(oc -n "${NS}" get route osac-ui -o jsonpath='{.spec.host}' 2>/dev/null)"
+    ui_ip="$(awk '/[[:space:]].*\.apps\./ {print $1; exit}' /etc/hosts)"
+    if [ -z "${ui_route}" ] || [ -z "${ui_ip}" ]; then
+        error "OSAC UI route or ingress IP not found in namespace ${NS}"
+        return 1
+    fi
+    # The UI route uses the cluster-wide ingress certificate. Connected CI may
+    # configure that certificate from an external CA that is not published in
+    # the OSAC trust-manager bundle, so validate the endpoint response without
+    # duplicating the deployment's ingress trust configuration here.
+    ui_code="$(curl -skS --connect-timeout 10 --max-time 30 \
+        --resolve "${ui_route}:443:${ui_ip}" \
+        -o /dev/null -w '%{http_code}' "https://${ui_route}/health" 2>/dev/null)"
+    if [ "${ui_code}" != "200" ]; then
+        error "OSAC UI health check failed: GET /health returned HTTP ${ui_code:-<none>}"
+        return 1
+    fi
+    info "OSAC UI route answers /health"
+
+    if ! oc -n "${NS}" rollout status deployment/osac-metering --timeout=5m; then
+        error "OSAC metering deployment did not complete rollout"
+        return 1
+    fi
+    info "OSAC metering deployment rolled out"
+
+    metering_ready="$(oc -n "${OSAC_KAFKA_NAMESPACE:-osac-kafka}" get kafkauser osac-metering \
+        -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)"
+    if [ "${metering_ready}" != "True" ]; then
+        error "OSAC metering KafkaUser is not Ready"
+        return 1
+    fi
+    info "OSAC metering KafkaUser is Ready"
+    return 0
+}
+
 # Verify AAP is accessible per the osac-installer "Accessing AAP" docs: resolve
 # its route, read the admin password, and make an authenticated request as admin.
 # Tracing is disabled from route resolution on so neither the password nor the
@@ -165,13 +227,13 @@ check_aap_access() {
         error "could not read osac-aap-admin-password secret in namespace ${NS}"
         return 1
     fi
-    code="$(curl -sk -u "admin:${pw}" --resolve "${aap_route}:443:${ip}" \
+    code="$(curl -skS -u "admin:${pw}" --resolve "${aap_route}:443:${ip}" \
         -o /dev/null -w '%{http_code}' \
         "https://${aap_route}/api/gateway/v1/me/" 2>/dev/null)"
     # The controller API base must answer JSON at /api/controller/v2/ping/;
     # the gateway root serves HTML there, which misreports templates as missing.
     # The last line carries status and content-type; the rest is the body.
-    ping="$(curl -sk --resolve "${aap_route}:443:${ip}" \
+    ping="$(curl -skS --resolve "${aap_route}:443:${ip}" \
         -w '\n%{http_code} %{content_type}' \
         "https://${aap_route}/api/controller/v2/ping/" 2>/dev/null)"
     ping_meta="${ping##*$'\n'}"
@@ -267,13 +329,13 @@ dump_realm_user_count() {
         -o jsonpath='{.data.username}' 2>/dev/null | base64 -d)"
     kc_pass="$(oc -n "${kc_ns}" get secret keycloak-initial-admin \
         -o jsonpath='{.data.password}' 2>/dev/null | base64 -d)"
-    token="$(curl -sk --resolve "${kc_route}:443:${kc_ip}" \
+    token="$(curl -sS --cacert "${OSAC_CA_BUNDLE}" --resolve "${kc_route}:443:${kc_ip}" \
         "https://${kc_route}/realms/master/protocol/openid-connect/token" \
         -d grant_type=password -d client_id=admin-cli \
         -d "username=${kc_user}" --data-urlencode "password=${kc_pass}" \
         | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
     if [ -n "${token}" ]; then
-        count="$(curl -sk --resolve "${kc_route}:443:${kc_ip}" \
+        count="$(curl -sS --cacert "${OSAC_CA_BUNDLE}" --resolve "${kc_route}:443:${kc_ip}" \
             -H "Authorization: Bearer ${token}" \
             "https://${kc_route}/admin/realms/${OSAC_KEYCLOAK_REALM:-osac}/users/count" 2>/dev/null)"
         info "osac realm user count: ${count:-<unavailable>}"
@@ -309,7 +371,7 @@ check_controller_token_contract() {
         error "could not read fulfillment-controller-credentials in namespace ${NS}"
         return 1
     fi
-    token="$(curl -sk --connect-timeout 10 --max-time 30 \
+    token="$(curl -sS --cacert "${OSAC_CA_BUNDLE}" --connect-timeout 10 --max-time 30 \
         --resolve "${kc_route}:443:${kc_ip}" \
         "${issuer}/protocol/openid-connect/token" \
         -d grant_type=client_credentials -d "client_id=${cid}" \
@@ -346,6 +408,149 @@ check_controller_token_contract() {
         return 1
     fi
     info "controller token audience includes 'osac-api'"
+    return 0
+}
+
+# Consume one metering heartbeat for the tenant under test. The KafkaUser is
+# the connected chart's metering reader, not the producer-only osac-metering
+# user, so this exercises the same SCRAM/TLS path an outside billing reader
+# would use. Credentials and the CA are copied into a broker pod; neither is
+# printed or traced.
+check_metering_heartbeat() {
+    local kafka_ns broker_pod topic output rc=1 xtrace="" user pass attempt secret_err
+    kafka_ns="${OSAC_KAFKA_NAMESPACE:-osac-kafka}"
+    topic="osac.metering.heartbeat.${TENANT_NAME}"
+    broker_pod="$(oc -n "${kafka_ns}" get pods -l strimzi.io/name=osac-kafka-kafka \
+        -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)"
+    if [ -z "${broker_pod}" ]; then
+        error "no Kafka broker pod found in namespace ${kafka_ns}"
+        return 1
+    fi
+
+    # Use the connected chart's metering reader instead of the producer-only
+    # osac-metering KafkaUser. The chart owns this reader's ACLs and Secret.
+    # Strimzi creates the Secret named after the KafkaUser once the user is
+    # reconciled; it holds only `password` and `sasl.jaas.config` (the SCRAM
+    # username is the KafkaUser name, there is no `username` key).
+    METERING_READER_NAME="${OSAC_METERING_READER_NAME:-enclave-smoke-reader}"
+    user="${METERING_READER_NAME}"
+    case $- in *x*) xtrace=1; set +x ;; esac
+    secret_err="${WORK}/reader-secret.err"
+    for attempt in $(seq 1 60); do
+        pass="$(oc -n "${kafka_ns}" get secret "${METERING_READER_NAME}" \
+            -o jsonpath='{.data.password}' 2>"${secret_err}" | base64 -d)"
+        [ -n "${pass}" ] && break
+        sleep 2
+    done
+    if [ -z "${pass}" ]; then
+        [ -n "${xtrace}" ] && set -x
+        error "chart-managed metering reader Secret ${METERING_READER_NAME} was not readable in namespace ${kafka_ns} after 2 minutes"
+        if [ -s "${secret_err}" ]; then
+            sed 's/^/  /' "${secret_err}" >&2
+        fi
+        return 1
+    fi
+    rm -f "${secret_err}"
+    oc -n "${kafka_ns}" get configmap ca-bundle \
+        -o jsonpath='{.data.bundle\.pem}' > "${WORK}/kafka-ca.pem"
+    cat > "${WORK}/consumer.properties" <<EOF
+security.protocol=SASL_SSL
+sasl.mechanism=SCRAM-SHA-512
+sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="${user}" password="${pass}";
+ssl.truststore.type=PEM
+ssl.truststore.location=/tmp/kafka-ca.pem
+EOF
+    oc cp "${WORK}/consumer.properties" "${kafka_ns}/${broker_pod}:/tmp/consumer.properties" >/dev/null
+    oc cp "${WORK}/kafka-ca.pem" "${kafka_ns}/${broker_pod}:/tmp/kafka-ca.pem" >/dev/null
+    [ -n "${xtrace}" ] && set -x
+
+    # Tenant topic creation can lag Tenant readiness, so retry while the
+    # operator and metering service publish the first heartbeat.
+    info "Waiting for a metering heartbeat on ${topic}"
+    for attempt in $(seq 1 12); do
+        output="$(oc -n "${kafka_ns}" exec "${broker_pod}" -- \
+            /opt/kafka/bin/kafka-console-consumer.sh \
+            --bootstrap-server "osac-kafka-kafka-bootstrap.${kafka_ns}.svc:9093" \
+            --topic "${topic}" \
+            --group "${METERING_READER_NAME}" \
+            --from-beginning \
+            --max-messages 1 \
+            --timeout-ms 15000 \
+            --command-config /tmp/consumer.properties 2>&1)" || rc=$?
+        if printf '%s\n' "${output}" | grep -q 'osac.resource.heartbeat.v1'; then
+            rc=0
+            break
+        fi
+        if [ "${attempt}" -lt 12 ]; then
+            info "Metering heartbeat not available yet (attempt ${attempt}/12); retrying"
+            sleep 10
+        fi
+    done
+    oc -n "${kafka_ns}" exec "${broker_pod}" -- \
+        rm -f /tmp/consumer.properties /tmp/kafka-ca.pem >/dev/null 2>&1 || true
+
+    if [ "${rc}" -ne 0 ] || ! printf '%s\n' "${output}" | grep -q 'osac.resource.heartbeat.v1'; then
+        error "metering heartbeat for tenant ${TENANT_NAME} did not use the expected CloudEvent type"
+        printf '%s\n' "${output}" >&2
+        return 1
+    fi
+    info "metering heartbeat received for tenant ${TENANT_NAME}"
+    return 0
+}
+
+# Verify the OSAC UI proxy can exchange its backend service-client credentials
+# for a token. This is the same client_credentials flow the UI uses at startup for
+# authenticated gRPC reflection. The check also verifies the osac-api audience that
+# the fulfillment service expects.
+check_ui_backend_token_exchange() {
+    local kc_ns kc_route kc_ip realm issuer cid secret token payload aud_ok xtrace=""
+    case $- in *x*) xtrace=1; set +x ;; esac
+    kc_ns="${KEYCLOAK_NAMESPACE:-keycloak}"
+    realm="${OSAC_KEYCLOAK_REALM:-osac}"
+    kc_route="$(oc -n "${kc_ns}" get route -o jsonpath='{.items[0].spec.host}' 2>/dev/null)"
+    kc_ip="$(awk '/[[:space:]].*\.apps\./ {print $1; exit}' /etc/hosts)"
+    if [ -z "${kc_route}" ] || [ -z "${kc_ip}" ]; then
+        [ -n "${xtrace}" ] && set -x
+        error "keycloak route/ingress IP not found; cannot validate UI backend token exchange"
+        return 1
+    fi
+    issuer="https://${kc_route}/realms/${realm}"
+    cid="$(oc -n "${NS}" get secret osac-ui-backend-credentials \
+        -o jsonpath='{.data.client-id}' 2>/dev/null | base64 -d)"
+    secret="$(oc -n "${NS}" get secret osac-ui-backend-credentials \
+        -o jsonpath='{.data.client-secret}' 2>/dev/null | base64 -d)"
+    if [ -z "${cid}" ] || [ -z "${secret}" ]; then
+        [ -n "${xtrace}" ] && set -x
+        error "could not read osac-ui-backend-credentials in namespace ${NS}"
+        return 1
+    fi
+    token="$(curl -sS --cacert "${OSAC_CA_BUNDLE}" --connect-timeout 10 --max-time 30 \
+        --resolve "${kc_route}:443:${kc_ip}" \
+        "${issuer}/protocol/openid-connect/token" \
+        -d grant_type=client_credentials -d "client_id=${cid}" \
+        --data-urlencode "client_secret=${secret}" \
+        | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+    if [ -z "${token}" ]; then
+        [ -n "${xtrace}" ] && set -x
+        error "could not obtain an osac-ui-backend token"
+        return 1
+    fi
+    payload="$(printf '%s' "${token}" | cut -d. -f2 | tr '_-' '/+')"
+    case $(( ${#payload} % 4 )) in 2) payload="${payload}==" ;; 3) payload="${payload}=" ;; esac
+    payload="$(printf '%s' "${payload}" | base64 -d 2>/dev/null)"
+    if [ -z "${payload}" ]; then
+        [ -n "${xtrace}" ] && set -x
+        error "could not decode the osac-ui-backend token payload"
+        return 1
+    fi
+    aud_ok=0
+    printf '%s' "${payload}" | grep -Eq '"aud":("osac-api"|\[[^]]*"osac-api")' && aud_ok=1
+    [ -n "${xtrace}" ] && set -x
+    if [ "${aud_ok}" != 1 ]; then
+        error "osac-ui-backend token audience does not include 'osac-api'"
+        return 1
+    fi
+    info "osac-ui-backend token exchange succeeded with the osac-api audience"
     return 0
 }
 
@@ -386,6 +591,10 @@ YAML
         oc get tenant "${TENANT_NAME}" -n "${NS}" -o yaml 2>&1 | tail -n 30 || true
         return 1
     fi
+    info "Tenant ${TENANT_NAME} is Ready; checking its metering heartbeat"
+    if ! check_metering_heartbeat; then
+        return 1
+    fi
     info "Tenant ${TENANT_NAME} is Ready; tearing it down"
     oc delete tenant "${TENANT_NAME}" -n "${NS}" --ignore-not-found --wait=false
     oc delete namespace "${TENANT_NAME}" --ignore-not-found --wait=false
@@ -402,6 +611,8 @@ YAML
 
 # Trace every command from here on (setup boilerplate above is skipped).
 set -x
+
+prepare_ca_bundle
 
 # General debug info. Dump cluster/namespace state up front so the CI log always
 # has deployment context, even if a later step fails. Best-effort: each command
@@ -445,6 +656,18 @@ info "===== 2. Deployment health checks ====="
 info "Checking core deployment availability"
 if ! assert_deployments_available; then
     error "One or more core OSAC deployments are not available; aborting smoke test."
+    exit 1
+fi
+
+info "Checking OSAC UI and metering"
+if ! check_ui_and_metering; then
+    error "OSAC UI or metering check failed; aborting smoke test."
+    exit 1
+fi
+
+info "Checking osac-ui-backend token exchange"
+if ! check_ui_backend_token_exchange; then
+    error "osac-ui-backend token exchange failed; aborting smoke test."
     exit 1
 fi
 

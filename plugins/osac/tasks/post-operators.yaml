@@ -480,6 +480,13 @@
     _kc_setup_client_id: "{{ osac_keycloak_admin_client_id }}"
 
 # =====================================================================
+# 8c. Reconcile the OSAC UI backend identity
+# =====================================================================
+
+- name: Reconcile OSAC UI backend identity
+  ansible.builtin.include_tasks: ui_backend_client.yaml
+
+# =====================================================================
 # 9. Fetch client UUID + secret, create fulfillment-controller-credentials
 # =====================================================================
 
