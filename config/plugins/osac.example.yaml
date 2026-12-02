@@ -148,14 +148,16 @@
 # osacNetboxUrl: "https://netbox.example.com"
 # osacNetboxBmhNamespace: "openshift-machine-api"
 
-# Token options (choose one current path; see docs/OSAC_DEPLOYMENT.md):
-# 1) Bring-your-own Secret already in the release namespace:
+# Token options (choose one path; see docs/OSAC_DEPLOYMENT.md / OSAC-8535):
+# 1) OSAC-owned generation (preferred when Enclave NetBox is deployed):
+#    post-operators call NetBox provision API (Secret netbox/netbox-superuser)
+#    and write osac-netbox-token. Omit osacNetboxTokenValue.
 # osacNetboxTokenSecret: "osac-netbox-token"       # chart default name
 # osacNetboxTokenSecretKey: "token"                # chart default key
-# 2) Plaintext passthrough so the OSAC chart creates the Secret when missing:
-# osacNetboxTokenValue: "<netbox-api-token>"       # placeholder only; never commit real tokens
-# Planned (OSAC-8535; not available yet): Enclave creates/updates the Secret
-# before OSAC deploy, then passes name/key as in (1).
+# 2) Bring-your-own Secret already in the release namespace (same name/key knobs).
+# 3) Plaintext → bmf.netbox.tokenValue; the BMF chart creates the Secret when
+#    missing (osac-installer create-on-missing). Never commit real tokens.
+# osacNetboxTokenValue: "<netbox-api-token>"
 
 # Optional NetBox config:
 # osacNetboxCaCert: |

@@ -22,7 +22,7 @@
 #   12. Wait for certificate issuance
 #   13. Create fulfillment-db secret (when not BYO, or BYO with osacDatabaseUrl)
 #   14. Create config-as-code-manifest-ig secret (AAP license)
-#   15. Create NetBox API token Secret when token is provided
+#   15. Ensure NetBox API token Secret (when osacNetboxEnabled and not BYO token scenario)
 #   16. Deploy the OpenBao secret store (via openbao.yaml)
 #   17. Provision the OSAC Kafka cluster (namespace, listener cert, Kafka CRs)
 
@@ -911,35 +911,17 @@
   no_log: true
 
 # =====================================================================
-# 15. Create NetBox API token Secret (when token is provided)
+# 15. Ensure NetBox API token Secret
 # =====================================================================
-# OSAC-8535: If a NetBox API token is provided (osacNetboxTokenValue), create
-# or update its Secret in the osac namespace before Helm runs. Use the default
-# Secret name/key unless overridden. Do not set Helm ownership labels, so the
-# chart treats the Secret as Bring Your Own (BYO); see netbox-secrets.yaml.
-# If this step does not create the Secret, the chart can still create it later
-# from osacNetboxTokenValue (create-on-missing in values.yaml.j2).
+# When osacNetboxEnabled: generate a v2 token via NetBox provision API when
+# needed and write the BMF token Secret before Helm. Skip when tokenValue is
+# set (chart create-on-missing) or an existing Secret still authenticates.
+# Preconditions: Enclave-deployed NetBox Available + superuser Secret.
+# See tasks/netbox_api_token.yaml.
 
-- name: Create NetBox API token Secret
-  vars:
-    _osac_netbox_token_secret_name: "{{ osacNetboxTokenSecret | default('osac-netbox-token') }}"
-    _osac_netbox_token_secret_key: "{{ osacNetboxTokenSecretKey | default('token') }}"
-    _osac_netbox_token_string_data: "{{ { _osac_netbox_token_secret_key: osacNetboxTokenValue } }}"
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: Secret
-      metadata:
-        name: "{{ _osac_netbox_token_secret_name }}"
-        namespace: osac
-      type: Opaque
-      stringData: "{{ _osac_netbox_token_string_data }}"
-  when:
-    - osacNetboxEnabled | default(false) | bool
-    - osacNetboxTokenValue is defined
-    - osacNetboxTokenValue | length > 0
-  no_log: true
+- name: Ensure NetBox API token Secret for BMF
+  when: osacNetboxEnabled | default(false) | bool
+  ansible.builtin.include_tasks: netbox_api_token.yaml
 
 # =====================================================================
 # 16. Deploy the OpenBao secret store
