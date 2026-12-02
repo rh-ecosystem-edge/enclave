@@ -75,6 +75,7 @@ registries:
 | `clusterSelector` | Label-matching expressions to identify and select specific managed clusters for deploying the plugin (using ACM policies). |
 | `installOperatorsFleet` | With `clusterSelector`, install the plugin's operators on the selected managed clusters through ACM policies. Set to `false` to deploy only the CatalogSource to them. Defaults to `true`. It does not affect the management cluster's mirror sets, which depend on `installOperators`. |
 | `connectedFleetCatalogSource` | Optional name of an existing CatalogSource in `openshift-marketplace` for fleet operator installation in connected mode. The deployment uses the generated plugin CatalogSource in disconnected mode and when this field is omitted. |
+| `requireFleetMirrors` | Set to `true` for a fleet-only plugin to require its registry mirror policy before OLM installs operators in disconnected mode. OLM retries failed bundle unpack jobs while registry settings propagate to nodes. |
 | `defaults` | Variables loaded into Ansible scope before tasks run. Alternative to `defaults.yaml` — cannot use both. All top-level property names must be prefixed with the plugin name (e.g. `lvmsDefaults`, not just `Defaults`). DO NOT USE, this property has been deprecated.|
 | `registries` | Registry mirror entries for MCE `custom-registries` (new managed cluster installs) and `registries.conf`. For managed-cluster-only plugins, also the source of the `plugin-mirrors-<name>` ACM policy (see `installOperators`). The plugin descriptor is the only place to list them. |
 | `additionalImages` | Extra images to include in the plugin's oc-mirror image set. |
@@ -442,6 +443,9 @@ clusters labeled after the addon is deployed.
 - **Disconnected:** Enclave mirrors the descriptor's pinned `stable` bundle
   and its related images into the hub Quay registry. ACM supplies the
   mirrored CatalogSource and image mirror sets to the same selected clusters.
+  The operator policy waits for the catalog and mirror policies to become
+  compliant. OLM retries failed bundle unpack jobs while the nodes pick up
+  the mirror settings.
 
 CMA uses an AllNamespaces OperatorGroup (`operators[].fleetGlobal: true`).
 On a fresh installation the operator creates the default `KedaController`

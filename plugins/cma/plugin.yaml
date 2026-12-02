@@ -13,6 +13,7 @@ operators:
     fleetGlobal: true
 
 installOperators: false
+requireFleetMirrors: true
 clusterSelector:
   matchLabels:
     sovcloud.open-cluster-management.io/cma: "true"

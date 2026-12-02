@@ -51,7 +51,13 @@
       - subscription.spec.source == (catalog_source.metadata.name if disconnected else 'redhat-operators')
       - catalog_source.spec.image == 'registry-quay-quay-enterprise.apps.' ~ clusterName ~ '.' ~ baseDomain ~ '/redhat/' ~ catalog_mirror ~ ':' ~ catalog_version
       - (operator_policy.spec.dependencies is defined) == disconnected
-      - not disconnected or operator_policy.spec.dependencies[0].name == 'cma-catalogsource'
+      - >-
+        not disconnected or (operator_policy.spec.dependencies | map(attribute='name') | list)
+        == ['cma-catalogsource', 'plugin-mirrors-cma']
+      - >-
+        (group.metadata.annotations['operatorframework.io/bundle-unpack-min-retry-interval']
+        is defined) == disconnected
+      - not disconnected or group.metadata.annotations['operatorframework.io/bundle-unpack-min-retry-interval'] == '1m'
       - "'cma-operators' in bound_policies"
       - "('cma-catalogsource' in bound_policies) == disconnected"
       - binding.placementRef.name == 'cma-fleet-configuration'
@@ -63,7 +69,7 @@
 - name: Verify legacy fleet plugins retain the generated catalog and namespace scope
   vars:
     plugin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../plugins/vast-csi/plugin.yaml') | from_yaml }}"
-    disconnected: false
+    disconnected: true
     catalog_mirror: mirror-certified-operators-vast-csi
     operator_policy: "{{ lookup('ansible.builtin.template', cma_fleet_templates ~ '10-policy-operators.yaml.j2') | from_yaml }}"
     objects: "{{ operator_policy.spec['policy-templates'][0].objectDefinition.spec['object-templates'] | map(attribute='objectDefinition') | list }}"
@@ -75,6 +81,8 @@
       - group.spec.targetNamespaces == ['vast-csi']
       - subscription.spec.source == catalog_mirror
       - operator_policy.spec.dependencies[0].name == 'vast-csi-catalogsource'
+      - operator_policy.spec.dependencies | length == 1
+      - group.metadata.annotations is not defined
       - (binding.subjects | map(attribute='name') | list) == ['vast-csi-catalogsource', 'vast-csi-operators']
 
 - name: Verify CMA operator mirroring and fleet mirror policy use the shared paths

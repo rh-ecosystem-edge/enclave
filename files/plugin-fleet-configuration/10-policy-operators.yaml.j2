@@ -1,4 +1,6 @@
-{% set connected_source = '' if (disconnected | default(true) | bool) else plugin.connectedFleetCatalogSource | default('') %}
+{% set fleet_disconnected = disconnected | default(true) | bool %}
+{% set connected_source = '' if fleet_disconnected else plugin.connectedFleetCatalogSource | default('') %}
+{% set require_fleet_mirrors = fleet_disconnected and (plugin.requireFleetMirrors | default(false) | bool) %}
 apiVersion: policy.open-cluster-management.io/v1
 kind: Policy
 metadata:
@@ -16,6 +18,13 @@ spec:
     kind: Policy
     name: {{ plugin.name }}-catalogsource
     namespace: openshift-acm-policies
+{% if require_fleet_mirrors %}
+  - apiVersion: policy.open-cluster-management.io/v1
+    compliance: Compliant
+    kind: Policy
+    name: plugin-mirrors-{{ plugin.name }}
+    namespace: openshift-acm-policies
+{% endif %}
 {% endif %}
   disabled: false
   remediationAction: enforce
@@ -46,6 +55,10 @@ spec:
             metadata:
               name: {{ operator.name }}
               namespace: {{ operator.namespace }}
+{% if require_fleet_mirrors %}
+              annotations:
+                operatorframework.io/bundle-unpack-min-retry-interval: 1m
+{% endif %}
 {% if operator.fleetGlobal | default(false) | bool %}
             spec: {}
 {% else %}
