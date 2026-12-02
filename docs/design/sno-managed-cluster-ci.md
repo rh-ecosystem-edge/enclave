@@ -232,8 +232,8 @@ Callers that do not set the input are unchanged. After the bootstrap phases:
 weekly ODF run passes `additional-sno-vm=true` instead of adding a new scheduled job:
 
 - **No new runner capacity.** A weekly run is already paid for on the runner class the SNO needs.
-- **Memory fits.** ODF hub VMs take about 168 GiB (3 × 48 GiB masters, 24 GiB Landing Zone); the
-  SNO adds 32 GiB, for about 200 GiB of 256 GiB.
+- **Memory fits.** ODF hub VMs take about 192 GiB (3 × 56 GiB masters, 24 GiB Landing Zone); the
+  SNO adds 32 GiB, for about 224 GiB of the 256 GiB backstop instance.
 - **Time fits.** The ODF run takes about 3 hours. The SNO adds about an hour, and the openshift-ai
   deployment in parallel with it about three more (its mirror into the hub Quay is the long pole),
   so SNO runs get four more hours of timeout: 10 hours for a dispatched or PR disconnected run, 14

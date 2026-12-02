@@ -238,13 +238,12 @@ class Config:
 
         if storage_plugin == "odf":
             # ODF runs solo per host. Masters need more than the lvms 32 GB for
-            # the ODF/ACM/MCE control plane and Ceph consumers, but the Quay
-            # CrashLoop during the operators phase is NOT a master-memory
-            # problem: at 64 GB the masters showed no OOM/eviction and every
-            # cluster operator stayed healthy, yet Quay still failed identically.
-            # The real cause is Quay's health probe timing out on its external
-            # RadosGW/Postgres backend, so keep masters at 48 GB.
-            default_master_mem = 49152
+            # the ODF/ACM/MCE control plane and Ceph consumers. 48 GB left the
+            # two remaining masters saturated during mirror-rollout drains, so
+            # the storage operators (CNPG, NooBaa, rook) went Pending and could
+            # not resolve the NooBaa DB PDB, deadlocking the drain; 56 GB gives
+            # them room to schedule.
+            default_master_mem = 57344
             default_master_vcpu = 16
             default_master_extra = 60
             # ODF keeps a second mirror copy on the LZ plus the Ceph loopback

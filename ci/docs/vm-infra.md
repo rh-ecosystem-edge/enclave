@@ -249,7 +249,7 @@ sushy-tools uses them as Redfish system IDs (`bmcSystemId`).
 | `ENCLAVE_NUM_MASTERS` | no | `3` | Number of master VMs |
 | `ENCLAVE_ADDITIONAL_SNO_VM` | no | `false` | `true` adds one VM sized and wired for a single-node OpenShift install (`{cluster}_sno`) |
 | `STORAGE_PLUGIN` | no | `lvms` | `lvms` or `odf` — affects VM sizing defaults |
-| `MASTER_MEMORY` | no | 32768 / 49152 (odf) | Master RAM in MiB. ODF masters get 48 GB for the ODF/ACM/MCE control plane and Ceph consumers; more does not help (the operators-phase Quay CrashLoop is a Quay-backend health-probe issue, not master memory) |
+| `MASTER_MEMORY` | no | 32768 / 57344 (odf) | Master RAM in MiB. ODF masters get 56 GB for the ODF/ACM/MCE control plane and Ceph consumers, plus headroom for the storage operators to schedule during mirror-rollout drains |
 | `MASTER_VCPU` | no | 12 / 16 (odf) | Master vCPU count |
 | `MASTER_DISK` | no | 120 | Master primary disk in GiB |
 | `MASTER_EXTRA_DISK` | derived | 1200 (disconnected+lvms) / 60 | Master extra disk in GiB; not directly overridable — derived from `STORAGE_PLUGIN` and `ENCLAVE_DEPLOYMENT_MODE` |
