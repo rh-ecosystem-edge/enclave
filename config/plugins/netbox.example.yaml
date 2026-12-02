@@ -18,6 +18,11 @@
 # whole netboxValues mapping from defaults when you set it here.
 #
 # netboxValues:
+#   # Keep this when replacing netboxValues so OpenShift stays on restricted-v2.
+#   global:
+#     compatibility:
+#       openshift:
+#         adaptSecurityContext: auto
 #   superuser:
 #     name: admin
 #     email: admin@example.com
