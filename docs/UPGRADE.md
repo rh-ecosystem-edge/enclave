@@ -50,6 +50,27 @@ Each Enclave tarball release includes:
 1. **Extract tarball** - Deploy to Landing Zone, replacing automation and defaults
 1. **Restore configurations** - Copy your `config/*.yaml` files back (or merge if needed)
 1. **Validate configuration** - Ensure your configs are compatible with new release
+1. **Migrate the mirror registry to 2.x (releases with mirror-registry 1.x only)** - Releases
+    deployed with mirror-registry 1.x (Quay on its bundled PostgreSQL 10) have to be migrated to
+    mirror-registry 2.x on PostgreSQL 16 before syncing. `./sync.sh` refuses to run until then
+    and points to the script.
+
+    ```sh
+    ./scripts/upgrade/migrate_mirror_registry_1x_to_2x.sh
+    ```
+    The script keeps every repository, tag and blob, and the TLS certificates:
+    - It saves a baseline and a full dump of the 1.x database, and test-restores the dump
+      before changing anything.
+    - It runs the official `mirror-registry upgrade`, then moves Quay to PostgreSQL 16 with the
+      restored data.
+    - It checks the database counts and certificates against the baseline.
+
+    The registry is unavailable for about 30 minutes, while the cluster keeps running on the
+    images it already has. If the script fails after the official upgrade, run it again: it
+    resumes from `{{ workingDir }}/mirror-registry-1x-migration`. When it finishes, the backups
+    (1.x dump, PostgreSQL 10 volume export, 1.x units and config) are left in
+    `{{ workingDir }}/mirror-registry-1x-backup-<timestamp>`. Remove them once `./sync.sh` and
+    `./upgrade.sh` have completed.
 1. **Sync content** - Run sync process to mirror new versions (disconnected mode)
     Before running `./sync.sh`, ensure `defaultDNS` in `config/global.yaml` matches
     one of the detected Landing Zone DNS addresses (`/etc/resolv.conf` nameserver

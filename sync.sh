@@ -81,6 +81,17 @@ fi
 mkdir -p "$(dirname $log)"
 date > "$log"
 
+echo "Checking mirror-registry version .." | tee -a ${log}
+    # shellcheck source=scripts/upgrade/mirror_registry_version.sh
+    source ./scripts/upgrade/mirror_registry_version.sh
+    if mirror_registry_needs_migration "${workingDir}"; then
+        echo "ERROR: mirror-registry 1.x (or an unfinished migration to 2.x) detected." | tee -a ${log}
+        echo "       Migrate it to 2.x first, then re-run sync.sh:" | tee -a ${log}
+        echo "       ./scripts/upgrade/migrate_mirror_registry_1x_to_2x.sh" | tee -a ${log}
+        exit 1
+    fi
+step_done
+
 echo "Check Config .. " | tee -a ${log}
 FList="ansible.cfg  bootstrap.sh  playbooks/main.yaml  playbooks/  \
         setup_ansible.sh  setup_env.sh $global_vars $certs_vars"
