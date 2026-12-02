@@ -1061,11 +1061,13 @@ def _cluster_env_lines(cfg: Config, macs: dict[str, dict[str, str]]) -> list[str
         ]
     # Ceph runs only on ODF, on the LZ disk vm_infra sizes. Emit the per-OSD
     # size so setup_ceph_on_lz.sh consumes it instead of deriving it; the SNO
-    # variant needs larger OSDs for the hub-side plus openshift-ai workload.
+    # variant needs larger OSDs for the hub-side plus openshift-ai workload
+    # (~1.3 TiB of data; 3x700 GB keeps the hottest OSD near 68% with CRUSH
+    # variance, vs 95% at 3x500 GB).
     if cfg.storage_plugin == "odf":
         pairs.append((
             "ENCLAVE_CEPH_OSD_SIZE_GB",
-            str(500 if cfg.additional_sno_vm else 300),
+            str(700 if cfg.additional_sno_vm else 300),
         ))
 
     # Additional SNO VM. ENABLED is always emitted so downstream can branch on it;
