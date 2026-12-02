@@ -294,7 +294,7 @@ bmf:
     caCert: |
 {{ osacNetboxCaCert | indent(6, first=true) }}
 {% endif %}
-    allowInsecureHTTP: {{ osacNetboxAllowInsecureHTTP | default(false) | lower }}
+    clientAllowInsecureHTTP: {{ osacNetboxAllowInsecureHTTP | default(false) | lower }}
 {% endif %}
 
 validation:
