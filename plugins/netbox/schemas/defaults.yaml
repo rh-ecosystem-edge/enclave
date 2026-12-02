@@ -1,0 +1,38 @@
+---
+"$schema": "http://json-schema.org/draft-07/schema"
+type: object
+additionalProperties: false
+required:
+  - netboxNamespace
+  - netboxRelease
+  - netboxChartVersion
+  - netboxCreateSCC
+  - netboxCreateRoute
+  - netboxValues
+properties:
+  netboxNamespace:
+    "$ref": "#/definitions/nonEmptyString"
+    description: Kubernetes namespace for the NetBox Helm release.
+  netboxRelease:
+    "$ref": "#/definitions/nonEmptyString"
+    description: Helm release name for the upstream NetBox chart.
+  netboxChartVersion:
+    "$ref": "#/definitions/nonEmptyString"
+    description: >-
+      netbox-community/netbox chart version (pinned to match osac-infra).
+  netboxCreateSCC:
+    type: boolean
+    description: >-
+      Create an OpenShift SecurityContextConstraints object for Bitnami UID
+      1000 (same pattern as osac-infra NetBox).
+  netboxCreateRoute:
+    type: boolean
+    description: >-
+      Create an edge-terminated OpenShift Route for the NetBox Service after
+      Helm install (same pattern as osac-infra NetBox).
+  netboxValues:
+    type: object
+    description: >-
+      Passthrough Helm values for the upstream netbox-community chart.
+      Field names match the chart values.yaml; Enclave does not rename them.
+    additionalProperties: true

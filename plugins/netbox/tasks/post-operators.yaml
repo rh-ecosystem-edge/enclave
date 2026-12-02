@@ -1,0 +1,29 @@
+---
+# Create OpenShift SCC before the NetBox Helm release starts pods that need
+# Bitnami UID 1000 (same approach as osac-infra NetBox wiring).
+
+- name: Ensure NetBox namespace exists
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ netboxNamespace }}"
+        labels:
+          app.kubernetes.io/name: netbox
+          app.kubernetes.io/managed-by: enclave
+  register: __r_netbox_ns
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_netbox_ns is success
+
+- name: Apply OpenShift SCC for NetBox (Bitnami UID 1000)
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', plugin_dir ~ '/templates/scc.yaml.j2') | from_yaml }}"
+  register: __r_netbox_scc
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_netbox_scc is success
+  when: netboxCreateSCC | default(true) | bool

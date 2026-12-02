@@ -1,0 +1,8 @@
+---
+# Fixture: missing required netboxValues
+# Expected failure: required property missing
+netboxNamespace: netbox
+netboxRelease: netbox
+netboxChartVersion: "8.3.91"
+netboxCreateSCC: true
+netboxCreateRoute: true
