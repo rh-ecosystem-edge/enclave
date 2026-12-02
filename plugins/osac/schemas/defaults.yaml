@@ -140,6 +140,9 @@ properties:
   osacMetal3Enabled:
     type: boolean
     description: Enable Metal3 inventory backend for bare metal fulfillment.
+  osacNetboxEnabled:
+    type: boolean
+    description: Enable NetBox inventory backend for bare metal fulfillment.
   osacBYODatabase:
     type: boolean
     description: Use an external database instead of the built-in dev postgres.

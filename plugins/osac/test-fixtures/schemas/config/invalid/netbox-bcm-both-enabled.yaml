@@ -1,0 +1,14 @@
+---
+# Fixture: NetBox and BCM both enabled (mutually exclusive)
+# Expected failure: osacBcmEnabled must be false when osacNetboxEnabled is true
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacProfilesList:
+  - bmaas
+osacNetboxEnabled: true
+osacNetboxUrl: "https://netbox.placeholder.example.com"
+osacNetboxBmhNamespace: "openshift-machine-api"
+osacBcmEnabled: true
+osacBcmUrl: "https://bcm-head:8081"
+osacBcmCert: "placeholder-cert-data"
+osacBcmKey: "placeholder-key-data"
+osacBcmBmhNamespace: "openshift-machine-api"
