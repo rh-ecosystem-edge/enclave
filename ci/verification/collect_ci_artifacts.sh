@@ -894,6 +894,31 @@ collect_cluster_quay_diagnostics() {
     fi
 }
 
+# Read top-level netboxNamespace from a collected plugin YAML. Prints nothing
+# when the file or key is missing so callers can keep the default. Line-based
+# parse (not a full YAML load) so hosts without PyYAML still work.
+_read_netbox_namespace_from_yaml() {
+    local path="$1" line value
+    [ -f "$path" ] || return 0
+    line=$(grep -E '^[[:space:]]*netboxNamespace:' "$path" | head -n1 || true)
+    [ -n "$line" ] || return 0
+    value="${line#*netboxNamespace:}"
+    value="${value%%#*}"
+    value="${value//[\"\']/}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    [ -n "$value" ] && printf '%s\n' "$value"
+}
+
+# Prefer config/plugins/netbox.yaml collected from the LZ; fall back to the
+# plugin default (netbox). Called after collect_lz_enclave_config on level=full.
+resolve_netbox_namespace() {
+    local ns=""
+    ns=$(_read_netbox_namespace_from_yaml \
+        "${OUTPUT_DIR}/landing-zone/config/plugins/netbox.yaml")
+    printf '%s\n' "${ns:-netbox}"
+}
+
 # Collect namespace-scoped state for enabled plugins and for the selected
 # storage plugin, so failures such as unbound ODF PVCs are diagnosable.
 collect_cluster_plugin_diagnostics() {
@@ -917,7 +942,7 @@ collect_cluster_plugin_diagnostics() {
                 trust-manager) namespaces+=("cert-manager") ;;
                 cnv) namespaces+=("openshift-cnv") ;;
                 odf) namespaces+=("openshift-storage") ;;
-                netbox) namespaces+=("netbox") ;;
+                netbox) namespaces+=("$(resolve_netbox_namespace)") ;;
             esac
         done
     fi
