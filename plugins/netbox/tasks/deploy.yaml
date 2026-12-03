@@ -1,6 +1,4 @@
 ---
-# Post-Helm helpers modeled on osac-infra NetBox wiring (Route + readiness).
-
 - name: Derive NetBox chart resource names
   ansible.builtin.include_tasks: netbox_set_names.yaml
 

@@ -917,6 +917,7 @@ collect_cluster_plugin_diagnostics() {
                 trust-manager) namespaces+=("cert-manager") ;;
                 cnv) namespaces+=("openshift-cnv") ;;
                 odf) namespaces+=("openshift-storage") ;;
+                netbox) namespaces+=("netbox") ;;
             esac
         done
     fi
