@@ -1,31 +1,12 @@
 ---
-# Helm release identity (Enclave knobs; not NetBox chart values).
 netboxNamespace: netbox
-netboxRelease: netbox
-netboxChartVersion: "8.3.91"
-
-# OpenShift Route helper (optional). Admission uses
-# global.compatibility.openshift.adaptSecurityContext under netboxValues so
-# pods stay on restricted-v2 (see schemas/defaults.yaml).
 netboxCreateRoute: true
 
-# Passthrough Helm values for the upstream netbox-community chart.
-# Keys match the chart's values.yaml — do not invent Enclave-only field names
-# here. Override or extend via config/plugins/netbox.yaml (include_vars
-# replaces the whole mapping). Keep global.compatibility.openshift when
-# replacing netboxValues so OpenShift adaptation is not lost.
-netboxValues:
-  # Strip hardcoded runAsUser/runAsGroup/fsGroup on OpenShift so the chart
-  # works under restricted-v2 (Bitnami common.compatibility.renderSecurityContext).
-  global:
-    compatibility:
-      openshift:
-        adaptSecurityContext: auto
-  # Chart auto-generates secret_key and superuser credentials when empty.
+# Override via config/plugins/netbox.yaml (replaces this whole mapping).
+netboxChartValues:
   superuser:
     name: admin
     email: admin@example.com
-  # Bundled PostgreSQL + Valkey (externalDatabase remains valid via override).
   postgresql:
     enabled: true
   valkey:

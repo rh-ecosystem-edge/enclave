@@ -1,12 +1,9 @@
 ---
-- name: Derive NetBox chart resource names
-  ansible.builtin.include_tasks: netbox_set_names.yaml
-
 - name: Verify NetBox Service exists
   kubernetes.core.k8s_info:
     api_version: v1
     kind: Service
-    name: "{{ netboxFullname }}"
+    name: netbox
     namespace: "{{ netboxNamespace }}"
   register: __r_netbox_svc
   retries: "{{ k8s_retries }}"
@@ -17,5 +14,4 @@
   ansible.builtin.assert:
     that: __r_netbox_svc.resources | length > 0
     fail_msg: >-
-      NetBox Service '{{ netboxFullname }}' not found in namespace
-      '{{ netboxNamespace }}'
+      NetBox Service 'netbox' not found in namespace '{{ netboxNamespace }}'

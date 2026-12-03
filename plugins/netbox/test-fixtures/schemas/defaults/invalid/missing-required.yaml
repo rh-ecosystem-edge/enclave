@@ -1,7 +1,5 @@
 ---
-# Fixture: missing required netboxValues
+# Fixture: missing required netboxChartValues
 # Expected failure: required property missing
 netboxNamespace: netbox
-netboxRelease: netbox
-netboxChartVersion: "8.3.91"
 netboxCreateRoute: true

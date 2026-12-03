@@ -1,0 +1,6 @@
+---
+# OpenShift restricted-v2: strip hardcoded UIDs/GIDs (Bitnami renderSecurityContext).
+global:
+  compatibility:
+    openshift:
+      adaptSecurityContext: auto

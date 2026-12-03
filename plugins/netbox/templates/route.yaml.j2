@@ -9,13 +9,12 @@ metadata:
   namespace: {{ netboxNamespace }}
   labels:
     app.kubernetes.io/name: netbox
-    app.kubernetes.io/instance: {{ netboxRelease }}
+    app.kubernetes.io/instance: netbox
     app.kubernetes.io/managed-by: enclave
 spec:
   to:
     kind: Service
-    # Bitnami common.names.fullname (see tasks/netbox_set_names.yaml).
-    name: {{ netboxFullname }}
+    name: netbox
     weight: 100
   port:
     targetPort: http

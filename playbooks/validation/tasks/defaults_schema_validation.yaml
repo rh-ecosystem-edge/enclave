@@ -86,6 +86,80 @@
     depth: 1
   register: r_plugin_dirs
 
+# If plugins/<name>/schemas/chart-values.schema.json exists, expose it as
+# #/definitions/chartValues so plugin schemas can $ref it.
+- name: Build per-plugin defaults schema criteria
+  ansible.builtin.set_fact:
+    _plugin_defaults_criteria: >-
+      {{
+        (_plugin_defaults_criteria | default({}))
+        | combine({
+            (item.path | basename): (
+              lookup('ansible.builtin.file', item.path ~ '/schemas/defaults.yaml') | from_yaml
+              | combine(schema_definitions, recursive=True)
+              | combine(
+                  (
+                    {
+                      'definitions': {
+                        'chartValues': lookup(
+                          'ansible.builtin.file',
+                          item.path ~ '/schemas/chart-values.schema.json'
+                        ) | from_json
+                      }
+                    }
+                    if lookup(
+                      'ansible.builtin.fileglob',
+                      item.path ~ '/schemas/chart-values.schema.json'
+                    ) | length > 0
+                    else {}
+                  ),
+                  recursive=True
+                )
+              | to_json
+            )
+          })
+      }}
+  loop: "{{ r_plugin_dirs.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: lookup('ansible.builtin.fileglob', item.path ~ '/schemas/defaults.yaml') | length > 0
+
+- name: Build per-plugin config schema criteria
+  ansible.builtin.set_fact:
+    _plugin_config_criteria: >-
+      {{
+        (_plugin_config_criteria | default({}))
+        | combine({
+            (item.path | basename): (
+              lookup('ansible.builtin.file', item.path ~ '/schemas/config.yaml') | from_yaml
+              | combine(schema_definitions, recursive=True)
+              | combine(
+                  (
+                    {
+                      'definitions': {
+                        'chartValues': lookup(
+                          'ansible.builtin.file',
+                          item.path ~ '/schemas/chart-values.schema.json'
+                        ) | from_json
+                      }
+                    }
+                    if lookup(
+                      'ansible.builtin.fileglob',
+                      item.path ~ '/schemas/chart-values.schema.json'
+                    ) | length > 0
+                    else {}
+                  ),
+                  recursive=True
+                )
+              | to_json
+            )
+          })
+      }}
+  loop: "{{ r_plugin_dirs.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: lookup('ansible.builtin.fileglob', item.path ~ '/schemas/config.yaml') | length > 0
+
 - name: Validate plugin defaults against schemas/defaults.yaml (if present)
   ansible.utils.validate:
     data: >-
@@ -94,7 +168,7 @@
         if (lookup('ansible.builtin.fileglob', item.path + '/defaults.yaml') | length > 0)
         else ((lookup('ansible.builtin.file', item.path + '/plugin.yaml') | from_yaml).get('defaults', {}) | to_json)
       }}
-    criteria: "{{ lookup('ansible.builtin.file', item.path + '/schemas/defaults.yaml') | from_yaml | combine(schema_definitions, recursive=True) | to_json }}"
+    criteria: "{{ _plugin_defaults_criteria[item.path | basename] }}"
     engine: ansible.utils.jsonschema
   loop: "{{ r_plugin_dirs.files }}"
   loop_control:
@@ -144,7 +218,7 @@
 - name: Validate plugin defaults valid fixtures (must pass)
   ansible.utils.validate:
     data: "{{ lookup('ansible.builtin.file', item.1.path) | from_yaml | to_json }}"
-    criteria: "{{ lookup('ansible.builtin.file', item.0.item.path + '/schemas/defaults.yaml') | from_yaml | combine(schema_definitions, recursive=True) | to_json }}"
+    criteria: "{{ _plugin_defaults_criteria[item.0.item.path | basename] }}"
     engine: ansible.utils.jsonschema
   loop: "{{ r_plugin_defaults_valid_fixtures.results | selectattr('files', 'defined') | subelements('files') }}"
   loop_control:
@@ -154,7 +228,7 @@
 - name: Validate plugin defaults invalid fixtures (must fail)
   ansible.utils.validate:
     data: "{{ lookup('ansible.builtin.file', item.1.path) | from_yaml | to_json }}"
-    criteria: "{{ lookup('ansible.builtin.file', item.0.item.path + '/schemas/defaults.yaml') | from_yaml | combine(schema_definitions, recursive=True) | to_json }}"
+    criteria: "{{ _plugin_defaults_criteria[item.0.item.path | basename] }}"
     engine: ansible.utils.jsonschema
   loop: "{{ r_plugin_defaults_invalid_fixtures.results | selectattr('files', 'defined') | subelements('files') }}"
   loop_control:
@@ -175,7 +249,7 @@
 - name: Validate plugin config valid fixtures (must pass)
   ansible.utils.validate:
     data: "{{ lookup('ansible.builtin.file', item.1.path) | from_yaml | to_json }}"
-    criteria: "{{ lookup('ansible.builtin.file', item.0.item.path + '/schemas/config.yaml') | from_yaml | combine(schema_definitions, recursive=True) | to_json }}"
+    criteria: "{{ _plugin_config_criteria[item.0.item.path | basename] }}"
     engine: ansible.utils.jsonschema
   loop: "{{ r_plugin_config_valid_fixtures.results | selectattr('files', 'defined') | subelements('files') }}"
   loop_control:
@@ -185,7 +259,7 @@
 - name: Validate plugin config invalid fixtures (must fail)
   ansible.utils.validate:
     data: "{{ lookup('ansible.builtin.file', item.1.path) | from_yaml | to_json }}"
-    criteria: "{{ lookup('ansible.builtin.file', item.0.item.path + '/schemas/config.yaml') | from_yaml | combine(schema_definitions, recursive=True) | to_json }}"
+    criteria: "{{ _plugin_config_criteria[item.0.item.path | basename] }}"
     engine: ansible.utils.jsonschema
   loop: "{{ r_plugin_config_invalid_fixtures.results | selectattr('files', 'defined') | subelements('files') }}"
   loop_control:

@@ -2,8 +2,6 @@
 # Fixture: unknown top-level property
 # Expected failure: additionalProperties is false
 netboxNamespace: netbox
-netboxRelease: netbox
-netboxChartVersion: "8.3.91"
 netboxCreateRoute: true
-netboxValues: {}
+netboxChartValues: {}
 netboxUnknownField: this-should-fail
