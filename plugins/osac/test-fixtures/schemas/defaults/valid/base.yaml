@@ -25,6 +25,7 @@ osacNetworking:
   fabricManager: "netris"
 osacBcmEnabled: false
 osacMetal3Enabled: false
+osacNetboxEnabled: false
 
 osacBYODatabase: false
 osac_db_name: postgres

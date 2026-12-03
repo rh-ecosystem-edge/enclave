@@ -1,0 +1,16 @@
+---
+# Profile: NetBox inventory backend
+#
+# Exercises the bmf.netbox / bmf.secrets.netboxToken branch (tokenValue
+# passthrough, optional CA omitted, boolean defaults). Config toggles only;
+# see profile-default.yaml.
+#
+# NetBox is a bare-metal inventory backend, so bmaas must be enabled (the
+# bmf.netbox block only takes effect when bmaas is in osacProfilesList).
+osac_profile_name: netbox
+osacProfilesList:
+  - bmaas
+osacNetboxEnabled: true
+osacNetboxUrl: "https://netbox.placeholder.example.com"
+osacNetboxBmhNamespace: openshift-machine-api
+osacNetboxTokenValue: "placeholder-netbox-token"

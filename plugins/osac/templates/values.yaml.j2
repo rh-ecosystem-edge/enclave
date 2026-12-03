@@ -233,10 +233,10 @@ aap:
         OSAC_FULFILLMENT_SERVICE_URI: "https://fulfillment-internal-api:8001"
 
 # The BMF operator is gated by global.services.bmaas.enabled (chart Chart.yaml
-# condition); there is no top-level bmf.enabled anymore. The bcm/metal3 config
-# below only takes effect when bmaas is enabled via osacProfilesList.
+# condition); there is no top-level bmf.enabled anymore. The bcm/metal3/netbox
+# config below only takes effect when bmaas is enabled via osacProfilesList.
 {% set _osac_bmaas_enabled = 'bmaas' in osacProfilesList %}
-{% set _osac_bm_backend = (osacBcmEnabled | default(false) | bool) or (osacMetal3Enabled | default(false) | bool) %}
+{% set _osac_bm_backend = (osacBcmEnabled | default(false) | bool) or (osacMetal3Enabled | default(false) | bool) or (osacNetboxEnabled | default(false) | bool) %}
 bmf:
   # BMF's Secret API issuer is consumed directly by the BMF deployment. Keep
   # this explicit rather than relying on the chart default, which can render a
@@ -245,10 +245,11 @@ bmf:
     issuerUrl: "https://{{ _osac_keycloak_hostname }}/realms/{{ osac_keycloak_realm }}"
 {% if _osac_bmaas_enabled and not _osac_bm_backend %}
   # bmaas is enabled only to satisfy the chart's caas -> (vmaas|bmaas) schema
-  # requirement, but no bare-metal inventory backend (BCM or Metal3) is
+  # requirement, but no bare-metal inventory backend (BCM, Metal3, or NetBox) is
   # configured. Scale BMF to zero replicas so it registers its API without
-  # crash-looping against absent Metal3/BCM infrastructure. Mirrors upstream
-  # osac-installer caas-ci, which pairs caas with bmaas at replicaCount 0.
+  # crash-looping against absent Metal3/BCM/NetBox infrastructure. Mirrors
+  # upstream osac-installer caas-ci, which pairs caas with bmaas at
+  # replicaCount 0.
   replicaCount: 0
 {% endif %}
   env:
@@ -275,6 +276,27 @@ bmf:
     enabled: true
     namespace: "{{ osacMetal3Namespace }}"
     hostClass: "{{ osacMetal3HostClass | default('metal3') }}"
+{% elif osacNetboxEnabled | default(false) | bool %}
+  secrets:
+    netboxToken: "{{ osacNetboxTokenSecret | default('osac-netbox-token') }}"
+{% if osacNetboxCaSecret is defined %}
+    netboxCA: "{{ osacNetboxCaSecret }}"
+{% endif %}
+  netbox:
+    enabled: true
+    url: "{{ osacNetboxUrl }}"
+    bmhNamespace: "{{ osacNetboxBmhNamespace }}"
+    tokenSecretKey: "{{ osacNetboxTokenSecretKey | default('token') }}"
+{% if osacNetboxTokenValue is defined %}
+    tokenValue: "{{ osacNetboxTokenValue }}"
+{% endif %}
+{% if osacNetboxCaCert is defined %}
+    caCert: |
+{{ osacNetboxCaCert | indent(6, first=true) }}
+{% endif %}
+{# osacNetboxAllowInsecureHTTP gates Enclave config + pre-Helm probes only.
+   Do not emit bmf.netbox.clientAllowInsecureHTTP until the pinned OSAC chart
+   schema (currently 0.4.0-rc.5) allows that property. #}
 {% endif %}
 
 validation:

@@ -301,7 +301,7 @@ service-mapped controllers below are derived by the chart from
 |---------|---------------------------|---------------------|
 | `caas`  | clusterOrder | MCE; must be paired with `vmaas` or `bmaas` (chart requirement) |
 | `vmaas` | computeInstance | Dedicated CNV-enabled workload cluster (the `cnv` plugin) |
-| `bmaas` | bareMetalInstance | MCE; optionally a bare-metal inventory backend (BCM or Metal3) |
+| `bmaas` | bareMetalInstance | MCE; optionally a bare-metal inventory backend (BCM, Metal3, or NetBox) |
 
 - **MCE** (Multicluster Engine) is part of Enclave core infrastructure (ACM-based platform) and is always available.
 - **CaaS** cannot run alone: the chart requires it to be paired with a compute
@@ -309,10 +309,54 @@ service-mapped controllers below are derived by the chart from
   without OpenShift Virtualization.
 - **VMaaS** requires a separate OpenShift cluster with CNV (OpenShift Virtualization) — VM workloads run on dedicated clusters, not on the management cluster.
 - **BMaaS** enables the Bare Metal Fulfillment (BMF) subchart. When no inventory
-  backend (`osacBcmEnabled` or `osacMetal3Enabled`) is configured, BMF is scaled
-  to zero replicas — the service is registered for the caas pairing but does not
-  run against absent bare-metal infrastructure (mirrors upstream caas-ci).
-  Configure a backend to run a functional BMF.
+  backend (`osacBcmEnabled`, `osacMetal3Enabled`, or `osacNetboxEnabled`) is
+  configured, BMF is scaled to zero replicas — the service is registered for the
+  caas pairing but does not run against absent bare-metal infrastructure
+  (mirrors upstream caas-ci). Configure a backend to run a functional BMF.
+
+### Bare-metal inventory backends
+
+At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
+(`osacNetboxEnabled`) may be enabled. Enabling any backend also requires
+`bmaas` in `osacProfilesList`. Commented examples live in
+`config/plugins/osac.example.yaml`.
+
+#### NetBox (`osacNetbox*`)
+
+NetBox is the third exclusive BMaaS inventory backend. Required fields when
+enabled: `osacNetboxUrl` and `osacNetboxBmhNamespace`. Optional TLS/HTTP
+fields include `osacNetboxCaCert`, `osacNetboxCaSecret`, and
+`osacNetboxAllowInsecureHTTP`. `osacNetboxUrl` must use `https://` (scheme
+match is case-insensitive) unless `osacNetboxAllowInsecureHTTP` is true.
+That flag gates Enclave config validation and pre-Helm token probes; it is
+not passed through to Helm values on the pinned OSAC chart until
+`bmf.netbox.clientAllowInsecureHTTP` is present in that chart schema. When
+only `osacNetboxCaSecret` is set, the Secret must already exist in the OSAC
+namespace with key `ca.crt` so pre-Helm token probes can trust it.
+
+Provide NetBox API token material with one of these coexisting paths:
+
+1. **OSAC-owned generation (preferred when NetBox is Enclave-managed)** —
+   When `osacNetboxEnabled` is true and `osacNetboxTokenValue` is unset,
+   `plugins/osac` post-operators.yaml calls NetBox API `POST /api/users/tokens/provision/`
+   (using the Enclave NetBox superuser Secret `netbox/netbox-superuser`)
+   and write `osac-netbox-token` before Helm. Skips when that Secret already
+   authenticates. Preconditions: Enclave NetBox Available and the superuser
+   Secret present.
+2. **Bring-your-own Secret** — create the Kubernetes Secret in the OSAC release
+   namespace yourself, then set `osacNetboxTokenSecret` /
+   `osacNetboxTokenSecretKey` (chart defaults: `osac-netbox-token` / `token`).
+   OSAC skips generation when the stored token still authenticates.
+3. **`osacNetboxTokenValue` passthrough (external / installer-style)** — set a
+   plaintext token; Enclave maps it to `bmf.netbox.tokenValue` and the BMF
+   chart creates the Secret when it is missing (same create-on-missing contract
+   as osac-installer). Prefer placeholders in committed examples; never store
+   real tokens in git. OSAC does not pre-create that Secret when tokenValue is
+   set (avoids marking it as BYO against chart ownership).
+
+If generation is required but Preconditions fail, post-operators fail clearly.
+If `osacNetboxTokenValue` is empty and the named Secret is still missing at
+Helm time, Helm render fails.
 
 ## Networking (`osacNetworking` → `global.networking`)
 
