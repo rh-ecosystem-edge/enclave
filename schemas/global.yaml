@@ -60,6 +60,12 @@ properties:
     description: Network prefix length (subnet mask bits)
   disconnected:
     "$ref": "#/definitions/disconnected"
+  fresh:
+    type: boolean
+    default: true
+    description: >-
+      Whether this is a fresh installation. Fresh mirrors use only target operator versions;
+      sync and upgrade runs set this to false to retain the configured operator version ranges.
   masterMaxPods:
     "$ref": "#/definitions/masterMaxPods"
   diskEncryption:

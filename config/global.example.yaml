@@ -106,7 +106,7 @@ storage_plugin: lvms
 # disconnected: false
 
 # Fresh install mode (default: true). Fresh mirrors target operator versions; set false
-# for sync/upgrade mirrors, which retain the configured operator version ranges.
+# to retain the configured operator version ranges for sync/upgrade mirrors.
 # fresh: false
 
 # Configure High Density Pod Limits for ABI (default: 500)
