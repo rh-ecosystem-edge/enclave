@@ -37,6 +37,7 @@ ansibleVars=(-e @defaults/mirror_registry.yaml -e "@${global_vars}")
 stateDir=$(mirror_registry_migration_state_dir "${workingDir}")
 dataDir="${workingDir}/data"
 quayConfig="${dataDir}/quay-config/config.yaml"
+quayCA="${dataDir}/quay-rootCA/rootCA.pem"
 unitDir="${HOME}/.config/systemd/user"
 lck=~/.lck-rh-lz
 log="${workingDir}/logs/$(date +%Y%m%d_%H%M%S)-mirror-registry-migration"
@@ -71,7 +72,7 @@ info "Quay: ${quayHostname}, state directory: ${stateDir}"
 wait_for_quay() {
     local _
     for _ in $(seq 1 60); do
-        curl -skf "https://${quayHostname}/health/instance" >/dev/null && return 0
+        curl -sf --cacert "${quayCA}" "https://${quayHostname}/health/instance" >/dev/null && return 0
         sleep 10
     done
     fail "Quay health endpoint did not respond after 10 minutes"
@@ -297,7 +298,7 @@ sha256sum -c "${stateDir}/certs.sha256" || fail "Quay certificates changed"
 curlUser="${quayUser}:${quayPassword}"
 curlUser=${curlUser//\\/\\\\}
 curlUser=${curlUser//\"/\\\"}
-authCode=$(curl -sk -o /dev/null -w '%{http_code}' -K - \
+authCode=$(curl -s --cacert "${quayCA}" -o /dev/null -w '%{http_code}' -K - \
     "https://${quayHostname}/v2/auth?service=${quayHostname}" <<< "user = \"${curlUser}\"")
 [ "${authCode}" = "200" ] || fail "Registry login failed (HTTP ${authCode})"
 info "Database counts, certificates and registry login verified"
