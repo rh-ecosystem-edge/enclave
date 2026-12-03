@@ -14,7 +14,23 @@
         {{ workingDir }}/bin/mirror-registry  install --quayHostname "{{ quayHostname }}" --quayRoot {{ workingDir }}/data --initPassword "{{ quayPassword }}" --initUser "{{ quayUser }}"
       register: r_mirror_registry
 
+- name: Check whether mirror-registry still needs the 1.x upgrade
+  ansible.builtin.command:
+    argv:
+      - bash
+      - -c
+      - |
+        source ./scripts/upgrade/mirror_registry_version.sh || exit 2
+        mirror_registry_needs_migration "$1"
+      - mirror-registry-version
+      - "{{ workingDir }}"
+    chdir: "{{ playbook_dir }}/.."
+  register: r_mirror_registry_needs_upgrade
+  changed_when: false
+  failed_when: r_mirror_registry_needs_upgrade.rc not in [0, 1]
+
 - name: Migrate mirror-registry to PostgreSQL backend
+  when: r_mirror_registry_needs_upgrade.rc == 1
   ansible.builtin.include_tasks:
     file: mirror_registry_postgres.yaml
 
