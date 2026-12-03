@@ -1,8 +1,4 @@
 ---
-# Ensure the NetBox namespace exists before Helm. OpenShift admission uses
-# netboxValues.global.compatibility.openshift.adaptSecurityContext: auto so
-# pods stay on restricted-v2 (no custom SCC).
-
 - name: Ensure NetBox namespace exists
   kubernetes.core.k8s:
     state: present

@@ -5,23 +5,14 @@
 # Enable the plugin by adding 'netbox' to enabled_plugins (or an experience).
 ##############################################################################
 
-# Optional: override release identity / OpenShift helpers.
 # netboxNamespace: netbox
-# netboxRelease: netbox
-# netboxChartVersion: "8.3.91"
 # netboxCreateRoute: true
 
-# Passthrough Helm values for the upstream netbox-community chart
-# (https://github.com/netbox-community/netbox-chart). Field names match the
-# chart values.yaml — Enclave does not rename them. include_vars replaces the
-# whole netboxValues mapping from defaults when you set it here.
+# Helm values for the pinned chart (version in plugins/netbox/plugin.yaml).
+# Replaces the whole defaults mapping when set. Schema:
+# plugins/netbox/schemas/chart-values.schema.json
 #
-# netboxValues:
-#   # Keep this when replacing netboxValues so OpenShift stays on restricted-v2.
-#   global:
-#     compatibility:
-#       openshift:
-#         adaptSecurityContext: auto
+# netboxChartValues:
 #   superuser:
 #     name: admin
 #     email: admin@example.com
@@ -35,3 +26,10 @@
 #   persistence:
 #     enabled: true
 #     size: 5Gi
+#   resources:
+#     limits:
+#       cpu: 1000m
+#       memory: 2Gi
+#     requests:
+#       cpu: 100m
+#       memory: 512Mi

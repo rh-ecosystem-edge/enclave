@@ -6,23 +6,12 @@ properties:
   netboxNamespace:
     "$ref": "#/definitions/nonEmptyString"
     description: Override Kubernetes namespace for the NetBox Helm release.
-  netboxRelease:
-    "$ref": "#/definitions/nonEmptyString"
-    description: Override Helm release name for the upstream NetBox chart.
-  netboxChartVersion:
-    "$ref": "#/definitions/nonEmptyString"
-    description: Override netbox-community/netbox chart version.
   netboxCreateRoute:
     type: boolean
     description: Override whether to create an OpenShift Route for NetBox.
-  netboxValues:
-    type: object
+  netboxChartValues:
+    # Resolved from schemas/chart-values.schema.json at validation time.
+    "$ref": "#/definitions/chartValues"
     description: >-
-      Passthrough Helm values for the upstream netbox-community chart
-      (replaces the defaults mapping when set). Use chart field names only —
-      for example global.compatibility.openshift.adaptSecurityContext,
-      superuser, postgresql, externalDatabase, valkey, persistence,
-      apiTokenPeppers. Keep adaptSecurityContext: auto for OpenShift
-      restricted-v2. See the chart values.yaml and docs/prod.md for
-      production guidance.
-    additionalProperties: true
+      Override Helm values for the pinned chart (replaces defaults when set).
+      Chart version is fixed in plugin.yaml.

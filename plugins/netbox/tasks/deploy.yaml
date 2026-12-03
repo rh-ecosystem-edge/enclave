@@ -1,7 +1,4 @@
 ---
-- name: Derive NetBox chart resource names
-  ansible.builtin.include_tasks: netbox_set_names.yaml
-
 - name: Apply OpenShift Route for NetBox
   kubernetes.core.k8s:
     state: present
@@ -16,7 +13,7 @@
   kubernetes.core.k8s_info:
     api_version: apps/v1
     kind: Deployment
-    name: "{{ netboxFullname }}"
+    name: netbox
     namespace: "{{ netboxNamespace }}"
   register: __r_netbox_deploy
   retries: 60
@@ -28,6 +25,5 @@
 - name: Debug NetBox readiness
   ansible.builtin.debug:
     msg: >-
-      NetBox deployment '{{ netboxFullname }}' is available in namespace
-      '{{ netboxNamespace }}' (Service port
-      {{ (netboxValues.service | default({})).port | default(80) }}).
+      NetBox deployment 'netbox' is available in namespace
+      '{{ netboxNamespace }}'.

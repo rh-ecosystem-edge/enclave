@@ -4,11 +4,12 @@ type: addon
 order: 150
 
 helm:
-  - release: "{{ netboxRelease }}"
+  - release: netbox
     repo: https://netbox-community.github.io/netbox-chart/
     chart: netbox
-    version: "{{ netboxChartVersion }}"
+    version: "8.3.91"
     namespace: "{{ netboxNamespace }}"
+    valuesFile: files/values.yaml
     valuesTemplate: templates/values.yaml.j2
     createNamespace: true
     timeout: "30m"
@@ -36,9 +37,11 @@ registries:
 
 requires:
   files:
+    - path: files/values.yaml
+      description: OpenShift Helm values baseline
     - path: templates/values.yaml.j2
-      description: Helm values template for the upstream NetBox chart
+      description: Renders netboxChartValues
+    - path: schemas/chart-values.schema.json
+      description: Vendored values.schema.json for the pinned chart
     - path: tasks/post-operators.yaml
-      description: >-
-        Ensure NetBox namespace exists (OpenShift uses adaptSecurityContext
-        under restricted-v2)
+      description: Ensure NetBox namespace exists before Helm install

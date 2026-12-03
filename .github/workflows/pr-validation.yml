@@ -575,3 +575,80 @@ jobs:
           name: osac-values-log
           path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/osac-values.log
           retention-days: 7
+
+  # Job 10: NetBox values overlay schema validation (path-filtered; safe as required).
+  netbox-values:
+    name: NetBox Values Schema Validation
+    needs: resolve-image
+    runs-on: [self-hosted, pr-validation-aws]
+    container:
+      image: ${{ needs.resolve-image.outputs.image }}
+      options: --user root
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+      - name: Detect NetBox-relevant changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          filters: |
+            netbox:
+              - 'plugins/netbox/**'
+              - 'ci/verification/validate_netbox_values.sh'
+              - 'ci/verification/validate.sh'
+              - 'Makefile.ci'
+              - 'defaults/control_binaries.yaml'
+              - '.github/workflows/pr-validation.yml'
+
+      - name: Run NetBox values overlay validation
+        if: >-
+          steps.filter.outputs.netbox == 'true' ||
+          github.event_name == 'merge_group'
+        run: |
+          set -o pipefail
+          echo "## NetBox Values Overlay Validation" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if make -f Makefile.ci validate-netbox-values 2>&1 | tee netbox-values.log; then
+            echo "### ✅ NetBox values overlay validated against the pinned chart schema!" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            tail -20 netbox-values.log >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "### ❌ NetBox values overlay validation failed" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Stacked NetBox values failed validation against the pinned chart schema." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            tail -50 netbox-values.log >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+
+      - name: Skipped (no NetBox-relevant changes)
+        if: >-
+          steps.filter.outputs.netbox != 'true' &&
+          github.event_name != 'merge_group'
+        run: |
+          echo "## NetBox Values Overlay Validation" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "No NetBox-relevant files changed — skipping overlay validation." >> $GITHUB_STEP_SUMMARY
+
+      - name: Upload NetBox values validation log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: netbox-values-log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/netbox-values.log
+          retention-days: 7

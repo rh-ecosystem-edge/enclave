@@ -1,20 +1,6 @@
 ---
 netboxNamespace: netbox
-netboxRelease: netbox
-netboxChartVersion: "8.3.91"
 netboxCreateRoute: true
-netboxValues:
-  global:
-    compatibility:
-      openshift:
-        adaptSecurityContext: auto
-  superuser:
-    name: admin
-    email: admin@example.com
+netboxChartValues:
   postgresql:
     enabled: true
-  valkey:
-    enabled: true
-  persistence:
-    enabled: true
-    size: 5Gi
