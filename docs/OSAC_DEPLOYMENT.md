@@ -323,24 +323,24 @@ At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
 
 #### NetBox (`osacNetbox*`)
 
-NetBox is the third exclusive BMaaS inventory backend. Required fields when
-enabled: `osacNetboxUrl` and `osacNetboxBmhNamespace`. Optional TLS/HTTP
-fields include `osacNetboxCaCert`, `osacNetboxCaSecret`, and
-`osacNetboxAllowInsecureHTTP` (maps to `bmf.netbox.allowInsecureHTTP`).
+Required fields when NetBox is enabled: `osacNetboxUrl` and
+`osacNetboxBmhNamespace`. Optional TLS/HTTP fields:
+`osacNetboxCaCert`, `osacNetboxCaSecret`, and `osacNetboxAllowInsecureHTTP`.
 
-Provide NetBox API token material with one of these coexisting paths:
+Provide NetBox API token material with one of these current paths:
 
 1. **Bring-your-own Secret** — create the Kubernetes Secret in the OSAC release
    namespace yourself (or via another plugin), then set
    `osacNetboxTokenSecret` / `osacNetboxTokenSecretKey` (chart defaults:
    `osac-netbox-token` / `token`).
-2. **Enclave-created Secret** — Enclave can create or update the token Secret
-   before OSAC deploy (tracked as OSAC-8535), then pass the same Secret
-   name/key into chart values.
-3. **`osacNetboxTokenValue` passthrough** — set a plaintext token so the OSAC
+2. **`osacNetboxTokenValue` passthrough** — set a plaintext token so the OSAC
    chart creates the Secret when it is missing (maps to
    `bmf.netbox.tokenValue`). Prefer placeholders in committed examples; never
    store real tokens in git.
+
+**Planned (OSAC-8535; not available yet):** Enclave creates or updates the
+token Secret before OSAC deploy, then passes the same Secret name/key as in
+path 1.
 
 If the named token Secret is missing and `osacNetboxTokenValue` is empty, Helm
 render fails.

@@ -267,49 +267,38 @@ properties:
   osacNetboxUrl:
     type: string
     minLength: 1
-    description: "NetBox API endpoint URL (maps to bmf.netbox.url)"
+    description: "NetBox API endpoint URL"
   osacNetboxBmhNamespace:
     type: string
     minLength: 1
     description: >-
       Namespace containing Metal3 BareMetalHosts and BMC credential Secrets
-      (maps to bmf.netbox.bmhNamespace)
   osacNetboxTokenSecret:
     type: string
     minLength: 1
-    description: >-
-      Name of the NetBox API token Secret (maps to bmf.secrets.netboxToken;
-      chart default osac-netbox-token)
+    description: "Name of the NetBox API token Secret (default: osac-netbox-token)"
   osacNetboxTokenSecretKey:
     type: string
     minLength: 1
     pattern: "^[A-Za-z0-9._-]+$"
-    description: >-
-      Key within the NetBox token Secret that holds the API token
-      (maps to bmf.netbox.tokenSecretKey; chart default token)
+    description: "Key within the NetBox token Secret that holds the API token (default: token)"
   osacNetboxTokenValue:
     type: string
     minLength: 1
     description: >-
       Optional plaintext NetBox API token. When the named Secret is missing,
-      the OSAC chart creates it from this value (maps to bmf.netbox.tokenValue)
+      the OSAC chart creates it from this value
   osacNetboxCaCert:
     type: string
     minLength: 1
-    description: >-
-      Optional PEM CA certificate for the NetBox endpoint
-      (maps to bmf.netbox.caCert)
+    description: "Optional PEM CA certificate for the NetBox endpoint"
   osacNetboxCaSecret:
     type: string
     minLength: 1
-    description: >-
-      Optional Secret name for the NetBox CA certificate
-      (maps to bmf.secrets.netboxCA; chart default osac-netbox-ca)
+    description: "Optional Secret name for the NetBox CA certificate (default: osac-netbox-ca)"
   osacNetboxAllowInsecureHTTP:
     type: boolean
-    description: >-
-      Allow NetBox endpoint URLs that use HTTP
-      (maps to bmf.netbox.allowInsecureHTTP; default false)
+    description: "Allow NetBox endpoint URLs that use HTTP (default: false)"
 required:
   - osacAapLicenseFile
 allOf:
