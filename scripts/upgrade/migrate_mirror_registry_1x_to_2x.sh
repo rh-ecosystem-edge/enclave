@@ -209,10 +209,12 @@ fi
 if [ ! -f "${stateDir}/pg16" ]; then
     phase "F. PostgreSQL 16"
     systemctl --user stop quay-postgres.service 2>/dev/null || true
-    # The first export is the 1.x PostgreSQL data; a volume found on a re-run is a new
-    # PostgreSQL 16 one from the failed attempt, recreated below.
+    # The first complete export is the 1.x PostgreSQL data; a volume found on a re-run after
+    # that is a new PostgreSQL 16 one from the failed attempt, recreated below. The export is
+    # renamed only once it succeeds, so an interrupted one is redone instead of trusted.
     if [ ! -f "${stateDir}/pg-storage-pg10.tar" ] && podman volume exists "${PG_VOLUME}"; then
-        podman volume export "${PG_VOLUME}" -o "${stateDir}/pg-storage-pg10.tar"
+        podman volume export "${PG_VOLUME}" -o "${stateDir}/pg-storage-pg10.tar.partial"
+        mv -- "${stateDir}/pg-storage-pg10.tar.partial" "${stateDir}/pg-storage-pg10.tar"
     fi
     podman volume rm -f "${PG_VOLUME}"
     printf '%s' "${quayPassword}" | podman secret create --replace "${PG_SECRET}" -
