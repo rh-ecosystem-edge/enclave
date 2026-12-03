@@ -234,21 +234,21 @@ class Config:
                 f"ERROR: STORAGE_PLUGIN must be 'lvms' or 'odf', got {storage_plugin!r}"
             )
 
+        additional_sno_vm = optbool("ENCLAVE_ADDITIONAL_SNO_VM", default=False)
+
         if storage_plugin == "odf":
             # ODF runs solo per host. Masters need more than the lvms 32 GB for
-            # the ODF/ACM/MCE control plane and Ceph consumers, but the Quay
-            # CrashLoop during the operators phase is NOT a master-memory
-            # problem: at 64 GB the masters showed no OOM/eviction and every
-            # cluster operator stayed healthy, yet Quay still failed identically.
-            # The real cause is Quay's health probe timing out on its external
-            # RadosGW/Postgres backend, so keep masters at 48 GB.
-            default_master_mem = 49152
+            # the ODF/ACM/MCE control plane and Ceph consumers. 48 GB left the
+            # two remaining masters saturated during mirror-rollout drains, so
+            # the storage operators (CNPG, NooBaa, rook) went Pending and could
+            # not resolve the NooBaa DB PDB, deadlocking the drain; 56 GB gives
+            # them room to schedule.
+            default_master_mem = 57344
             default_master_vcpu = 16
             default_master_extra = 60
-            # ODF additionally keeps a second copy of the mirror on the LZ: oc-mirror's
-            # local container cache plus the Ceph loopback OSD files (~900 GB raw, 3x
-            # OSD_SIZE_GB) that back RadosGW/RBD, on top of the mirror/OS/buffer.
-            default_lz_disk = 1500
+            # ODF keeps a second mirror copy on the LZ plus the Ceph loopback
+            # OSD backing files; the SNO variant needs the extra room.
+            default_lz_disk = 3000 if additional_sno_vm else 1500
             # ODF stands up a single-node Ceph cluster (MON + MGR + OSDs) on the
             # LZ alongside Quay and oc-mirror; 8 GB (and even 16 GB) is not enough
             # and the guest OOM-kills Quay during the operators phase, so give ODF
@@ -260,12 +260,16 @@ class Config:
             default_master_extra = 1200 if deployment_mode == "disconnected" else 60
             # Disconnected mirrors the full release + OLM catalogs locally, so the LZ
             # needs far more than connected (Quay ~130 GB, oc-mirror, ISOs, OS, buffer).
-            default_lz_disk = 1000 if deployment_mode == "disconnected" else 600
+            # The OpenShift AI SNO job adds a large optional mirror payload here too.
+            default_lz_disk = (
+                (1500 if additional_sno_vm else 1000)
+                if deployment_mode == "disconnected"
+                else 600
+            )
             # No Ceph on the LZ for non-ODF; the LZ still runs Quay + oc-mirror.
             default_lz_mem = 16384
 
         num_masters = optint("ENCLAVE_NUM_MASTERS", 3)
-        additional_sno_vm = optbool("ENCLAVE_ADDITIONAL_SNO_VM", default=False)
         # Masters lease .{20..20+num_masters-1}; the SNO VM leases .30. Reject a
         # master count that would push a master onto the SNO VM's address.
         if additional_sno_vm and MASTER_IP_OFFSET + num_masters > SNO_VM_IP_OFFSET:
@@ -1055,6 +1059,17 @@ def _cluster_env_lines(cfg: Config, macs: dict[str, dict[str, str]]) -> list[str
             (f"ENCLAVE_MASTER_{i}_CLUSTER_IP", cfg.master_cluster_ip(i)),
             (f"ENCLAVE_MASTER_{i}_UUID", vm_uuid(cfg.cluster_name, name)),
         ]
+    # Ceph runs only on ODF, on the LZ disk vm_infra sizes. Emit the per-OSD
+    # size so setup_ceph_on_lz.sh consumes it instead of deriving it; the SNO
+    # variant needs larger OSDs for the hub-side plus openshift-ai workload
+    # (~1.3 TiB of data; 3x700 GB keeps the hottest OSD near 68% with CRUSH
+    # variance, vs 95% at 3x500 GB).
+    if cfg.storage_plugin == "odf":
+        pairs.append((
+            "ENCLAVE_CEPH_OSD_SIZE_GB",
+            str(700 if cfg.additional_sno_vm else 300),
+        ))
+
     # Additional SNO VM. ENABLED is always emitted so downstream can branch on it;
     # identity follows only when the VM is created. It reuses ENCLAVE_BMC_ENDPOINT
     # and ENCLAVE_BASE_DOMAIN (already emitted).
@@ -1397,7 +1412,7 @@ def destroy(cfg: Config) -> None:  # ruff: ignore[complex-structure, too-many-br
 # "^${CLUSTER_NAME}_"), so VMs left by a cancelled/timed-out/killed job are never
 # reclaimed by any later run and accumulate forever. reap sweeps ALL CI clusters
 # on the host and tears down every one whose definition is older than a threshold
-# (default 12h, safely above the longest e2e job timeout of 600 minutes).
+# (default 15h, safely above the longest e2e job timeout of 840 minutes).
 
 # CI cluster tokens: eci-/ecd- (e2e connected/disconnected + dry-run) use an
 # 8-hex run-id hash; nc-/nd- (nightly) use a YYYYMMDD datestamp. The suffix is
