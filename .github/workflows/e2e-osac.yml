@@ -24,7 +24,6 @@ on:
       - 'plugins/trust-manager/**'
       - 'plugins/rhbk/**'
       - 'plugins/aap/**'
-      - 'plugins/netbox/**'
       - 'plugins/osac/**'
       - 'ci/verification/osac_smoke.sh'
       - 'ci/verification/run_osac_smoke.sh'
@@ -171,7 +170,7 @@ jobs:
       # OSAC applies its own PR path gate (the pull_request paths above), so run
       # regardless of the generic paths-filter, which does not list e2e-osac.yml.
       force-run: true
-      enabled-plugins: 'lvms,trust-manager,rhbk,aap,amq-streams,netbox,osac'
+      enabled-plugins: 'lvms,trust-manager,rhbk,aap,amq-streams,osac'
       # Workspace-relative path the deployment job downloads the license to from
       # the enclave-ci-infra runner-secret-files S3 bucket (see e2e-deployment.yml).
       aap-license-file: 'aap-license.zip'
