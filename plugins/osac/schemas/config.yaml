@@ -261,6 +261,44 @@ properties:
     type: string
     minLength: 1
     description: "Host class identifier for Metal3 inventory (default: metal3)"
+  osacNetboxEnabled:
+    type: boolean
+    description: "Enable NetBox inventory backend for bare metal fulfillment"
+  osacNetboxUrl:
+    type: string
+    minLength: 1
+    description: "NetBox API endpoint URL"
+  osacNetboxBmhNamespace:
+    type: string
+    minLength: 1
+    description: >-
+      Namespace containing Metal3 BareMetalHosts and BMC credential Secrets
+  osacNetboxTokenSecret:
+    type: string
+    minLength: 1
+    description: "Name of the NetBox API token Secret (default: osac-netbox-token)"
+  osacNetboxTokenSecretKey:
+    type: string
+    minLength: 1
+    pattern: "^[A-Za-z0-9._-]+$"
+    description: "Key within the NetBox token Secret that holds the API token (default: token)"
+  osacNetboxTokenValue:
+    type: string
+    minLength: 1
+    description: >-
+      Optional plaintext NetBox API token. When the named Secret is missing,
+      the OSAC chart creates it from this value
+  osacNetboxCaCert:
+    type: string
+    minLength: 1
+    description: "Optional PEM CA certificate for the NetBox endpoint"
+  osacNetboxCaSecret:
+    type: string
+    minLength: 1
+    description: "Optional Secret name for the NetBox CA certificate (default: osac-netbox-ca)"
+  osacNetboxAllowInsecureHTTP:
+    type: boolean
+    description: "Allow NetBox endpoint URLs that use HTTP (default: false)"
 required:
   - osacAapLicenseFile
 allOf:
@@ -279,6 +317,8 @@ allOf:
       properties:
         osacMetal3Enabled:
           const: false
+        osacNetboxEnabled:
+          const: false
   - if:
       required:
         - osacMetal3Enabled
@@ -291,7 +331,24 @@ allOf:
       properties:
         osacBcmEnabled:
           const: false
-  # A bare-metal inventory backend (BCM or Metal3) requires bmaas in
+        osacNetboxEnabled:
+          const: false
+  - if:
+      required:
+        - osacNetboxEnabled
+      properties:
+        osacNetboxEnabled:
+          const: true
+    then:
+      required:
+        - osacNetboxUrl
+        - osacNetboxBmhNamespace
+      properties:
+        osacBcmEnabled:
+          const: false
+        osacMetal3Enabled:
+          const: false
+  # A bare-metal inventory backend (BCM, Metal3, or NetBox) requires bmaas in
   # osacProfilesList. This is an enclave-level constraint on enclave config vars
   # only (no coupling to the upstream chart schema, which enforces neither):
   #   - a backend without bmaas => BMF is not deployed and the backend config is
@@ -300,7 +357,7 @@ allOf:
   # case the template scales BMF to zero replicas (mirroring upstream caas-ci),
   # so it registers its API without crash-looping against absent BM infra. This
   # lets caas be satisfied via the chart's caas -> (vmaas|bmaas) requirement
-  # without provisioning real Metal3/BCM infrastructure.
+  # without provisioning real Metal3/BCM/NetBox infrastructure.
   - if:
       anyOf:
         - required:
@@ -312,6 +369,11 @@ allOf:
             - osacMetal3Enabled
           properties:
             osacMetal3Enabled:
+              const: true
+        - required:
+            - osacNetboxEnabled
+          properties:
+            osacNetboxEnabled:
               const: true
     then:
       required:

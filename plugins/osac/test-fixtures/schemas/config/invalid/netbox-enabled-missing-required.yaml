@@ -1,0 +1,7 @@
+---
+# Fixture: NetBox enabled but missing required fields
+# Expected failure: osacNetboxUrl, osacNetboxBmhNamespace required
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacProfilesList:
+  - bmaas
+osacNetboxEnabled: true

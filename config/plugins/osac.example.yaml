@@ -23,13 +23,15 @@
 # VM-based compute.
 #
 # NOTE on 'bmaas' and bare-metal inventory backends (osacBcmEnabled /
-# osacMetal3Enabled):
+# osacMetal3Enabled / osacNetboxEnabled):
 #   - A backend without 'bmaas' is rejected: BMF would not be deployed and the
 #     backend config would be silently ignored.
 #   - 'bmaas' without a backend IS allowed: BMF is scaled to zero replicas
 #     (mirrors upstream caas-ci). Use this to satisfy the chart's
-#     caas -> (vmaas|bmaas) requirement without real Metal3/BCM infrastructure.
+#     caas -> (vmaas|bmaas) requirement without real Metal3/BCM/NetBox
+#     infrastructure.
 #   - 'bmaas' with a backend deploys a functional BMF against that backend.
+#   - At most one of BCM, Metal3, or NetBox may be enabled.
 # osacProfilesList:
 #   - caas
 #   - bmaas
@@ -98,6 +100,7 @@
 # --- BCM Inventory Backend ---
 # Enable BCM (NVIDIA Base Command Manager) integration for bare metal fulfillment.
 # Requires Metal3 for power management via BareMetalHost CRs.
+# NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
 # Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
 # osacBcmEnabled: true
 
@@ -124,7 +127,7 @@
 # --- Metal3 Inventory Backend ---
 # Enable Metal3 (BareMetalHost) integration for bare metal fulfillment.
 # Uses locally-managed BareMetalHost CRs via the metal3.io API.
-# NOTE: BCM and Metal3 are mutually exclusive — only one can be enabled.
+# NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
 # Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
 # osacMetal3Enabled: true
 
@@ -133,3 +136,31 @@
 
 # Optional Metal3 config:
 # osacMetal3HostClass: "metal3"
+
+# --- NetBox Inventory Backend ---
+# Enable NetBox integration for bare metal fulfillment (bmf.netbox.*).
+# Uses NetBox as the inventory source; BareMetalHosts live in bmhNamespace.
+# NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
+# Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
+# osacNetboxEnabled: true
+
+# Required when osacNetboxEnabled is true:
+# osacNetboxUrl: "https://netbox.example.com"
+# osacNetboxBmhNamespace: "openshift-machine-api"
+
+# Token options (choose one current path; see docs/OSAC_DEPLOYMENT.md):
+# 1) Bring-your-own Secret already in the release namespace:
+# osacNetboxTokenSecret: "osac-netbox-token"       # chart default name
+# osacNetboxTokenSecretKey: "token"                # chart default key
+# 2) Plaintext passthrough so the OSAC chart creates the Secret when missing:
+# osacNetboxTokenValue: "<netbox-api-token>"       # placeholder only; never commit real tokens
+# Planned (OSAC-8535; not available yet): Enclave creates/updates the Secret
+# before OSAC deploy, then passes name/key as in (1).
+
+# Optional NetBox config:
+# osacNetboxCaCert: |
+#   -----BEGIN CERTIFICATE-----
+#   ...
+#   -----END CERTIFICATE-----
+# osacNetboxCaSecret: "osac-netbox-ca"             # chart default name
+# osacNetboxAllowInsecureHTTP: false               # allow http:// NetBox URLs
