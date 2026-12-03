@@ -17,8 +17,7 @@ properties:
     description: Helm release name for the upstream NetBox chart.
   netboxChartVersion:
     "$ref": "#/definitions/nonEmptyString"
-    description: >-
-      netbox-community/netbox chart version (pinned to match osac-infra).
+    description: netbox-community/netbox chart version.
   netboxCreateRoute:
     type: boolean
     description: >-

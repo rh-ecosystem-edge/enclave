@@ -2,7 +2,6 @@
 # Helm release identity (Enclave knobs; not NetBox chart values).
 netboxNamespace: netbox
 netboxRelease: netbox
-# Pinned to the same netbox-community chart revision osac-infra vendors.
 netboxChartVersion: "8.3.91"
 
 # OpenShift Route helper (optional). Admission uses

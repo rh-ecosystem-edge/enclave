@@ -1,8 +1,6 @@
 ---
 name: netbox
 type: addon
-# Deploy before the OSAC chart so an in-cluster NetBox inventory is reachable
-# when BMF starts. Optional: leave out of enabled_plugins to use external NetBox.
 order: 150
 
 helm:

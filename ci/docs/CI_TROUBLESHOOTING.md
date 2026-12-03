@@ -138,6 +138,7 @@ URLs are stripped — but treat them as best-effort: do not add raw secret dumps
 | SNO managed cluster never installs / never joins ACM | `managed_sno/logs/deploy_sno_*.log`, then `managed_sno/failure/hub/install-events.txt`, `agent-validations.txt`, `managed_sno/state/hub/managedcluster.json` (conditions) and `failure/hub/logs/import-controller.log` |
 | Update service patch missing on the SNO | `managed_sno/state/hub/policy-compliance.txt`, `managed_sno/state/sno/clusterversion.yaml` (`spec.upstream`; its `managedFields` entries name the field managers that own it), `managed_sno/failure/sno/configurationpolicies.yaml` |
 | Plugin deploys wrong values / misconfiguration (e.g. a service enabled/disabled unexpectedly, bad hostname) | `landing-zone/config/` (input config, incl. `config/plugins/<plugin>.yaml`), `landing-zone/helm-values/` (what was actually rendered and applied) |
+| NetBox deploy / readiness failure | `cluster/plugin-diagnostics/netbox.txt`, `landing-zone/helm-values/` |
 
 Worked example: an LVMS Quay rollout hang (OSAC-4957) showed only
 `ProgressDeadlineExceeded` in the step log. `cluster/events.txt` had

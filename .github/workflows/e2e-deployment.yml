@@ -430,9 +430,6 @@ jobs:
         id: deploy_amq_streams
         run: make -f Makefile.ci deploy-plugin PLUGIN=amq-streams
 
-      # Before OSAC so in-cluster NetBox is reachable when BMF starts
-      # (plugins/netbox order: 150). Optional; omit from enabled-plugins for
-      # external NetBox.
       - name: Deploy netbox plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',netbox,')
         id: deploy_netbox
