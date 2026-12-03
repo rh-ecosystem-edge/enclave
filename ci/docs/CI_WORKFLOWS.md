@@ -160,6 +160,8 @@ hub update service policy set its `ClusterVersion.spec.upstream`
 (`verify-sno-update-service`). Once the SNO is deployed, each check runs even if an
 earlier one failed. Diagnostics are under `managed_sno/` in the artifacts bundle. See
 [docs/design/sno-managed-cluster-ci.md](../../docs/design/sno-managed-cluster-ci.md).
+SNO runs set `ENCLAVE_MIRROR_TARGET_VERSIONS_ONLY=true`, so core and plugin operator
+mirrors use only each operator's target version instead of the full version range.
 
 **Note on real certificates** (`cert-type` set): The workflow calls `make -f Makefile.ci generate-ironic-cert`
 before deployment to obtain a real Ironic TLS certificate via a DNS-01 challenge against
