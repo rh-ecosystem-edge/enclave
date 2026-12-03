@@ -269,7 +269,8 @@ properties:
     minLength: 1
     description: >-
       NetBox API endpoint URL (maps to bmf.netbox.url). Must use https://
-      unless osacNetboxAllowInsecureHTTP is true.
+      (scheme match is case-insensitive) unless osacNetboxAllowInsecureHTTP
+      is true.
   osacNetboxBmhNamespace:
     type: string
     minLength: 1
@@ -315,8 +316,10 @@ properties:
   osacNetboxAllowInsecureHTTP:
     type: boolean
     description: >-
-      Allow NetBox endpoint URLs that use HTTP
-      (maps to bmf.netbox.clientAllowInsecureHTTP; default false)
+      Allow NetBox endpoint URLs that use HTTP for Enclave config validation
+      and pre-Helm token probes (default false). Not passed to the pinned
+      OSAC chart values until bmf.netbox.clientAllowInsecureHTTP is in that
+      chart schema.
 required:
   - osacAapLicenseFile
 allOf:
@@ -367,8 +370,8 @@ allOf:
         osacMetal3Enabled:
           const: false
   # Reject cleartext NetBox URLs unless the deployer explicitly allows HTTP.
-  # Matches BMF chart gate (netbox.clientAllowInsecureHTTP) and the pre-Helm
-  # token task, so credentials are not sent over HTTP by default.
+  # Enforces the same pre-Helm gate as netbox_api_token.yaml so credentials
+  # are not sent over HTTP by default. Scheme match is case-insensitive.
   - if:
       required:
         - osacNetboxEnabled
@@ -381,7 +384,7 @@ allOf:
     then:
       properties:
         osacNetboxUrl:
-          pattern: "^https://"
+          pattern: "^[Hh][Tt][Tt][Pp][Ss]://"
   # A bare-metal inventory backend (BCM, Metal3, or NetBox) requires bmaas in
   # osacProfilesList. This is an enclave-level constraint on enclave config vars
   # only (no coupling to the upstream chart schema, which enforces neither):

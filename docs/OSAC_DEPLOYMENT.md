@@ -326,10 +326,13 @@ At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
 NetBox is the third exclusive BMaaS inventory backend. Required fields when
 enabled: `osacNetboxUrl` and `osacNetboxBmhNamespace`. Optional TLS/HTTP
 fields include `osacNetboxCaCert`, `osacNetboxCaSecret`, and
-`osacNetboxAllowInsecureHTTP` (maps to `bmf.netbox.clientAllowInsecureHTTP`).
-`osacNetboxUrl` must use `https://` unless `osacNetboxAllowInsecureHTTP` is
-true. When only `osacNetboxCaSecret` is set, the Secret must already exist in
-the OSAC namespace with key `ca.crt` so pre-Helm token probes can trust it.
+`osacNetboxAllowInsecureHTTP`. `osacNetboxUrl` must use `https://` (scheme
+match is case-insensitive) unless `osacNetboxAllowInsecureHTTP` is true.
+That flag gates Enclave config validation and pre-Helm token probes; it is
+not passed through to Helm values on the pinned OSAC chart until
+`bmf.netbox.clientAllowInsecureHTTP` is present in that chart schema. When
+only `osacNetboxCaSecret` is set, the Secret must already exist in the OSAC
+namespace with key `ca.crt` so pre-Helm token probes can trust it.
 
 Provide NetBox API token material with one of these coexisting paths:
 
