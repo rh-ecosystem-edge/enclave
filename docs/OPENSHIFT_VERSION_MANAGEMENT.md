@@ -90,7 +90,7 @@ During a fresh disconnected deployment:
 - **Fresh install** (`fresh: true`): Only the **default** version's release images are mirrored
 - **Default version** is used for the management cluster
 - Non-default versions are **not mirrored** during fresh install (to reduce mirror time and storage)
-- Core and plugin operator mirrors likewise use only their target `version`; `sync.sh` runs with `fresh=false` to retain the configured `init_version`-to-`version` ranges for upgrades
+- Core and plugin operators are installed at their target `version`; fresh mirrors include only that version, while `sync.sh` runs with `fresh=false` to retain the configured `init_version`-to-`version` ranges for upgrades
 
 #### Managed Cluster Deployments (ACM)
 
