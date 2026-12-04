@@ -132,9 +132,9 @@ storage_plugin: lvms
 # ENCLAVE_DEPLOYMENT_MODE env var.
 disconnected: ${DISCONNECTED}
 
-# CI keeps the pre-OSAC-8679 4h async ceiling for the Quay mirror task. Production
-# defaults to 8h. Override via ENCLAVE_MIRROR_ASYNC_TIMEOUT if CI legitimately needs more.
-ocMirrorAsyncTimeout: ${ENCLAVE_MIRROR_ASYNC_TIMEOUT:-14400}
+# TEMPORARY TEST (OSAC-8679): 150s to exercise the wait-timeout path in e2e.
+# Revert before merging; production default is 28800, CI ceiling is 14400.
+ocMirrorAsyncTimeout: ${ENCLAVE_MIRROR_ASYNC_TIMEOUT:-150}
 
 # ============================================================================
 # Pull Secret and SSH Public Key Configuration
