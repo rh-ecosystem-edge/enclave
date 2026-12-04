@@ -766,6 +766,27 @@ quayPinnedImageSetEnabled: true
 - Set to `true` to enable post-mirror prefetch pinning.
 - This setting is ignored when `mirror_dry_run` is enabled.
 
+##### `ocMirrorAsyncTimeout`
+
+**Description**: Timeout in seconds for the async oc-mirror Quay mirror task (the `async:` value on the mirror task and how long Enclave waits for it before failing).
+
+**Type**: Integer (optional)
+
+**Default**: `28800` (8 hours)
+
+**Example**:
+```yaml
+ocMirrorAsyncTimeout: 28800
+```
+
+**Notes**:
+- Raise this value for large mirrors on slow storage backends (e.g. external Ceph RadosGW).
+- The mirror phase passes this as `wait_timeout` to the generic async-wait task
+  (`playbooks/tasks/background_task_wait.yaml`), which polls every 30 seconds and
+  stops after `ocMirrorAsyncTimeout` seconds (`ocMirrorAsyncTimeout / 30` polls),
+  then fails with the effective ceiling and remediation hint. oc-mirror is
+  resumable — re-running continues where it left off.
+
 #### Pull Secrets
 
 ##### `pullSecret`
@@ -1528,6 +1549,7 @@ lzBmcIP: 100.64.1.10
 # masterMaxPods: 250 # Default: 500
 # diskEncryption: true  # Default: false (set to true to enable TPM v2 encryption)
 # ocMirrorLogLevel: debug  # Default: info
+# ocMirrorAsyncTimeout: 28800  # Default: 28800 (8 hours)
 # quayPinnedImageSetEnabled: false  # Default: true (set false to skip post-mirror pinning)
 # defaultNtpServers:  # No additional servers by default
 #  - YOUR_NTP_SERVER_1

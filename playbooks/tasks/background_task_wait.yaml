@@ -5,8 +5,9 @@
 #   - task_id: ID for the task (e.g. quay, operator_mirror, ...)
 #
 # Optional variables:
-#   - max_retries: Maximum number of retries (defaults to 480 = 4 hours at 30s intervals)
-#   - retry_delay: Delay between retries in seconds (defaults to 30)
+#   - wait_timeout: How long to wait for the async task, in seconds (defaults to
+#     14400 = 4 hours). The number of polls is derived from retry_delay.
+#   - retry_delay: Delay between polls in seconds (defaults to 30)
 #   - cleanup_job_file: Whether to clean up job ID file on success (defaults to true)
 #
 # Example on how to use it:
@@ -15,7 +16,7 @@
 #   vars:
 #     task_id: example_task
 #     # Optional overrides (these show the defaults):
-#     # max_retries: 480  # 4 hours at 30s intervals
+#     # wait_timeout: 14400  # seconds; polls are derived from retry_delay
 #     # retry_delay: 30
 #     # cleanup_job_file: true
 
@@ -28,11 +29,18 @@
 
 - name: "Set default values for background task waiting"
   ansible.builtin.set_fact:
-    _max_retries: "{{ max_retries | default(480) }}"
-    _retry_delay: "{{ retry_delay | default(30) }}"
+    _wait_timeout: "{{ wait_timeout | default(14400) | int }}"
+    _retry_delay: "{{ retry_delay | default(30) | int }}"
+    _max_retries: "{{ ((wait_timeout | default(14400) | int) / (retry_delay | default(30) | int)) | int }}"
     _cleanup_job_file: "{{ cleanup_job_file | default(true) }}"
     _job_id_file_path: "{{ workingDir }}/logs/{{ task_id }}.async_job_id"
     _async_job_id_var: "async_{{ task_id }}_job_id"
+
+- name: "Ensure that wait_timeout is at least one poll interval"
+  ansible.builtin.assert:
+    that:
+      - _wait_timeout | int >= _retry_delay | int
+    fail_msg: "wait_timeout ({{ _wait_timeout }}s) must be >= retry_delay ({{ _retry_delay }}s)."
 
 - name: "Check if {{ task_id }} async job ID file exists"
   ansible.builtin.stat:
@@ -63,12 +71,32 @@
     "{{ _async_job_id_var }}": "{{ _async_job_id_file_content.content | b64decode | trim }}"
 
 - name: "Wait for {{ task_id }} async task to complete"
-  ansible.builtin.async_status:
-    jid: "{{ vars[_async_job_id_var] }}"
-  register: _async_task_result
-  until: _async_task_result.finished | bool
-  retries: "{{ _max_retries | int }}"
-  delay: "{{ _retry_delay | int }}"
+  block:
+    - name: "Poll {{ task_id }} async task until completion"
+      ansible.builtin.async_status:
+        jid: "{{ vars[_async_job_id_var] }}"
+      register: _async_task_result
+      until: _async_task_result.finished | bool
+      retries: "{{ _max_retries | int }}"
+      delay: "{{ _retry_delay | int }}"
+  rescue:
+    # An until-loop exhaustion leaves finished=false in the registered result;
+    # a module-level failure (unknown job id, unreadable job result, ...) has no
+    # finished key at all. Distinguish so the message matches the real failure.
+    - name: "Report {{ task_id }} wait timeout"
+      ansible.builtin.fail:
+        msg: |
+          Timed out after {{ _wait_timeout }} seconds ({{ _max_retries }} polls at {{ _retry_delay }}s) waiting for {{ task_id }} to finish.
+          The async job may still be running in the background. Check the progress log in {{ workingDir }}/logs/ for details.
+          Current timeout: {{ _wait_timeout }}s ({{ _wait_timeout | int // 3600 }}h).
+          If the job simply needs more time, raise wait_timeout or retry_delay for this task.
+      when: _async_task_result is defined and not (_async_task_result.finished | default(true) | bool)
+
+    - name: "Report {{ task_id }} poll failure"
+      ansible.builtin.fail:
+        msg: |
+          Failed to poll async job {{ vars[_async_job_id_var] | default('unknown') }} for {{ task_id }}:
+          {{ _async_task_result.msg | default(_async_task_result | to_nice_json) }}
 
 - name: "Display {{ task_id }} results"
   ansible.builtin.debug:
