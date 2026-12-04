@@ -132,6 +132,10 @@ storage_plugin: lvms
 # ENCLAVE_DEPLOYMENT_MODE env var.
 disconnected: ${DISCONNECTED}
 
+# TEMPORARY TEST (OSAC-8679): 150s to exercise the wait-timeout path in e2e.
+# Revert before merging; production default is 28800, CI ceiling is 14400.
+ocMirrorAsyncTimeout: ${ENCLAVE_MIRROR_ASYNC_TIMEOUT:-150}
+
 # ============================================================================
 # Pull Secret and SSH Public Key Configuration
 # ============================================================================
