@@ -15,7 +15,11 @@ mirror:
           defaultChannel: {{ operator.channel }}
           channels:
             - name: {{ operator.channel }}
+{% if mirror_target_versions_only | default(false) | bool %}
+              minVersion: {{ operator.version }}
+{% else %}
               minVersion: {{ operator.init_version | default(operator.version) }}
+{% endif %}
               maxVersion: {{ operator.version }}
 {% endfor %}
 {% for pkg in operator.extraMirrorPackages | default([]) %}

@@ -123,6 +123,8 @@ jobs:
       ENCLAVE_IRONIC_HTTPS: ${{ inputs.mode == 'disconnected' && 'true' || '' }}
       # vm_infra.py creates the additional SNO VM; the SNO steps below run only then.
       ENCLAVE_ADDITIONAL_SNO_VM: ${{ needs.check-e2e-needed.outputs.additional_sno_vm }}
+      # SNO runs use target-only operator mirrors to reduce the disconnected CI footprint.
+      ENCLAVE_MIRROR_TARGET_VERSIONS_ONLY: ${{ inputs.mode == 'disconnected' && needs.check-e2e-needed.outputs.additional_sno_vm == 'true' && 'true' || '' }}
 
     steps:
       - name: Checkout code

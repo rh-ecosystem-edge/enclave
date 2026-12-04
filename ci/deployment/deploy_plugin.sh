@@ -114,6 +114,12 @@ if [ -n "${STORAGE_PLUGIN:-}" ]; then
     info "Storage plugin: $STORAGE_PLUGIN"
 fi
 
+# Limit disconnected CI mirrors to the target operator versions when requested.
+if [ "${ENCLAVE_MIRROR_TARGET_VERSIONS_ONLY:-}" = "true" ]; then
+    EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}mirror_target_versions_only: true
+"
+fi
+
 # Set enabled plugins from ENABLED_PLUGINS env var (comma-separated)
 if [ -n "${ENABLED_PLUGINS:-}" ]; then
     EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}enabled_plugins:
