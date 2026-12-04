@@ -28,7 +28,77 @@
       - "cs-{{ catalog_mirror }}-{{ catalog_version | replace('.', '-') }}"
       - "cs-{{ catalog_mirror }}"
 
+# External registry mode: the plugin units are built into the external registry beforehand
+# (external-registry.sh build --plugin <name>); validate them, materialize their cluster
+# resources with the -plugin-<name> names and prepare the Quay Enterprise mirror from them.
+- name: Use the plugin units from the external registry
+  when: mirror_mode == 'external'
+  block:
+    - name: Prepare access to the external registry
+      ansible.builtin.include_tasks:
+        file: external_registry_prepare.yaml
+
+    - name: Render the plugin units
+      ansible.builtin.include_tasks:
+        file: external_registry_render.yaml
+      vars:
+        external_registry_plugin: "{{ plugin_name }}"
+
+    - name: Validate the plugin units
+      ansible.builtin.include_tasks:
+        file: external_registry_validate.yaml
+      vars:
+        external_registry_selected_file: "{{ workingDir }}/external-registry/selected-plugin-{{ plugin_name }}.json"
+
+    - name: Materialize the plugin cluster resources
+      ansible.builtin.include_tasks:
+        file: materialize_cluster_resources.yaml
+      vars:
+        materialize_output_dir: "{{ workingDir }}/config/cluster-resources-plugin-{{ plugin_name }}"
+        materialize_day2_plugin: "{{ plugin_name }}"
+
+    - name: Write the plugin Quay Enterprise imageset
+      ansible.builtin.command:
+        argv:
+          - enclave
+          - tools
+          - quay-imageset
+          - --selected
+          - "{{ workingDir }}/external-registry/selected-plugin-{{ plugin_name }}.json"
+          - --endpoint
+          - "{{ mirror_endpoint }}"
+          - --output
+          - "{{ workingDir }}/plugin-{{ plugin_name }}-imageset.internal.yaml"
+      changed_when: true
+
+    - name: Find the mirror sets for the plugin Quay Enterprise mirror
+      ansible.builtin.find:
+        paths:
+          - "{{ workingDir }}/config/cluster-resources"
+          - "{{ workingDir }}/config/cluster-resources-plugin-{{ plugin_name }}"
+        patterns:
+          - "idms-oc-mirror*.yaml"
+          - "itms-oc-mirror*.yaml"
+      register: r_plugin_quay_mirror_sets
+
+    - name: Write the per-run registries.conf for the plugin Quay Enterprise mirror
+      ansible.builtin.command:
+        argv: >-
+          {{ ['enclave', 'tools', 'mirror-registries-conf',
+              '--output', workingDir ~ '/external-registry/registries-plugin-' ~ plugin_name ~ '.conf']
+             + (r_plugin_quay_mirror_sets.files | map(attribute='path') | sort
+                | map('regex_replace', '^', '--mirror-set=') | list) }}
+      changed_when: true
+
+    # Lets the steps shared with LZ mode below run as after a successful LZ mirror.
+    - name: Mark the plugin content as available
+      ansible.builtin.set_fact:
+        r_plugin_mirror:
+          changed: false
+          failed: false
+
 - name: Template plugin imageset configuration
+  when: mirror_mode == 'lz'
   ansible.builtin.template:
     src: "{{ playbook_dir }}/../templates/plugin-imageset.yaml.j2"
     dest: "{{ workingDir }}/plugin-{{ plugin_name }}-imageset.yaml"
@@ -47,6 +117,7 @@
     msg: "oc-mirror log file: {{ _oc_mirror_plugin_log }}"
 
 - name: Run oc-mirror for plugin
+  when: mirror_mode == 'lz'
   block:
     - name: Run oc-mirror for plugin {{ plugin_name }}
       ansible.builtin.shell: |
@@ -162,6 +233,7 @@
         state: absent
       when: lz_itms_src_stat.stat.exists
   when:
+    - mirror_mode == 'lz'
     - r_plugin_mirror is defined
     - r_plugin_mirror is success
 
@@ -187,6 +259,7 @@
   register: r_move_skipped_mirror_sets
   changed_when: "'moved' in r_move_skipped_mirror_sets.stdout"
   when:
+    - mirror_mode == 'lz'
     - not (_plugin_hub_mirror_sets | bool)
     - lz_cluster_resources_dir is defined
 
@@ -201,6 +274,7 @@
     dest: "{{ workingDir }}/plugin-{{ plugin_name }}-imageset.internal.yaml"
     remote_src: true
   when:
+    - mirror_mode == 'lz'
     - r_plugin_mirror is defined
     - r_plugin_mirror is success
 
@@ -210,6 +284,7 @@
     regexp: 'catalog: {{ catalog_image }}'
     replace: 'catalog: {{ quayHostname }}:8443/redhat/{{ catalog_mirror }}'
   when:
+    - mirror_mode == 'lz'
     - r_plugin_mirror is defined
     - r_plugin_mirror is success
 
@@ -218,6 +293,7 @@
     path: "{{ lookup('env','HOME') }}/.config/containers/"
     state: directory
   when:
+    - mirror_mode == 'lz'
     - r_plugin_mirror is defined
     - r_plugin_mirror is success
 
@@ -228,6 +304,7 @@
   vars:
     _core_plugin_registries: "{{ plugin.registries | default([]) }}"
   when:
+    - mirror_mode == 'lz'
     - r_plugin_mirror is defined
     - r_plugin_mirror is success
 
@@ -261,13 +338,16 @@
           --workspace file://{{ workingDir }}/config/oc-mirror-workspace-quay \
           docker://registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }} \
           --dest-tls-verify=false \
-          --src-tls-verify=false \
+          --src-tls-verify={{ (mirror_mode == 'external') | lower }} \
           --parallel-images {{ ocMirrorParallelImages }} \
           --parallel-layers {{ ocMirrorParallelLayersLocalStorage if quayBackend == 'LocalStorage' else ocMirrorParallelLayers }} \
           --retry-times {{ ocMirrorRetryTimes }} \
           --retry-delay {{ ocMirrorRetryDelay }} \
           --image-timeout {{ ocMirrorImageTimeout }} \
           >> {{ _oc_mirror_plugin_quay_log }} 2>&1
+      environment: >-
+        {{ {'CONTAINERS_REGISTRIES_CONF': workingDir ~ '/external-registry/registries-plugin-' ~ plugin_name ~ '.conf'}
+           if mirror_mode == 'external' else {} }}
       retries: "{{ ocMirrorAnsibleRetries }}"
       delay: "{{ ocMirrorAnsibleDelay }}"
       register: r_plugin_mirror_quay
@@ -299,6 +379,7 @@
     path: "{{ lookup('env','HOME') }}/.config/containers/registries.conf"
     state: absent
   when:
+    - mirror_mode == 'lz'
     - r_plugin_mirror is defined
     - r_plugin_mirror is success
 
@@ -401,10 +482,19 @@
     - storage_plugin | default('') == 'lvms'
     - _plugin_hub_rollout | bool
 
+- name: Materialize cluster resources
+  ansible.builtin.include_tasks:
+    file: materialize_cluster_resources.yaml
+  when:
+    - mirror_mode == 'lz'
+    - _plugin_hub_mirror_sets | bool
+    - r_plugin_mirror is defined
+    - r_plugin_mirror is success
+
 - name: Apply LZ mirror manifests to cluster
   ansible.builtin.shell: |
     {{ workingDir }}/bin/oc apply \
-      -f {{ lz_cluster_resources_dir }}/ \
+      -f {{ workingDir }}/config/cluster-resources{{ ('-plugin-' ~ plugin_name) if mirror_mode == 'external' else '' }}/ \
       --server-side --force-conflicts
   environment:
     KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"

@@ -1,0 +1,24 @@
+---
+# Set release_ref, the reference the LZ uses for an OpenShift release: by tag in LZ mode, by the
+# digest recorded in the validated unit metadata in external registry mode (resolved through
+# release_idms_args, so no lookup goes upstream).
+#
+# Required variables: release_version
+
+- name: Fail if no validated digest is known for the release
+  ansible.builtin.fail:
+    msg: >-
+      No validated release digest for OpenShift {{ release_version }} in
+      {{ workingDir }}/external-registry/releases.json (available:
+      {{ external_registry_releases.keys() | list | join(', ') or 'none' }}). Run phase 02
+      (bootstrap.sh or sync.sh) so the external registry is validated for this release first.
+  when:
+    - mirror_mode == 'external'
+    - release_version not in external_registry_releases
+
+- name: Set the release reference for {{ release_version }}
+  ansible.builtin.set_fact:
+    release_ref: >-
+      {{ ('quay.io/openshift-release-dev/ocp-release@' ~ external_registry_releases[release_version])
+         if mirror_mode == 'external'
+         else ('quay.io/openshift-release-dev/ocp-release:' ~ release_version ~ '-x86_64') }}

@@ -140,6 +140,12 @@ if 'access_key' in data:
 if 'pullSecret' in data:
     data['pullSecret'] = 'REDACTED'
 
+# Redact external registry credentials
+if isinstance(data.get('externalRegistry'), dict):
+    for key in ('password', 'caBundle'):
+        if key in data['externalRegistry']:
+            data['externalRegistry'][key] = 'REDACTED'
+
 # Redact passwords in agent_hosts array
 if 'agent_hosts' in data and isinstance(data['agent_hosts'], list):
     for host in data['agent_hosts']:
@@ -162,16 +168,11 @@ if 'discovery_hosts' in data and isinstance(data['discovery_hosts'], list):
 yaml.dump(data, sys.stdout, default_flow_style=False, sort_keys=False)
 PYTHON_SCRIPT
 
-    # Fallback to sed if Python fails
+    # Never fall back to line-based redaction: values spanning several lines (block scalars)
+    # or quoted keys would leak. Without structured sanitization, omit the configuration.
     if [ ! -s "${COLLECTION_DIR}/config/global.yaml" ]; then
-        log_warning "Python sanitization failed, using sed fallback"
-        sed -e 's/\(quayPassword:\).*/\1 REDACTED/' \
-            -e 's/\(redfishPassword:\).*/\1 REDACTED/' \
-            -e 's/\(pullSecret:\).*/\1 REDACTED/' \
-            -e 's/\(secret_key:\).*/\1 REDACTED/' \
-            -e 's/\(access_key:\).*/\1 REDACTED/' \
-            -e 's/\(auth:\).*/\1 REDACTED/' \
-            "${GLOBAL_VARS_FILE}" > "${COLLECTION_DIR}/config/global.yaml" 2>/dev/null || true
+        log_warning "Python sanitization failed, omitting global.yaml"
+        echo "# omitted: structured sanitization failed" > "${COLLECTION_DIR}/config/global.yaml"
     fi
 
     log_info "  OK Collected configuration (sanitized)"

@@ -70,6 +70,37 @@
   loop_control:
     loop_var: config_file
 
+- name: Set mirror registry facts
+  ansible.builtin.set_fact:
+    mirror_mode: "{{ 'external' if externalRegistry is defined else 'lz' }}"
+    mirror_endpoint: >-
+      {{
+        (externalRegistry.endpoint
+         ~ (('/' ~ externalRegistry.prefix) if externalRegistry.prefix | default('') | length > 0 else ''))
+        if externalRegistry is defined
+        else quayHostname ~ ':8443'
+      }}
+    mirror_ca_path: >-
+      {{ (workingDir ~ '/config/external-registry-ca.pem') if externalRegistry is defined else quayCAPath }}
+    # Pull credentials merged into pullSecretPath in external registry mode (LZ mode adds the LZ
+    # mirror credentials when it installs mirror-registry).
+    mirror_pull_auths: >-
+      {{ {'auths': {externalRegistry.endpoint: {'auth': (externalRegistry.username ~ ':' ~ externalRegistry.password)
+          | ansible.builtin.b64encode}}} if externalRegistry is defined else {} }}
+  no_log: true
+
+# In external registry mode the LZ references OpenShift releases by the digest recorded in the
+# validated unit metadata (written by external_registry_consume.yaml) and resolves them through
+# the materialized IDMS, so no lookup goes upstream.
+- name: Set release reference facts
+  ansible.builtin.set_fact:
+    external_registry_releases: >-
+      {{ (lookup('ansible.builtin.file', workingDir ~ '/external-registry/releases.json', errors='ignore') or '{}')
+         | from_json if mirror_mode == 'external' else {} }}
+    release_idms_args: >-
+      {{ ('--idms-file=' ~ workingDir ~ '/config/cluster-resources/idms-oc-mirror.yaml')
+         if mirror_mode == 'external' else '' }}
+
 - name: Ensure storage plugin is in enabled_plugins
   ansible.builtin.set_fact:
     enabled_plugins: "{{ enabled_plugins | union([storage_plugin]) }}"

@@ -1,0 +1,70 @@
+name: External Registry Integration
+
+# Validates external registry mode against a throwaway registry with TLS: metadata
+# selection, presence checks, unmapped images and CA trust. Needs no cluster, OCP
+# payload or hardware. Runs on the runner host (not the CI image), since it starts a
+# registry container; the host needs podman or docker, skopeo, openssl and uv.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - external-registry.sh
+      - playbooks/external-registry-*.yaml
+      - playbooks/tasks/external_registry_*.yaml
+      - playbooks/tasks/materialize_cluster_resources.yaml
+      - src/enclave/tools/cluster_resources.py
+      - src/enclave/tools/image_presence.py
+      - src/enclave/tools/mirror_units.py
+      - src/enclave/tools/quay_mirror.py
+      - src/enclave/tools/unit_metadata.py
+      - src/enclave/tools/validate_units.py
+      - src/tests/test_external_registry_integration.py
+      - ci/verification/test_external_registry.sh
+      - .github/workflows/external-registry-integration.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: external-registry-integration-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: External Registry Integration
+    runs-on: [self-hosted, pr-validation-aws]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+      - name: Run external registry integration tests
+        run: |
+          set -o pipefail
+          echo "## External Registry Integration" >> "$GITHUB_STEP_SUMMARY"
+          if make -f Makefile.ci test-external-registry 2>&1 | tee external-registry.log; then
+            echo "### ✅ Passed" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### ❌ Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -50 external-registry.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Upload log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: external-registry-integration-log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/external-registry.log
+          retention-days: 7

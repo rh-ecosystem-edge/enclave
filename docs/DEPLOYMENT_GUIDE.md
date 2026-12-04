@@ -35,6 +35,8 @@ A local container registry is deployed using `mirror-registry` to serve as an in
 
 **Location**: Deployed as a Podman container on the deployment host
 
+To use a registry you own instead, see [External registry mode](EXTERNAL_REGISTRY.md).
+
 ### 2. OpenShift Container Platform Cluster
 
 A full OCP cluster is deployed using the Agent-Based Installer with:

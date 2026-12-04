@@ -12,7 +12,7 @@
           app: assisted-service
       data:
         ca-bundle.crt: |
-          {{ lookup('file', quayCAPath) }}
+          {{ lookup('file', mirror_ca_path) }}
           {{ sslAPICertificateFullChain | default('') }}
         registries.conf: |
           unqualified-search-registries = ["registry.access.redhat.com", "docker.io"]

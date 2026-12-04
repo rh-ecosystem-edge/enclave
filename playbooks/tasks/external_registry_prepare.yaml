@@ -1,0 +1,58 @@
+---
+# Prepare access to the external registry: CA trust for skopeo, oc-mirror and oc, and the
+# pull-only authfile from externalRegistry.
+#
+# Sets: external_registry_dir, external_registry_host, external_registry_cert_dir,
+#   external_registry_ca_bundle, external_registry_pull_authfile
+
+- name: Set external registry paths
+  ansible.builtin.set_fact:
+    external_registry_dir: "{{ workingDir }}/external-registry"
+    external_registry_host: "{{ externalRegistry.endpoint }}"
+    external_registry_cert_dir: "{{ workingDir }}/external-registry/certs"
+    external_registry_ca_bundle: "{{ workingDir }}/external-registry/ca-bundle.pem"
+    external_registry_pull_authfile: "{{ workingDir }}/external-registry/pull-auth.json"
+
+- name: Create external registry directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ external_registry_dir }}"
+    - "{{ external_registry_cert_dir }}"
+    - "{{ lookup('env', 'HOME') }}/.config/containers/certs.d/{{ external_registry_host }}"
+
+- name: Write the external registry CA
+  ansible.builtin.copy:
+    content: "{{ externalRegistry.caBundle }}"
+    dest: "{{ item }}"
+    mode: "0644"
+  loop:
+    - "{{ mirror_ca_path }}"
+    - "{{ external_registry_cert_dir }}/ca.crt"
+    # Read by oc-mirror (containers/image) for rootless runs.
+    - "{{ lookup('env', 'HOME') }}/.config/containers/certs.d/{{ external_registry_host }}/ca.crt"
+
+- name: Stat the system CA bundle
+  ansible.builtin.stat:
+    path: /etc/pki/tls/certs/ca-bundle.crt
+  register: r_system_ca_bundle
+
+# oc reads the CA bundle from SSL_CERT_FILE; keep the system roots in it.
+- name: Write the CA bundle for oc
+  ansible.builtin.copy:
+    content: >-
+      {{ (lookup('ansible.builtin.file', '/etc/pki/tls/certs/ca-bundle.crt') ~ '\n')
+         if r_system_ca_bundle.stat.exists else '' }}{{ externalRegistry.caBundle }}
+    dest: "{{ external_registry_ca_bundle }}"
+    mode: "0644"
+
+- name: Write the external registry pull authfile
+  no_log: true
+  ansible.builtin.copy:
+    content: >-
+      {{ {'auths': {external_registry_host: {'auth': (externalRegistry.username ~ ':' ~ externalRegistry.password)
+          | ansible.builtin.b64encode}}} | to_json }}
+    dest: "{{ external_registry_pull_authfile }}"
+    mode: "0600"

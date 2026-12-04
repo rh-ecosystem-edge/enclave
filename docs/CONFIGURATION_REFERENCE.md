@@ -1046,44 +1046,40 @@ rh_operator_catalog: "registry.redhat.io/redhat/redhat-operator-index"
 rh_operator_catalog_version: "v4.20"
 ```
 
-### Datacenter Cache Configuration
+### External Registry Configuration
 
-#### `dc_cache_address`
+#### `externalRegistry`
 
-**Description**: Address (host:port) for the Datacenter Cache registry.
+**Description**: Customer-owned registry used instead of the Landing Zone mirror-registry
+(external registry mode). Its content is built separately with `external-registry.sh build`, and
+the installation only reads from it. The mode and endpoint are fixed at bootstrap. See
+[the design doc](design/external-mirror-registry.md).
 
-**Type**: String
+**Type**: Object
 
-**Example**:
-```yaml
-dc_cache_address: "registry.cdn.nodns.in:443"
-```
-
-#### `dc_cache_user`
-
-**Description**: Administrator username for the Datacenter Cache registry.
-
-**Type**: String
-
-**Example**:
-```yaml
-dc_cache_user: registry-admin
-```
-
-#### `dc_cache_password`
-
-**Description**: Administrator password for the Datacenter Cache registry.
-
-**Type**: String
+| Key | Required | Description |
+|---|---|---|
+| `endpoint` | yes | Registry host and optional port (`host[:port]`) |
+| `prefix` | no | Repository path prefix under which the enclave content is stored |
+| `username` | yes | Pull-only user |
+| `password` | yes | Password of the pull-only user |
+| `caBundle` | yes | PEM CA bundle that signs the registry certificate |
 
 **Example**:
 ```yaml
-dc_cache_password: YourSecurePassword
+externalRegistry:
+  endpoint: registry.example.com:8443
+  prefix: enclave
+  username: enclave-pull
+  password: YourSecurePassword
+  caBundle: |
+    -----BEGIN CERTIFICATE-----
+    ...
+    -----END CERTIFICATE-----
 ```
 
-**Note**: This is a placeholder - use a strong, unique password in your actual configuration.
-
-**Security Note**: Consider using Ansible Vault to encrypt this value.
+**Security Note**: Use credentials that can only pull. Push credentials are only given to
+`external-registry.sh build` and never stored in the installation config.
 
 ## `config/certificates.yaml`
 

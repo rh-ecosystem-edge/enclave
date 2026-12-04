@@ -30,6 +30,13 @@
         file: common/load-vars.yaml
       tags: always
 
+    - name: Check the mirror mode
+      ansible.builtin.include_tasks:
+        file: tasks/mirror_mode.yaml
+      vars:
+        mirror_mode_action: check
+      tags: always
+
     - name: Deploy plugin
       ansible.builtin.include_tasks:
         file: tasks/deploy_plugin.yaml

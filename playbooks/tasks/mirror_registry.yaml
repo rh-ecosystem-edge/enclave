@@ -1,44 +1,8 @@
 ---
-- name: Gather facts on a specific container
-  containers.podman.podman_container_info:
-    name: quay-app
-  register: r_container_quay_app
-
-- name: Install mirror-registry
-  when:
-    - r_container_quay_app.containers | default([]) | length == 0
-  block:
-    - name: Deploy mirror-registry
-      no_log: true
-      ansible.builtin.command: |
-        {{ workingDir }}/bin/mirror-registry  install --quayHostname "{{ quayHostname }}" --quayRoot {{ workingDir }}/data --initPassword "{{ quayPassword }}" --initUser "{{ quayUser }}"
-      register: r_mirror_registry
-
-- name: Migrate mirror-registry to PostgreSQL backend
+# Phase 02 in LZ mode: install the LZ mirror-registry and mirror the combined imageset into it.
+- name: Install the LZ mirror-registry
   ansible.builtin.include_tasks:
-    file: mirror_registry_postgres.yaml
-
-- name: Generate pull secret for internal mirror
-  no_log: true
-  ansible.builtin.set_fact:
-    pullSecretInternal: '{"auths":{"{{ quayHostname }}:8443":{"auth":"{{ (quayUser + ":" + quayPassword) | ansible.builtin.b64encode }}"}}}'
-
-- name: Combine pull secrets
-  no_log: true
-  ansible.builtin.set_fact:
-    pullSecretNew: "{{ pullSecret | ansible.builtin.combine(pullSecretInternal | from_json, recursive=true) }}"
-
-- name: Create pull-secret file with the combination
-  no_log: true
-  ansible.builtin.copy:
-    content: "{{ pullSecretNew | to_json }}"
-    dest: "{{ pullSecretPath }}"
-
-- name: Create pull-secret internal file with the combination
-  no_log: true
-  ansible.builtin.copy:
-    content: "{{ pullSecretInternal }}"
-    dest: "{{ workingDir }}/config/pull-secret.internal.json"
+    file: mirror_registry_install.yaml
 
 # We iterate over catalog_operators keys, which are the list of plugins + "core".
 # For each item, we copy the Red Hat Index image to an intermediate image in the mirror registry,
@@ -91,67 +55,24 @@
     regexp: 'catalog: {{ certified_operator_catalog }}'
     replace: "catalog: {{ quayHostname }}:8443/redhat/{{ mirror_certified_rh_operator_catalog }}"
 
-- name: Ensure oc-mirror log directory exists
-  ansible.builtin.file:
-    path: "{{ workingDir }}/logs/"
-    state: directory
+- name: Mirror the combined imageset to the LZ mirror-registry
+  ansible.builtin.include_tasks:
+    file: mirror_imageset.yaml
+  vars:
+    mirror_imageset_config: "{{ workingDir }}/config/imagesetconfiguration.yaml"
+    mirror_imageset_workspace: "{{ workingDir }}/config/oc-mirror-workspace"
+    mirror_imageset_destination: "docker://{{ quayHostname }}:8443"
+    mirror_imageset_authfile: "{{ pullSecretPath }}"
+    mirror_imageset_src_tls_verify: false
+    mirror_imageset_dest_tls_verify: false
+    mirror_imageset_extra_args:
+      - --ignore-release-signature
 
-- name: Set oc-mirror log path
-  ansible.builtin.set_fact:
-    _oc_mirror_log: "{{ workingDir }}/logs/oc-mirror.progress.{{ lookup('pipe', 'date +%s') }}.log"
+- name: Materialize cluster resources
+  ansible.builtin.include_tasks:
+    file: materialize_cluster_resources.yaml
 
-- name: Show oc-mirror log path
-  ansible.builtin.debug:
-    msg: "oc-mirror log file: {{ _oc_mirror_log }}"
-
-- name: Start oc-mirror process
-  block:
-    - name: Run oc-mirror to mirror registry
-      ansible.builtin.shell: |
-        echo "===== oc-mirror attempt started at $(date -Is) =====" >> {{ _oc_mirror_log }}
-        {{ workingDir }}/bin/oc-mirror --v2 \
-          {{ '--dry-run' if (mirror_dry_run | default(false) | bool) else '' }} \
-          --log-level {{ ocMirrorLogLevel }} \
-          --authfile {{ pullSecretPath }} \
-          --ignore-release-signature \
-          --remove-signatures=false \
-          --src-tls-verify=false \
-          --dest-tls-verify=false \
-          -c {{ workingDir }}/config/imagesetconfiguration.yaml \
-          --workspace file://{{ workingDir }}/config/oc-mirror-workspace \
-          --parallel-images {{ ocMirrorParallelImages }} \
-          --parallel-layers {{ ocMirrorParallelLayers }} \
-          --retry-times {{ ocMirrorRetryTimes }} \
-          --retry-delay {{ ocMirrorRetryDelay }} \
-          docker://{{ quayHostname }}:8443 \
-          >> {{ _oc_mirror_log }} 2>&1
-      retries: "{{ 1 if (mirror_dry_run | default(false) | bool) else ocMirrorAnsibleRetries }}"
-      delay: "{{ 0 if (mirror_dry_run | default(false) | bool) else ocMirrorAnsibleDelay }}"
-      register: r_oc_mirror
-      until: r_oc_mirror is success
-
-  rescue:
-    - name: Read oc-mirror log tail
-      ansible.builtin.command:
-        argv:
-          - tail
-          - -n
-          - "10"
-          - "{{ _oc_mirror_log }}"
-      register: _oc_mirror_tail
-      changed_when: false
-      failed_when: false
-
-    - name: oc-mirror failed
-      ansible.builtin.fail:
-        msg: |-
-          oc-mirror to mirror registry failed after {{ r_oc_mirror.attempts }} attempts.
-
-          {{ _oc_mirror_tail.stdout | default('Unable to read oc-mirror log tail.') }}
-
-          Full log: {{ _oc_mirror_log }}
-
-- name: Apply cluster resources from oc-mirror workspace
+- name: Apply cluster resources
   ansible.builtin.include_tasks:
     file: mirror_registry_cluster_resources.yaml
   when:

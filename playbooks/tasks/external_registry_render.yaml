@@ -1,0 +1,78 @@
+---
+# Render the mirroring units the configuration requires, with their keys and imagesets.
+#
+# Optional variables:
+#   external_registry_plugin  only render the units of this plugin (it does not need to be in
+#                             enabled_plugins)
+#
+# Sets: external_registry_units (list), external_registry_units_file
+
+- name: Find plugin directories
+  ansible.builtin.find:
+    paths: "{{ playbook_dir }}/../plugins"
+    file_type: directory
+    depth: 1
+  register: r_external_registry_plugin_dirs
+
+- name: Set the plugins to render
+  ansible.builtin.set_fact:
+    _external_registry_plugins: []
+    _external_registry_plugin_names: >-
+      {{ [external_registry_plugin]
+         if external_registry_plugin | default('') | length > 0
+         else (r_external_registry_plugin_dirs.files | map(attribute='path') | map('basename')
+               | select('in', enabled_plugins) | sort | list) }}
+
+- name: Collect plugin content
+  ansible.builtin.include_tasks:
+    file: external_registry_collect_plugin.yaml
+  loop: "{{ _external_registry_plugin_names }}"
+  loop_control:
+    loop_var: plugin_name
+
+- name: Write the render input
+  ansible.builtin.copy:
+    content: >-
+      {{ {
+           'oc_mirror_version': control_binaries.oc_mirror.url | regex_search('/ocp/([^/]+)/', '\1') | first,
+           'openshift_versions': openshift_versions | map(attribute='version') | list,
+           'catalogs': {
+             'rh_operator_catalog': rh_operator_catalog,
+             'rh_operator_catalog_version': rh_operator_catalog_version,
+             'certified_operator_catalog': certified_operator_catalog,
+             'certified_operator_catalog_version': certified_operator_catalog_version,
+             'mirror_rh_operator_catalog': mirror_rh_operator_catalog,
+             'mirror_certified_rh_operator_catalog': mirror_certified_rh_operator_catalog
+           },
+           'operators': operators,
+           'core_additional_images': core_additional_images,
+           'core_blocked_images': core_blocked_images,
+           'plugins': _external_registry_plugins
+         } | to_nice_json }}
+    dest: "{{ workingDir }}/external-registry/render-input.json"
+    mode: "0600"
+
+- name: Render the mirroring units
+  ansible.builtin.command:
+    argv: >-
+      {{ ['enclave', 'tools', 'mirror-units',
+          '--input', workingDir ~ '/external-registry/render-input.json',
+          '--output-dir', workingDir ~ '/external-registry/imagesets']
+         + (['--plugin', external_registry_plugin] if external_registry_plugin | default('') | length > 0 else []) }}
+  register: r_external_registry_units
+  changed_when: false
+
+- name: Set the rendered units
+  ansible.builtin.set_fact:
+    external_registry_units: "{{ (r_external_registry_units.stdout | from_json).units }}"
+    external_registry_units_file: "{{ workingDir }}/external-registry/units.json"
+
+- name: Write the rendered units
+  ansible.builtin.copy:
+    content: "{{ r_external_registry_units.stdout }}"
+    dest: "{{ external_registry_units_file }}"
+    mode: "0600"
+
+- name: Show the rendered units
+  ansible.builtin.debug:
+    msg: "{{ external_registry_units | map(attribute='name') | zip(external_registry_units | map(attribute='key')) | map('join', ': ') | list }}"

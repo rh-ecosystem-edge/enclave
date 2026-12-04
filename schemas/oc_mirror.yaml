@@ -33,10 +33,6 @@ properties:
     type: integer
     minimum: 0
     description: Delay in seconds between Ansible-level retries
-  ocMirrorCacheAnsibleRetries:
-    type: integer
-    minimum: 1
-    description: Number of Ansible-level retries for oc-mirror cache tasks
   ocMirrorParallelLayersLocalStorage:
     type: integer
     minimum: 1
@@ -50,5 +46,4 @@ required:
   - ocMirrorImageTimeout
   - ocMirrorAnsibleRetries
   - ocMirrorAnsibleDelay
-  - ocMirrorCacheAnsibleRetries
   - ocMirrorParallelLayersLocalStorage

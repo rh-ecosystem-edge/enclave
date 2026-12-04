@@ -108,10 +108,17 @@
         path: "{{ workingDir }}/bin/openshift-install"
         state: absent
 
+    - name: Set the release reference
+      ansible.builtin.include_tasks:
+        file: release_reference.yaml
+      vars:
+        release_version: "{{ mgmt_openshift_version }}"
+
     - name: Extract openshift-install binary
       ansible.builtin.command: |
-        {{ workingDir }}/bin/oc adm release extract --registry-config={{ pullSecretPath }} --command=openshift-install --to {{ workingDir }}/bin/
-        quay.io/openshift-release-dev/ocp-release:{{ mgmt_openshift_version }}-x86_64
+        {{ workingDir }}/bin/oc adm release extract --registry-config={{ pullSecretPath }} {{ release_idms_args }}
+        --command=openshift-install --to {{ workingDir }}/bin/
+        {{ release_ref }}
 
 - name: Ensure {{ workingDir }}/ocp-cluster/ exists
   ansible.builtin.file:
@@ -140,6 +147,45 @@
   ansible.builtin.debug:
     msg: "Using template: {{ install_config_template }} for {{ 'disconnected' if (disconnected | default(true)) else 'connected' }} mode"
 
+# In external registry mode the install-config mirrors come from the OCP unit IDMS,
+# materialized by phase 02 (external_registry_consume.yaml).
+- name: Check the external registry inputs of the installation
+  when:
+    - disconnected | default(true) | bool
+    - mirror_mode == 'external'
+  block:
+    - name: Stat the external registry CA
+      ansible.builtin.stat:
+        path: "{{ mirror_ca_path }}"
+      register: r_abi_mirror_ca
+
+    - name: Fail if the external registry CA or the release IDMS is missing
+      ansible.builtin.assert:
+        that:
+          - r_abi_mirror_ca.stat.exists
+          - _release_idms | length > 0
+        fail_msg: >-
+          External registry mode needs {{ mirror_ca_path }} and an idms-release-0 object in
+          {{ workingDir }}/config/cluster-resources/idms-oc-mirror.yaml, both written by phase 02.
+          Run the download-content step of bootstrap.sh (which validates the external registry)
+          before building the installation.
+      vars:
+        _release_idms: >-
+          {{ (lookup('ansible.builtin.file', workingDir ~ '/config/cluster-resources/idms-oc-mirror.yaml',
+                     errors='ignore') or '') | from_yaml_all
+             | selectattr('metadata.name', 'defined')
+             | selectattr('metadata.name', 'equalto', 'idms-release-0') | list }}
+
+- name: Set the install-config mirrors from the materialized release IDMS
+  when:
+    - disconnected | default(true) | bool
+    - mirror_mode == 'external'
+  ansible.builtin.set_fact:
+    install_image_digest_sources: >-
+      {{ (lookup('ansible.builtin.file', workingDir ~ '/config/cluster-resources/idms-oc-mirror.yaml')
+          | from_yaml_all | selectattr('metadata.name', 'equalto', 'idms-release-0') | first)
+         .spec.imageDigestMirrors }}
+
 - name: Generate the install-config.yaml from mode-specific template
   ansible.builtin.template:
     src: "../../templates/{{ install_config_template }}"
@@ -166,10 +212,17 @@
           maxPods: {{ masterMaxPods }}
     mode: '0644'
 
+- name: Materialize cluster resources
+  when:
+    - disconnected | default(true) | bool
+    - mirror_mode == 'lz'
+  ansible.builtin.include_tasks:
+    file: materialize_cluster_resources.yaml
+
 - name: Find custom manifests from mirror registry
   when: disconnected | default(true) | bool
   ansible.builtin.find:
-    paths: "{{ workingDir }}/config/oc-mirror-workspace/working-dir/cluster-resources/"
+    paths: "{{ workingDir }}/config/cluster-resources/"
     patterns:
       - "idms-oc-mirror.yaml"
       - "itms-oc-mirror.yaml"
@@ -208,6 +261,42 @@
         prepend_newline: true
         insertafter: "spec:"
         block: "{{ disk_encryption_def | indent(2, true) }}"
+
+# The agent installer loads mirror/registries.conf and mirror/ca-bundle.crt instead of
+# rendering them from install-config, so pulls on the hosts during discovery fail closed.
+- name: Supply the agent installer mirror configuration
+  when:
+    - disconnected | default(true) | bool
+    - mirror_mode == 'external'
+  block:
+    - name: Find the materialized mirror sets for the agent installer
+      ansible.builtin.find:
+        paths: "{{ workingDir }}/config/cluster-resources"
+        patterns:
+          - "idms-oc-mirror*.yaml"
+          - "itms-oc-mirror*.yaml"
+      register: r_abi_mirror_sets
+
+    - name: Create the agent installer mirror directory
+      ansible.builtin.file:
+        path: "{{ workingDir }}/ocp-cluster/mirror"
+        state: directory
+        mode: "0755"
+
+    - name: Write the agent installer registries.conf
+      ansible.builtin.command:
+        argv: >-
+          {{ ['enclave', 'tools', 'mirror-registries-conf',
+              '--output', workingDir ~ '/ocp-cluster/mirror/registries.conf']
+             + (r_abi_mirror_sets.files | map(attribute='path') | sort
+                | map('regex_replace', '^', '--mirror-set=') | list) }}
+      changed_when: true
+
+    - name: Write the agent installer CA bundle
+      ansible.builtin.copy:
+        src: "{{ mirror_ca_path }}"
+        dest: "{{ workingDir }}/ocp-cluster/mirror/ca-bundle.crt"
+        mode: "0644"
 
 - name: Generate the ISO image
   ansible.builtin.command:
