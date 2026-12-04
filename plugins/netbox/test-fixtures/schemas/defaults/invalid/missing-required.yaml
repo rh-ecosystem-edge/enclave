@@ -1,0 +1,5 @@
+---
+# Fixture: missing required netboxChartValues
+# Expected failure: required property missing
+netboxNamespace: netbox
+netboxCreateRoute: true

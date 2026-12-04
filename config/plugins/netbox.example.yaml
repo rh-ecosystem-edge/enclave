@@ -1,0 +1,35 @@
+---
+##############################################################################
+# NETBOX PLUGIN CONFIGURATION TEMPLATE
+# Instructions: Copy this file to 'config/plugins/netbox.yaml' and set values.
+# Enable the plugin by adding 'netbox' to enabled_plugins (or an experience).
+##############################################################################
+
+# netboxNamespace: netbox
+# netboxCreateRoute: true
+
+# Helm values for the pinned chart (version in plugins/netbox/plugin.yaml).
+# Replaces the whole defaults mapping when set. Schema:
+# plugins/netbox/schemas/chart-values.schema.json
+#
+# netboxChartValues:
+#   superuser:
+#     name: admin
+#     email: admin@example.com
+#   # NetBox 4.7 needs at least one pepper to create v2 HMAC API tokens.
+#   apiTokenPeppers:
+#     1: "replace-with-a-long-random-string-do-not-commit-real-secrets"
+#   postgresql:
+#     enabled: true
+#   valkey:
+#     enabled: true
+#   persistence:
+#     enabled: true
+#     size: 5Gi
+#   resources:
+#     limits:
+#       cpu: 1000m
+#       memory: 2Gi
+#     requests:
+#       cpu: 100m
+#       memory: 512Mi

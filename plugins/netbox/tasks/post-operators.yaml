@@ -1,0 +1,16 @@
+---
+- name: Ensure NetBox namespace exists
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ netboxNamespace }}"
+        labels:
+          app.kubernetes.io/name: netbox
+          app.kubernetes.io/managed-by: enclave
+  register: __r_netbox_ns
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_netbox_ns is success

@@ -1,0 +1,7 @@
+---
+# Fixture: unknown top-level property
+# Expected failure: additionalProperties is false
+netboxNamespace: netbox
+netboxCreateRoute: true
+netboxChartValues: {}
+netboxUnknownField: this-should-fail

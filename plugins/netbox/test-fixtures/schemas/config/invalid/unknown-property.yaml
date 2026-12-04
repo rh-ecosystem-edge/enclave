@@ -1,0 +1,4 @@
+---
+# Fixture: unknown top-level property
+# Expected failure: additionalProperties is false
+netboxUnknownField: this-should-fail

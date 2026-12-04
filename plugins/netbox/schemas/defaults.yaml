@@ -1,0 +1,22 @@
+---
+"$schema": "http://json-schema.org/draft-07/schema"
+type: object
+additionalProperties: false
+required:
+  - netboxNamespace
+  - netboxCreateRoute
+  - netboxChartValues
+properties:
+  netboxNamespace:
+    "$ref": "#/definitions/nonEmptyString"
+    description: Kubernetes namespace for the NetBox Helm release.
+  netboxCreateRoute:
+    type: boolean
+    description: >-
+      Create an edge-terminated OpenShift Route for the NetBox Service after
+      Helm install.
+  netboxChartValues:
+    # Resolved from schemas/chart-values.schema.json at validation time.
+    "$ref": "#/definitions/chartValues"
+    description: >-
+      Helm values for the pinned netbox-community chart (plugin.yaml version).

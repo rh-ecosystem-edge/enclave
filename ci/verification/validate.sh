@@ -252,6 +252,18 @@ validate_osac_values() {
     fi
 }
 
+validate_netbox_values() {
+    print_header "Validating NetBox values overlay against pinned chart schema"
+
+    if "${ENCLAVE_DIR}/ci/verification/validate_netbox_values.sh"; then
+        print_success "NetBox values overlay validation passed"
+        return 0
+    else
+        print_error "NetBox values overlay validation failed"
+        return 1
+    fi
+}
+
 validate_mirror() {
     print_header "Validating mirror artifacts on Landing Zone"
 
@@ -384,11 +396,14 @@ case "${1:-all}" in
     osac-values)
         validate_osac_values
         ;;
+    netbox-values)
+        validate_netbox_values
+        ;;
     all)
         validate_all
         ;;
     *)
-        echo "Usage: $0 {all|shell|yaml|json-schema|ansible|tags|templates|makefile|mirror|plugins|migrations|python|osac-values}"
+        echo "Usage: $0 {all|shell|yaml|json-schema|ansible|tags|templates|makefile|mirror|plugins|migrations|python|osac-values|netbox-values}"
         exit 1
         ;;
 esac
