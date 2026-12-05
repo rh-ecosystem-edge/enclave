@@ -15,7 +15,7 @@ The tarball contains all version definitions in `defaults/*.yaml` files and is t
 
 Upgrading to a new Enclave release follows this sequence:
 
-1. **Sync/Mirror current content** - Run sync process to download and mirror operator images from current channels in case they're needed as intermediate steps for the upgrade process.
+1. **Sync/Mirror current content** - Run the sync process with `fresh=false` to download and mirror the configured operator version ranges in case intermediate bundles are needed for the upgrade process.
 1. **Deploy new Enclave tarball** - Extract new release to Landing Zone, preserving your `config/*.yaml` customizations
 1. **Sync/Mirror new content** - Run sync process to download and mirror new OpenShift and operator images to local registry (disconnected mode)
 1. **Upgrade Landing Zone components** - Update components to the versions specified in the new tarball (includes Metal3 stack)
@@ -50,7 +50,7 @@ Each Enclave tarball release includes:
 1. **Extract tarball** - Deploy to Landing Zone, replacing automation and defaults
 1. **Restore configurations** - Copy your `config/*.yaml` files back (or merge if needed)
 1. **Validate configuration** - Ensure your configs are compatible with new release
-1. **Sync content** - Run sync process to mirror new versions (disconnected mode)
+1. **Sync content** - Run the sync process with `fresh=false` to mirror new OpenShift releases and the configured operator version ranges (disconnected mode)
     Before running `./sync.sh`, ensure `defaultDNS` in `config/global.yaml` matches
     one of the detected Landing Zone DNS addresses (`/etc/resolv.conf` nameserver
     entries, or `resolvectl status` **Current DNS Server** entries when using the

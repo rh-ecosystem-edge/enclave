@@ -90,6 +90,7 @@ During a fresh disconnected deployment:
 - **Fresh install** (`fresh: true`): Only the **default** version's release images are mirrored
 - **Default version** is used for the management cluster
 - Non-default versions are **not mirrored** during fresh install (to reduce mirror time and storage)
+- Core and plugin operators are installed at their target `version`; fresh mirrors include only that version, while `sync.sh` runs with `fresh=false` to retain the configured `init_version`-to-`version` ranges for upgrades
 
 #### Managed Cluster Deployments (ACM)
 
@@ -117,7 +118,7 @@ No action required. Existing deployments continue using `defaults/platforms.yaml
 3. **Edit** `openshift_versions` with your desired versions
 4. **Validate** the local configuration from the Enclave checkout with `make validate-schema`
 5. **Sync disconnected deployments**: After changing the override, run `bash sync.sh` from the Enclave checkout. The script runs relevant phases with `fresh=false`, mirrors configured OpenShift releases, and reconciles ACM `ClusterImageSet` resources. This makes the configured versions available for the use cases below.
-   Connected deployments do not need this mirroring step. Do not add `fresh` to `config/global.yaml`; its schema does not allow it.
+   Connected deployments do not need this mirroring step.
 6. **Use the configured versions**: The override is read on the next Enclave run. Upgrade an existing management cluster with `enclave reconcile mgmt-cluster-version --version X.Y.Z` (or `--use-defaults`), and select versions for managed clusters through ACM. In disconnected deployments, complete step 5 before using a newly configured version.
 
 #### Reverting the Override
