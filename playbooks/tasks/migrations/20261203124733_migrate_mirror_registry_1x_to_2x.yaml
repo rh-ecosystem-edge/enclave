@@ -1,0 +1,9 @@
+---
+- name: Upgrade mirror-registry 1.x to 2.x on PostgreSQL
+  ansible.builtin.command:
+    argv:
+      - bash
+      - ./scripts/upgrade/migrate_mirror_registry_1x_to_2x.sh
+    chdir: "{{ playbook_dir }}/.."
+  register: r_mirror_registry_upgrade
+  changed_when: "'mirror-registry migrated to 2.x on PostgreSQL 16' in r_mirror_registry_upgrade.stdout"
