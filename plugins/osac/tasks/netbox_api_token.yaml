@@ -1,14 +1,9 @@
 ---
 # Ensure the BMF NetBox API token Secret exists before OSAC Helm apply.
-# Spec: OSAC-8535 — OSAC owns generation; do not reinvent chart create-on-missing.
 #
-# Skip generation when:
-#   - osacNetboxTokenValue is set (chart create-on-missing), or
-#   - the named Secret exists and its token authenticates (HTTP 200).
-# Generate via POST /api/users/tokens/provision/ when enabled, tokenValue empty,
-# and the Secret is missing or rejected (401/403), and Preconditions hold
-# (NetBox API reachable + Enclave NetBox superuser Secret present).
-# Fail clearly when generation is required but Preconditions are not met.
+# Skip generation when osacNetboxTokenValue is set (chart create-on-missing) or
+# the named Secret already authenticates (HTTP 200). Otherwise provision via
+# POST /api/users/tokens/provision/ when NetBox and netbox-superuser are available.
 
 - name: Set NetBox API token Secret identity facts
   ansible.builtin.set_fact:
@@ -18,10 +13,7 @@
     _osac_netbox_token_skip_generate: false
     _osac_netbox_token_need_generate: false
 
-# Reject cleartext NetBox URLs before any request that sends a token or
-# superuser credentials, unless the deployer explicitly allows HTTP.
-# Compare the scheme case-insensitively so HTTP:// bypasses neither schema
-# validation nor this task guard.
+# Scheme match is case-insensitive so HTTP:// cannot bypass the gate.
 - name: Reject insecure NetBox URL unless allowInsecureHTTP is true
   when:
     - (_osac_netbox_api_base | lower) is match('^http://')
@@ -29,15 +21,10 @@
   ansible.builtin.fail:
     msg: >-
       osacNetboxUrl uses HTTP but osacNetboxAllowInsecureHTTP is false.
-      Use HTTPS, or set osacNetboxAllowInsecureHTTP: true to allow cleartext
-      for Enclave pre-Helm NetBox requests.
+      Use HTTPS, or set osacNetboxAllowInsecureHTTP: true to allow cleartext.
 
-# osacNetboxCaCert is mapped to bmf.netbox.caCert for Helm, but ansible.builtin.uri
-# also needs that PEM for pre-Helm probes/provision (ca_path). Without it, HTTPS
-# NetBox endpoints that rely on the custom CA fail or retry indefinitely here
-# even though Helm values validate. When only osacNetboxCaSecret is set (BYO
-# Secret in the osac namespace, key ca.crt per BMF chart contract), load that
-# PEM for the same host-side calls.
+# Load CA for ansible.builtin.uri probes (ca_path). Inline osacNetboxCaCert
+# wins; otherwise read ca.crt from osacNetboxCaSecret in the osac namespace.
 - name: Prepare NetBox custom CA for TLS validation
   when: >-
     (osacNetboxCaCert is defined and (osacNetboxCaCert | length > 0))
@@ -141,11 +128,7 @@
           {{ __r_osac_netbox_token_secret.resources[0].data[_osac_netbox_token_secret_key]
              | b64decode }}
 
-    # NetBox auth header depends on token version (docs/integrations/rest-api.md):
-    #   v2: Authorization: Bearer nbt_<key>.<token>
-    #   v1: Authorization: Token <token>
-    # Always probing with Bearer rejects valid BYO v1 tokens (401), which can
-    # force generation and then fail when Enclave NetBox Preconditions are absent.
+    # v2 tokens (nbt_*) use Bearer; v1 tokens use Token.
     - name: Select NetBox Authorization scheme from token format
       ansible.builtin.set_fact:
         _osac_netbox_auth_header: >-
@@ -155,10 +138,8 @@
             else ('Token ' ~ _osac_netbox_existing_token)
           }}
 
-    # Transport failures (status -1) must keep retrying; only a real HTTP
-    # response ends the loop. On retry exhaustion the Secret is left untouched.
-    # follow_redirects: none — do not forward Authorization across redirects
-    # (an HTTPS→HTTP hop would otherwise leak the token).
+    # Retry until a real HTTP status (>= 100); leave the Secret on exhaustion.
+    # follow_redirects: none avoids forwarding Authorization across redirects.
     - name: Probe NetBox API with existing token
       ansible.builtin.uri:
         url: "{{ _osac_netbox_api_base }}/api/"
@@ -280,7 +261,6 @@
               Enclave NetBox first, or supply a BYO token Secret /
               osacNetboxTokenValue.
 
-    # follow_redirects: none — do not send superuser credentials across redirects.
     - name: Call NetBox tokens provision API
       ansible.builtin.uri:
         url: "{{ _osac_netbox_api_base }}/api/users/tokens/provision/"
@@ -318,8 +298,6 @@
               app.kubernetes.io/component: netbox-api-token
               app.kubernetes.io/managed-by: enclave
           type: Opaque
-          # Pass a YAML mapping — quoting "{{ dict }}" (or folding with >-)
-          # stringifies the dict and kubernetes.core.k8s rejects / mis-stores it.
           stringData:
             "{{ _osac_netbox_token_secret_key }}": "{{ _osac_netbox_provisioned_token }}"
 

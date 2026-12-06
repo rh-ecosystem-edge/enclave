@@ -165,4 +165,4 @@
 #   ...
 #   -----END CERTIFICATE-----
 # osacNetboxCaSecret: "osac-netbox-ca"             # chart default name (key ca.crt)
-# osacNetboxAllowInsecureHTTP: false               # allow http:// for Enclave pre-Helm probes
+# osacNetboxAllowInsecureHTTP: false               # allow http:// (bmf.netbox.allowInsecureHTTP)

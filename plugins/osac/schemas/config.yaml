@@ -309,10 +309,8 @@ properties:
   osacNetboxAllowInsecureHTTP:
     type: boolean
     description: >-
-      Allow NetBox endpoint URLs that use HTTP for Enclave config validation
-      and pre-Helm token probes (default false). Not passed to the pinned
-      OSAC chart values until bmf.netbox.clientAllowInsecureHTTP is in that
-      chart schema.
+      Allow NetBox endpoint URLs that use HTTP (maps to
+      bmf.netbox.allowInsecureHTTP; default false)
 required:
   - osacAapLicenseFile
 allOf:
@@ -362,9 +360,7 @@ allOf:
           const: false
         osacMetal3Enabled:
           const: false
-  # Reject cleartext NetBox URLs unless the deployer explicitly allows HTTP.
-  # Enforces the same pre-Helm gate as netbox_api_token.yaml so credentials
-  # are not sent over HTTP by default. Scheme match is case-insensitive.
+  # Require https:// unless osacNetboxAllowInsecureHTTP is true (case-insensitive).
   - if:
       required:
         - osacNetboxEnabled

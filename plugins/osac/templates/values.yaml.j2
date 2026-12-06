@@ -294,9 +294,7 @@ bmf:
     caCert: |
 {{ osacNetboxCaCert | indent(6, first=true) }}
 {% endif %}
-{# osacNetboxAllowInsecureHTTP gates Enclave config + pre-Helm probes only.
-   Do not emit bmf.netbox.clientAllowInsecureHTTP until the pinned OSAC chart
-   schema (currently 0.4.0-rc.5) allows that property. #}
+    allowInsecureHTTP: {{ osacNetboxAllowInsecureHTTP | default(false) | lower }}
 {% endif %}
 
 validation:
