@@ -34,7 +34,7 @@ if [[ ! -e "${container_policy_path}" && ! -L "${container_policy_path}" ]]; the
         echo "Error: ${vendor_container_policy_path} is missing; cannot configure Podman policy." >&2
         exit 1
     fi
-    install -d -m 0755 /etc/containers
+    [[ -d /etc/containers ]] || install -d -m 0755 /etc/containers
     ln -s "${vendor_container_policy_path}" "${container_policy_path}"
 fi
 
