@@ -13,6 +13,9 @@
   vars:
     k8s_retries: 30
     k8s_delay: 10
+    upgrade_reconcile_environment:
+      PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+      KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
   tasks:
     - name: Load configuration
       ansible.builtin.include_tasks:
@@ -48,6 +51,7 @@
       ansible.builtin.command:
         argv: "{{ mgmt_cluster_upgrade_argv }}"
         chdir: "{{ (playbook_dir + '/..') | realpath }}"
+      environment: "{{ upgrade_reconcile_environment }}"
       register: r_mgmt_cluster_upgrade
       when: upgrade_mgmt_cluster | default(true) | bool
 
@@ -67,6 +71,7 @@
     - name: Upgrade foundation plugin operator versions
       ansible.builtin.command:
         argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
+      environment: "{{ upgrade_reconcile_environment }}"
       register: r_plugin_operator_versions_upgrade
       changed_when: "'[UPDATE]' in r_plugin_operator_versions_upgrade.stderr"
       when:
@@ -87,6 +92,7 @@
           - reconcile
           - operator-versions
           - --use-defaults
+      environment: "{{ upgrade_reconcile_environment }}"
       register: r_operator_versions_upgrade
       when: upgrade_operators | default(true) | bool
 
@@ -106,6 +112,7 @@
     - name: Upgrade addon plugin operator versions
       ansible.builtin.command:
         argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
+      environment: "{{ upgrade_reconcile_environment }}"
       register: r_addon_plugin_operator_versions_upgrade
       changed_when: "'[UPDATE]' in r_addon_plugin_operator_versions_upgrade.stderr"
       when:
