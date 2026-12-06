@@ -52,13 +52,21 @@
       ansible.builtin.include_tasks:
         file: pull_quay_postgres_image.yaml
 
+    - name: Template the quay-postgres systemd user unit
+      ansible.builtin.template:
+        src: ../../templates/quay-postgres.service.j2
+        dest: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-postgres.service"
+        mode: "0600"
+      register: r_quay_pg_unit
+
     - name: Ensure quay-postgres is enabled and running when already migrated
       when: r_pg_marker.stat.exists
       ansible.builtin.systemd_service:
         name: quay-postgres.service
         scope: user
-        state: started
+        state: "{{ 'restarted' if r_quay_pg_unit.changed else 'started' }}"
         enabled: true
+        daemon_reload: true
 
     - name: Perform SQLite to PostgreSQL migration
       when: not r_pg_marker.stat.exists
@@ -112,12 +120,6 @@
             state: present
             force: true
           no_log: true
-
-        - name: Template the quay-postgres systemd user unit
-          ansible.builtin.template:
-            src: ../../templates/quay-postgres.service.j2
-            dest: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-postgres.service"
-            mode: "0600"
 
         - name: Start the quay-postgres service
           ansible.builtin.systemd_service:

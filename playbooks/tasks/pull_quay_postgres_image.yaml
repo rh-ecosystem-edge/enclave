@@ -2,7 +2,20 @@
 # registry.redhat.io/rhel9/postgresql-16:9.7 has no Sigstore signature accepted
 # by the RHEL 10 default policy. Keep this exception limited to that image and
 # this Skopeo invocation; the system policy remains unchanged.
-- name: Pull PostgreSQL image with a scoped trust policy
+- name: Pull a custom PostgreSQL image using the host trust policy
+  when: quayPgImage != 'registry.redhat.io/rhel9/postgresql-16:9.7'
+  ansible.builtin.command:
+    argv:
+      - skopeo
+      - copy
+      - --authfile
+      - "{{ pullSecretPath }}"
+      - "docker://{{ quayPgImage }}"
+      - "containers-storage:{{ quayPgImage }}"
+  changed_when: true
+
+- name: Pull the default PostgreSQL image with a scoped trust policy
+  when: quayPgImage == 'registry.redhat.io/rhel9/postgresql-16:9.7'
   block:
     - name: Create a temporary PostgreSQL image policy file
       ansible.builtin.tempfile:
