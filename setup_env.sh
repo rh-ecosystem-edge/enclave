@@ -24,6 +24,20 @@ dnf install -y \
     unzip \
     vim
 
+# RHEL 10's containers-common package ships its default policy under /usr/share,
+# while Podman looks for the system policy under /etc/containers. Link the
+# vendor policy into the expected path only when no administrator policy exists.
+container_policy_path=/etc/containers/policy.json
+vendor_container_policy_path=/usr/share/containers/policy.json
+if [[ ! -e "${container_policy_path}" && ! -L "${container_policy_path}" ]]; then
+    if [[ ! -f "${vendor_container_policy_path}" ]]; then
+        echo "Error: ${vendor_container_policy_path} is missing; cannot configure Podman policy." >&2
+        exit 1
+    fi
+    install -d -m 0755 /etc/containers
+    ln -s "${vendor_container_policy_path}" "${container_policy_path}"
+fi
+
 # Install AWS CLI v2 from official installer
 AWS_CLI_VERSION=2.43.2
 AWSCLI_TMP=$(mktemp -d)
