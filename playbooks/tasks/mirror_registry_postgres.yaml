@@ -36,6 +36,22 @@
         path: "{{ _pg_marker }}"
       register: r_pg_marker
 
+    - name: Check if the PostgreSQL image exists locally
+      ansible.builtin.command:
+        argv:
+          - podman
+          - image
+          - exists
+          - "{{ quayPgImage }}"
+      register: r_pg_image
+      changed_when: false
+      failed_when: r_pg_image.rc not in [0, 1]
+
+    - name: Ensure the PostgreSQL image is available
+      when: not r_pg_marker.stat.exists or r_pg_image.rc == 1
+      ansible.builtin.include_tasks:
+        file: pull_quay_postgres_image.yaml
+
     - name: Ensure quay-postgres is enabled and running when already migrated
       when: r_pg_marker.stat.exists
       ansible.builtin.systemd_service:
@@ -96,11 +112,6 @@
             state: present
             force: true
           no_log: true
-
-        - name: Pull the PostgreSQL image
-          ansible.builtin.command: podman pull --authfile {{ pullSecretPath }} {{ quayPgImage }}
-          register: r_pg_pull
-          changed_when: "'Writing manifest' in r_pg_pull.stdout"
 
         - name: Template the quay-postgres systemd user unit
           ansible.builtin.template:
