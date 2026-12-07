@@ -267,7 +267,10 @@ properties:
   osacNetboxUrl:
     type: string
     minLength: 1
-    description: "NetBox API endpoint URL"
+    description: >-
+      NetBox API endpoint URL (maps to bmf.netbox.url). Must use https://
+      (scheme match is case-insensitive) unless osacNetboxAllowInsecureHTTP
+      is true.
   osacNetboxBmhNamespace:
     type: string
     minLength: 1
@@ -286,8 +289,11 @@ properties:
     type: string
     minLength: 1
     description: >-
-      Optional plaintext NetBox API token. When the named Secret is missing,
-      the OSAC chart creates it from this value
+      Optional plaintext NetBox API token (maps to bmf.netbox.tokenValue).
+      When set, this plugin skips API token generation and the BMF chart
+      (in OSAC's chart) creates the Secret on missing (create-on-missing).
+      When NetBox is Enclave-managed prefer OSAC-owned generation path and omit
+      this field.
   osacNetboxCaCert:
     type: string
     minLength: 1
@@ -295,10 +301,16 @@ properties:
   osacNetboxCaSecret:
     type: string
     minLength: 1
-    description: "Optional Secret name for the NetBox CA certificate (default: osac-netbox-ca)"
+    description: >-
+      Optional Secret name for the NetBox CA certificate
+      (maps to bmf.secrets.netboxCA; chart default osac-netbox-ca;
+      Secret data key ca.crt). Used for pre-Helm probes when
+      osacNetboxCaCert is unset.
   osacNetboxAllowInsecureHTTP:
     type: boolean
-    description: "Allow NetBox endpoint URLs that use HTTP (default: false)"
+    description: >-
+      Allow NetBox endpoint URLs that use HTTP (maps to
+      bmf.netbox.allowInsecureHTTP; default false)
 required:
   - osacAapLicenseFile
 allOf:
@@ -348,6 +360,20 @@ allOf:
           const: false
         osacMetal3Enabled:
           const: false
+  # Require https:// unless osacNetboxAllowInsecureHTTP is true (case-insensitive).
+  - if:
+      required:
+        - osacNetboxEnabled
+      properties:
+        osacNetboxEnabled:
+          const: true
+        osacNetboxAllowInsecureHTTP:
+          not:
+            const: true
+    then:
+      properties:
+        osacNetboxUrl:
+          pattern: "^[Hh][Tt][Tt][Pp][Ss]://"
   # A bare-metal inventory backend (BCM, Metal3, or NetBox) requires bmaas in
   # osacProfilesList. This is an enclave-level constraint on enclave config vars
   # only (no coupling to the upstream chart schema, which enforces neither):

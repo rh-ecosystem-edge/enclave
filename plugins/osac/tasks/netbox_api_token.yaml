@@ -1,0 +1,310 @@
+---
+# Ensure the BMF NetBox API token Secret exists before OSAC Helm apply.
+#
+# Skip generation when osacNetboxTokenValue is set (chart create-on-missing) or
+# the named Secret already authenticates (HTTP 200). Otherwise provision via
+# POST /api/users/tokens/provision/ when NetBox and netbox-superuser are available.
+
+- name: Set NetBox API token Secret identity facts
+  ansible.builtin.set_fact:
+    _osac_netbox_token_secret_name: "{{ osacNetboxTokenSecret | default('osac-netbox-token') }}"
+    _osac_netbox_token_secret_key: "{{ osacNetboxTokenSecretKey | default('token') }}"
+    _osac_netbox_api_base: "{{ osacNetboxUrl | regex_replace('/$', '') }}"
+    _osac_netbox_token_skip_generate: false
+    _osac_netbox_token_need_generate: false
+
+# Scheme match is case-insensitive so HTTP:// cannot bypass the gate.
+- name: Reject insecure NetBox URL unless allowInsecureHTTP is true
+  when:
+    - (_osac_netbox_api_base | lower) is match('^http://')
+    - not (osacNetboxAllowInsecureHTTP | default(false) | bool)
+  ansible.builtin.fail:
+    msg: >-
+      osacNetboxUrl uses HTTP but osacNetboxAllowInsecureHTTP is false.
+      Use HTTPS, or set osacNetboxAllowInsecureHTTP: true to allow cleartext.
+
+# Load CA for ansible.builtin.uri probes (ca_path). Inline osacNetboxCaCert
+# wins; otherwise read ca.crt from osacNetboxCaSecret in the osac namespace.
+- name: Prepare NetBox custom CA for TLS validation
+  when: >-
+    (osacNetboxCaCert is defined and (osacNetboxCaCert | length > 0))
+    or (osacNetboxCaSecret is defined and (osacNetboxCaSecret | length > 0))
+  block:
+    - name: Resolve NetBox CA PEM from inline cert
+      when:
+        - osacNetboxCaCert is defined
+        - osacNetboxCaCert | length > 0
+      ansible.builtin.set_fact:
+        _osac_netbox_ca_pem: "{{ osacNetboxCaCert }}"
+
+    - name: Look up NetBox CA Secret when inline cert is absent
+      when:
+        - _osac_netbox_ca_pem is not defined
+        - osacNetboxCaSecret is defined
+        - osacNetboxCaSecret | length > 0
+      no_log: true
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ osacNetboxCaSecret }}"
+        namespace: osac
+      register: __r_osac_netbox_ca_secret
+
+    - name: Fail when NetBox CA Secret is missing for pre-Helm TLS
+      when:
+        - _osac_netbox_ca_pem is not defined
+        - >-
+          (__r_osac_netbox_ca_secret.resources | default([]) | length == 0)
+          or (
+            (__r_osac_netbox_ca_secret.resources | length > 0)
+            and (__r_osac_netbox_ca_secret.resources[0].data['ca.crt']
+                 is not defined)
+          )
+      ansible.builtin.fail:
+        msg: >-
+          osacNetboxCaSecret '{{ osacNetboxCaSecret }}' is set but Secret
+          'osac/{{ osacNetboxCaSecret }}' with key 'ca.crt' was not found.
+          Create that Secret before deploy, or set osacNetboxCaCert so
+          pre-Helm NetBox probes can trust the CA.
+
+    - name: Decode NetBox CA PEM from Secret
+      when: _osac_netbox_ca_pem is not defined
+      no_log: true
+      ansible.builtin.set_fact:
+        _osac_netbox_ca_pem: >-
+          {{ __r_osac_netbox_ca_secret.resources[0].data['ca.crt'] | b64decode }}
+
+    - name: Create temp file for NetBox CA certificate
+      ansible.builtin.tempfile:
+        state: file
+        suffix: -osac-netbox-ca.pem
+      register: __r_osac_netbox_ca_file
+
+    - name: Write NetBox CA certificate to temp file
+      no_log: true
+      ansible.builtin.copy:
+        content: "{{ _osac_netbox_ca_pem }}"
+        dest: "{{ __r_osac_netbox_ca_file.path }}"
+        mode: "0600"
+
+    - name: Set NetBox CA path fact
+      ansible.builtin.set_fact:
+        _osac_netbox_ca_path: "{{ __r_osac_netbox_ca_file.path }}"
+
+- name: Skip NetBox token generation when tokenValue is provided
+  when:
+    - osacNetboxTokenValue is defined
+    - osacNetboxTokenValue | length > 0
+  ansible.builtin.set_fact:
+    _osac_netbox_token_skip_generate: true
+
+- name: Log skip for chart create-on-missing path
+  when: _osac_netbox_token_skip_generate | bool
+  ansible.builtin.debug:
+    msg: >-
+      osacNetboxTokenValue is set; skipping API token generation. The BMF chart
+      will create Secret '{{ _osac_netbox_token_secret_name }}' if it is missing.
+
+- name: Look up existing NetBox API token Secret
+  when: not (_osac_netbox_token_skip_generate | bool)
+  no_log: true
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: "{{ _osac_netbox_token_secret_name }}"
+    namespace: osac
+  register: __r_osac_netbox_token_secret
+
+- name: Validate existing NetBox API token when present
+  when:
+    - not (_osac_netbox_token_skip_generate | bool)
+    - __r_osac_netbox_token_secret.resources | length > 0
+    - __r_osac_netbox_token_secret.resources[0].data[_osac_netbox_token_secret_key] is defined
+  no_log: true
+  block:
+    - name: Decode existing NetBox API token
+      ansible.builtin.set_fact:
+        _osac_netbox_existing_token: >-
+          {{ __r_osac_netbox_token_secret.resources[0].data[_osac_netbox_token_secret_key]
+             | b64decode }}
+
+    # v2 tokens (nbt_*) use Bearer; v1 tokens use Token.
+    - name: Select NetBox Authorization scheme from token format
+      ansible.builtin.set_fact:
+        _osac_netbox_auth_header: >-
+          {{
+            ('Bearer ' ~ _osac_netbox_existing_token)
+            if (_osac_netbox_existing_token is match('^nbt_'))
+            else ('Token ' ~ _osac_netbox_existing_token)
+          }}
+
+    # Retry until a real HTTP status (>= 100); leave the Secret on exhaustion.
+    # follow_redirects: none avoids forwarding Authorization across redirects.
+    - name: Probe NetBox API with existing token
+      ansible.builtin.uri:
+        url: "{{ _osac_netbox_api_base }}/api/"
+        method: GET
+        headers:
+          Authorization: "{{ _osac_netbox_auth_header }}"
+        validate_certs: true
+        ca_path: "{{ _osac_netbox_ca_path | default(omit) }}"
+        follow_redirects: none
+        status_code: [200, 401, 403]
+      register: __r_osac_netbox_token_probe
+      failed_when: >-
+        __r_osac_netbox_token_probe.status is not defined
+        or (__r_osac_netbox_token_probe.status | int) < 100
+      retries: 10
+      delay: 5
+      until: >-
+        __r_osac_netbox_token_probe.status is defined
+        and (__r_osac_netbox_token_probe.status | int) >= 100
+
+    - name: Skip generation when existing token authenticates
+      when: __r_osac_netbox_token_probe.status | int == 200
+      ansible.builtin.set_fact:
+        _osac_netbox_token_skip_generate: true
+
+    - name: Mark re-generation when existing token is rejected
+      when: __r_osac_netbox_token_probe.status | int in [401, 403]
+      ansible.builtin.set_fact:
+        _osac_netbox_token_need_generate: true
+
+    - name: Fail when existing token cannot be validated
+      when:
+        - __r_osac_netbox_token_probe.status | int != 200
+        - __r_osac_netbox_token_probe.status | int not in [401, 403]
+      no_log: false
+      ansible.builtin.fail:
+        msg: >-
+          Cannot validate stored NetBox API token in Secret
+          'osac/{{ _osac_netbox_token_secret_name }}' (HTTP
+          {{ __r_osac_netbox_token_probe.status }}). Keeping the Secret; retry
+          when NetBox is reachable.
+
+- name: Mark generation when token Secret is missing
+  when:
+    - not (_osac_netbox_token_skip_generate | bool)
+    - not (_osac_netbox_token_need_generate | bool)
+    - __r_osac_netbox_token_secret is defined
+    - (__r_osac_netbox_token_secret.resources | length == 0)
+      or (__r_osac_netbox_token_secret.resources[0].data[_osac_netbox_token_secret_key]
+          is not defined)
+  ansible.builtin.set_fact:
+    _osac_netbox_token_need_generate: true
+
+- name: Log skip when existing NetBox API token is valid
+  when:
+    - _osac_netbox_token_skip_generate | bool
+    - not (
+        osacNetboxTokenValue is defined
+        and (osacNetboxTokenValue | length > 0)
+      )
+  ansible.builtin.debug:
+    msg: >-
+      Secret 'osac/{{ _osac_netbox_token_secret_name }}' already authenticates
+      against NetBox — skipping token generation.
+
+- name: Generate NetBox API token and write Secret
+  when:
+    - not (_osac_netbox_token_skip_generate | bool)
+    - _osac_netbox_token_need_generate | bool
+  no_log: true
+  block:
+    - name: Read NetBox superuser Secret (Preconditions)
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: netbox-superuser
+        namespace: netbox
+      register: __r_osac_netbox_superuser
+      failed_when: false
+
+    - name: Fail when NetBox superuser Secret is missing
+      when: __r_osac_netbox_superuser.resources | default([]) | length == 0
+      no_log: false
+      ansible.builtin.fail:
+        msg: >-
+          NetBox API token generation is required (osacNetboxEnabled, no
+          osacNetboxTokenValue, Secret missing or rejected) but Preconditions
+          are not met: Secret 'netbox/netbox-superuser' was not found. Deploy
+          Enclave NetBox first, or supply a BYO token Secret /
+          osacNetboxTokenValue.
+
+    - name: Extract NetBox superuser credentials
+      ansible.builtin.set_fact:
+        _osac_netbox_superuser_name: >-
+          {{ __r_osac_netbox_superuser.resources[0].data.username | b64decode }}
+        _osac_netbox_superuser_password: >-
+          {{ __r_osac_netbox_superuser.resources[0].data.password | b64decode }}
+
+    - name: Wait for NetBox login endpoint (Preconditions)
+      block:
+        - name: Probe NetBox login endpoint
+          ansible.builtin.uri:
+            url: "{{ _osac_netbox_api_base }}/login/"
+            method: GET
+            validate_certs: true
+            ca_path: "{{ _osac_netbox_ca_path | default(omit) }}"
+            status_code: [200, 302]
+          register: __r_osac_netbox_login
+          retries: 60
+          delay: 5
+          until: __r_osac_netbox_login is success
+      rescue:
+        - name: Fail when NetBox API is unreachable
+          no_log: false
+          ansible.builtin.fail:
+            msg: >-
+              NetBox API token generation is required but Preconditions are not
+              met: the configured NetBox URL did not become reachable. Deploy
+              Enclave NetBox first, or supply a BYO token Secret /
+              osacNetboxTokenValue.
+
+    - name: Call NetBox tokens provision API
+      ansible.builtin.uri:
+        url: "{{ _osac_netbox_api_base }}/api/users/tokens/provision/"
+        method: POST
+        body_format: json
+        body:
+          username: "{{ _osac_netbox_superuser_name }}"
+          password: "{{ _osac_netbox_superuser_password }}"
+        validate_certs: true
+        ca_path: "{{ _osac_netbox_ca_path | default(omit) }}"
+        follow_redirects: none
+        status_code: [200, 201]
+      register: __r_osac_netbox_token_provision
+      retries: 10
+      delay: 5
+      until: __r_osac_netbox_token_provision is success
+
+    - name: Build NetBox v2 API token string
+      ansible.builtin.set_fact:
+        _osac_netbox_provisioned_token: >-
+          nbt_{{ __r_osac_netbox_token_provision.json.key }}.{{
+          __r_osac_netbox_token_provision.json.token }}
+
+    - name: Write NetBox API token Secret for BMF
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ _osac_netbox_token_secret_name }}"
+            namespace: osac
+            labels:
+              app.kubernetes.io/name: osac
+              app.kubernetes.io/component: netbox-api-token
+              app.kubernetes.io/managed-by: enclave
+          type: Opaque
+          stringData:
+            "{{ _osac_netbox_token_secret_key }}": "{{ _osac_netbox_provisioned_token }}"
+
+    - name: Log NetBox API token Secret written
+      no_log: false
+      ansible.builtin.debug:
+        msg: >-
+          Wrote NetBox API token Secret
+          'osac/{{ _osac_netbox_token_secret_name }}' (key
+          '{{ _osac_netbox_token_secret_key }}') via provision API.
