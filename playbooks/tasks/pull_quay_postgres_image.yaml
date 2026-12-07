@@ -1,19 +1,21 @@
 ---
-# registry.redhat.io/rhel9/postgresql-16:9.7 has no Sigstore signature accepted
-# by the RHEL 10 default policy. Keep this exception limited to that image and
-# this Skopeo invocation; the system policy remains unchanged.
-- name: Pull a custom PostgreSQL image using the host trust policy
+# Keep custom image references on Podman so its configured short-name aliases
+# and host trust policy continue to apply.
+- name: Pull a custom PostgreSQL image using Podman
   when: quayPgImage != 'registry.redhat.io/rhel9/postgresql-16:9.7'
   ansible.builtin.command:
     argv:
-      - skopeo
-      - copy
+      - podman
+      - pull
       - --authfile
       - "{{ pullSecretPath }}"
-      - "docker://{{ quayPgImage }}"
-      - "containers-storage:{{ quayPgImage }}"
-  changed_when: true
+      - "{{ quayPgImage }}"
+  register: r_custom_pg_pull
+  changed_when: "'Writing manifest' in r_custom_pg_pull.stdout"
 
+# registry.redhat.io/rhel9/postgresql-16:9.7 has no Sigstore signature accepted
+# by the RHEL 10 default policy. Keep this exception limited to that image and
+# this Skopeo invocation; the system policy remains unchanged.
 - name: Pull the default PostgreSQL image with a scoped trust policy
   when: quayPgImage == 'registry.redhat.io/rhel9/postgresql-16:9.7'
   block:
