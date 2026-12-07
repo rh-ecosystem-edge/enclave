@@ -82,31 +82,38 @@
   changed_when: true
 
 # --- Values ---
-
-- name: "Helm | Render values template"
-  ansible.builtin.template:
-    src: "{{ plugin_dir }}/{{ helm_chart.valuesTemplate }}"
-    dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ helm_chart.release }}.yaml"
-    mode: "0600"  # may hold credentials
-  diff: false
-  when: helm_chart.valuesTemplate is defined
+# When both are set: valuesFile first, then valuesTemplate (later -f wins).
 
 - name: "Helm | Copy static values file"
   ansible.builtin.copy:
     src: "{{ plugin_dir }}/{{ helm_chart.valuesFile }}"
-    dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ helm_chart.release }}.yaml"
+    dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ helm_chart.release }}-file.yaml"
     mode: "0600"
   diff: false
-  when:
-    - helm_chart.valuesFile is defined
-    - helm_chart.valuesTemplate is not defined
+  when: helm_chart.valuesFile is defined
+
+- name: "Helm | Render values template"
+  ansible.builtin.template:
+    src: "{{ plugin_dir }}/{{ helm_chart.valuesTemplate }}"
+    dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ helm_chart.release }}-template.yaml"
+    mode: "0600"  # may hold credentials
+  diff: false
+  when: helm_chart.valuesTemplate is defined
 
 - name: "Helm | Build values arg"
   ansible.builtin.set_fact:
     _helm_values_arg: >-
-      {{ '-f ' ~ workingDir ~ '/helm-values-' ~ plugin_name ~ '-' ~ helm_chart.release ~ '.yaml'
-         if (helm_chart.valuesTemplate is defined or helm_chart.valuesFile is defined)
-         else '' }}
+      {{
+        (
+          ('-f ' ~ workingDir ~ '/helm-values-' ~ plugin_name ~ '-' ~ helm_chart.release ~ '-file.yaml')
+          if helm_chart.valuesFile is defined else ''
+        )
+        ~ (' ' if (helm_chart.valuesFile is defined and helm_chart.valuesTemplate is defined) else '')
+        ~ (
+          ('-f ' ~ workingDir ~ '/helm-values-' ~ plugin_name ~ '-' ~ helm_chart.release ~ '-template.yaml')
+          if helm_chart.valuesTemplate is defined else ''
+        )
+      }}
 
 # --- Install ---
 

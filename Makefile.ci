@@ -19,7 +19,7 @@ include Makefile
 
 .PHONY: validate validate-shell validate-yaml validate-json-schema validate-ansible \
         validate-tags validate-templates validate-mirror validate-makefile validate-plugins \
-        validate-migrations validate-python validate-osac-values \
+        validate-migrations validate-python validate-osac-values validate-netbox-values \
         build-ci-image push-ci-image test-ci-image build-push-ci-image \
         deploy-cluster-setup deploy-cluster-validate deploy-cluster-acquire-hardware \
         deploy-cluster-write-migration-tasks deploy-cluster-plugins deploy-sno \
@@ -56,6 +56,7 @@ help:
 	@echo "  make -f Makefile.ci validate-plugins      - Validate plugin directory structure"
 	@echo "  make -f Makefile.ci validate-migrations   - Validate migration file timestamps and immutability"
 	@echo "  make -f Makefile.ci validate-osac-values  - Validate OSAC values overlay against pinned chart schema"
+	@echo "  make -f Makefile.ci validate-netbox-values - Validate NetBox values overlay against pinned chart schema"
 	@echo ""
 	@echo "CI Image targets:"
 	@echo "  make -f Makefile.ci build-ci-image        - Build CI container image locally"
@@ -286,6 +287,9 @@ validate-python:
 
 validate-osac-values:
 	@./ci/verification/validate.sh osac-values
+
+validate-netbox-values:
+	@./ci/verification/validate.sh netbox-values
 
 # --- CI Image targets ---
 

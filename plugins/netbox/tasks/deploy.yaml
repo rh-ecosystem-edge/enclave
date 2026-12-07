@@ -1,0 +1,29 @@
+---
+- name: Apply OpenShift Route for NetBox
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', plugin_dir ~ '/templates/route.yaml.j2') | from_yaml }}"
+  register: __r_netbox_route
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_netbox_route is success
+  when: netboxCreateRoute | default(true) | bool
+
+- name: Wait for NetBox deployment to be available
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: netbox
+    namespace: "{{ netboxNamespace }}"
+  register: __r_netbox_deploy
+  retries: 60
+  delay: 15
+  until:
+    - __r_netbox_deploy.resources | length > 0
+    - __r_netbox_deploy.resources[0].status.availableReplicas | default(0) | int > 0
+
+- name: Debug NetBox readiness
+  ansible.builtin.debug:
+    msg: >-
+      NetBox deployment 'netbox' is available in namespace
+      '{{ netboxNamespace }}'.

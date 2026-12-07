@@ -1,0 +1,31 @@
+---
+netboxNamespace: netbox
+netboxCreateRoute: true
+
+# Override via config/plugins/netbox.yaml (replaces this whole mapping).
+netboxChartValues:
+  superuser:
+    name: admin
+    email: admin@example.com
+  postgresql:
+    enabled: true
+  valkey:
+    enabled: true
+  persistence:
+    enabled: true
+    size: 5Gi
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+    requests:
+      cpu: 100m
+      memory: 512Mi
+  worker:
+    resources:
+      limits:
+        cpu: 500m
+        memory: 1Gi
+      requests:
+        cpu: 50m
+        memory: 256Mi

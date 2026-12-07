@@ -1,0 +1,6 @@
+---
+netboxNamespace: netbox
+netboxCreateRoute: true
+netboxChartValues:
+  postgresql:
+    enabled: true

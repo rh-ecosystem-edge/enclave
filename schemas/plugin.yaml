@@ -158,8 +158,6 @@ definitions:
   helm_chart:
     type: object
     additionalProperties: false
-    not:
-      required: [valuesTemplate, valuesFile]
     if:
       required: [repo]
     then:
@@ -196,10 +194,16 @@ definitions:
         description: Kubernetes namespace for the release.
       valuesTemplate:
         type: string
-        description: Path to Jinja2 values template relative to plugin directory.
+        description: >-
+          Path to Jinja2 values template relative to plugin directory.
+          When both valuesFile and valuesTemplate are set, Helm receives
+          valuesFile first, then this template (later -f wins on conflicts).
       valuesFile:
         type: string
-        description: Path to static values file relative to plugin directory.
+        description: >-
+          Path to static values file relative to plugin directory.
+          When both valuesFile and valuesTemplate are set, this file is
+          applied first, then the template.
       createNamespace:
         type: boolean
         description: "Pass --create-namespace. Default: true."
