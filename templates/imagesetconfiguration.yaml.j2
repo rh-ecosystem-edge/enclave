@@ -57,13 +57,11 @@ mirror:
 {% endfor %}
 
   additionalImages:
-    - name: registry.redhat.io/ubi8/ubi:latest
-    - name: quay.io/argoproj/argocd:v2.2.2
-    - name: registry.connect.redhat.com/hashicorp/vault-csi-provider:1.6.0-ubi
-    - name: registry.connect.redhat.com/hashicorp/vault-enterprise:1.20.4-ent-ubi
-    - name: registry.connect.redhat.com/hashicorp/vault-k8s:1.7.0-ubi
-    - name: registry.connect.redhat.com/hashicorp/vault:1.20.4-ubi
+{% for image in core_additional_images %}
+    - name: {{ image }}
+{% endfor %}
 
   blockedImages:
-    - name: registry.redhat.io/quay/quay-builder-qemu-rhcos-rhel8
-    - name: registry.redhat.io/quay/quay-builder-rhel8
+{% for image in core_blocked_images %}
+    - name: {{ image }}
+{% endfor %}

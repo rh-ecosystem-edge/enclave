@@ -1,0 +1,8 @@
+---
+# Record the mirror mode for installations that predate the mirror mode file, so every flow can
+# require it from now on.
+- name: Record the mirror mode
+  ansible.builtin.include_tasks:
+    file: ../mirror_mode.yaml
+  vars:
+    mirror_mode_action: backfill

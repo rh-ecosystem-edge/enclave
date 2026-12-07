@@ -1,0 +1,108 @@
+---
+# Phase 02 in external registry mode: validate the external registry for the configuration,
+# materialize the cluster resources from the selected unit metadata, and point the Landing Zone
+# at the external registry (CA trust and fail-closed redirection). Nothing is written to the
+# external registry.
+
+- name: Prepare access to the external registry
+  ansible.builtin.include_tasks:
+    file: external_registry_prepare.yaml
+
+- name: Render the mirroring units
+  ansible.builtin.include_tasks:
+    file: external_registry_render.yaml
+
+- name: Validate the external registry
+  ansible.builtin.include_tasks:
+    file: external_registry_validate.yaml
+
+- name: Materialize cluster resources
+  ansible.builtin.include_tasks:
+    file: materialize_cluster_resources.yaml
+
+- name: Collect the release digests of the selected OCP units
+  ansible.builtin.set_fact:
+    _external_registry_releases: >-
+      {{ _external_registry_releases | default({}) | combine({_meta.release.version: _meta.release.digest}) }}
+  vars:
+    _meta: "{{ lookup('ansible.builtin.file', item.directory ~ '/meta.json') | from_json }}"
+  loop: "{{ external_registry_selected | selectattr('unit', 'match', '^ocp-') | list }}"
+  loop_control:
+    label: "{{ item.unit }}"
+
+- name: Record the release digests of the selected OCP units
+  ansible.builtin.copy:
+    content: "{{ _external_registry_releases | default({}) | to_nice_json }}"
+    dest: "{{ external_registry_dir }}/releases.json"
+    mode: "0644"
+
+- name: Set the release digests
+  ansible.builtin.set_fact:
+    external_registry_releases: "{{ _external_registry_releases | default({}) }}"
+
+- name: Fail if a user-level registries.conf exists
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.config/containers/registries.conf"
+  register: r_user_registries_conf
+  failed_when: r_user_registries_conf.stat.exists
+
+# Root and rootless podman read the system drop-in, unless a user-level registries.conf
+# exists, which makes rootless podman ignore system drop-ins and silently pull upstream.
+- name: Find the materialized mirror sets
+  ansible.builtin.find:
+    paths: "{{ cluster_resources_dir }}"
+    patterns:
+      - "idms-oc-mirror*.yaml"
+      - "itms-oc-mirror*.yaml"
+  register: r_materialized_mirror_sets
+
+- name: Render the Landing Zone redirection
+  ansible.builtin.command:
+    argv: >-
+      {{ ['enclave', 'tools', 'mirror-registries-conf', '--output', external_registry_dir ~ '/registries.conf']
+         + (r_materialized_mirror_sets.files | map(attribute='path') | sort
+            | map('regex_replace', '^', '--mirror-set=') | list) }}
+  changed_when: false
+
+- name: Trust the external registry and redirect the Landing Zone to it
+  become: true
+  block:
+    - name: Create the containers certificate directory for the external registry
+      ansible.builtin.file:
+        path: "/etc/containers/certs.d/{{ external_registry_host }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install the external registry CA for containers
+      ansible.builtin.copy:
+        src: "{{ mirror_ca_path }}"
+        dest: "/etc/containers/certs.d/{{ external_registry_host }}/ca.crt"
+        mode: "0644"
+
+    - name: Install the external registry CA in the system trust (used by oc)
+      ansible.builtin.copy:
+        src: "{{ mirror_ca_path }}"
+        dest: /etc/pki/ca-trust/source/anchors/enclave-external-registry.crt
+        mode: "0644"
+
+    # Compares the anchor with the extracted bundle rather than whether the anchor changed, so an
+    # update interrupted on a previous run is retried.
+    - name: Update the system trust if the extracted bundle predates the external registry CA
+      ansible.builtin.shell: |
+        if [ /etc/pki/ca-trust/source/anchors/enclave-external-registry.crt \
+             -nt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem ]; then
+          update-ca-trust && echo updated
+        fi
+      register: r_update_ca_trust
+      changed_when: "'updated' in r_update_ca_trust.stdout"
+
+    - name: Install the Landing Zone redirection drop-in
+      ansible.builtin.copy:
+        src: "{{ external_registry_dir }}/registries.conf"
+        dest: /etc/containers/registries.conf.d/enclave-external-registry.conf
+        mode: "0644"
+
+- name: Apply cluster resources
+  ansible.builtin.include_tasks:
+    file: mirror_registry_cluster_resources.yaml
+  when: not (fresh | default(true) | bool)

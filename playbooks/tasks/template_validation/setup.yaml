@@ -57,4 +57,6 @@
     pullSecretPath: "{{ temp_dir.path }}/pull-secret.json"
     sshPubPath: "{{ temp_dir.path }}/ssh-pub-key"
     quayCAPath: "{{ temp_dir.path }}/rootCA.pem"
+    mirror_ca_path: "{{ temp_dir.path }}/rootCA.pem"
+    mirror_endpoint: "{{ quayHostname }}:8443"
     workingDir: "{{ temp_dir.path }}"

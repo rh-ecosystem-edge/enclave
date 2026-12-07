@@ -15,6 +15,10 @@
     path: "{{ lookup('env','HOME') }}/.config/containers/registries.conf"
     state: absent
 
+- name: Copy the OCP units from the external registry to Quay Enterprise
+  when: mirror_mode == 'external'
+  ansible.builtin.include_tasks: quay_external_registry_release.yaml
+
 # Apply oc-mirror-generated IDMS/ITMS to the cluster (fallback to internal Quay when LZ fails)
 # and add the Quay registry CA to image.config so nodes trust the registry for image pulls.
 - name: Apply Quay mirrors and trust registry CA for image pulls

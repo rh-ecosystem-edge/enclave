@@ -108,6 +108,18 @@ storage_plugin: lvms
 # Fresh install mode (default: true, set to false to mirror multiple OpenShift versions)
 # fresh: false
 
+# External registry mode: use a customer-owned registry, built with external-registry.sh,
+# instead of installing mirror-registry on the Landing Zone. Fixed at bootstrap.
+# externalRegistry:
+#   endpoint: registry.example.com:8443
+#   prefix: enclave
+#   username: YOUR_PULL_ONLY_USER
+#   password: YOUR_PULL_ONLY_PASSWORD
+#   caBundle: |
+#     -----BEGIN CERTIFICATE-----
+#     ...
+#     -----END CERTIFICATE-----
+
 # Configure High Density Pod Limits for ABI (default: 500)
 # masterMaxPods: 250
 

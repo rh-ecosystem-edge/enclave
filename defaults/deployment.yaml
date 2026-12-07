@@ -30,6 +30,10 @@ pullSecretPath: "{{ workingDir }}/config/pull-secret.json"
 # does not suit your deployment layout.
 migrationTasksFilePath: "{{ workingDir }}/migrations/tasks.txt"
 
+# State file recording the mirror mode (lz or external) and the external registry endpoint the
+# installation was bootstrapped with. Written by bootstrap, required by every later flow.
+mirrorModeFilePath: "{{ workingDir }}/state/mirror-mode"
+
 # ConfigMap name for Quay registry CA certificates used by image.config and UpdateService.
 # Partner overlays that replace image.config.spec.additionalTrustedCA must include the
 # 'updateservice-registry' key from this ConfigMap to prevent UpdateService reconciliation failures.

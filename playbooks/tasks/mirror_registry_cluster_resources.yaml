@@ -1,7 +1,7 @@
 ---
-- name: Find catalog sources and signatures from workspace
+- name: Find catalog sources and signatures in the materialized cluster resources
   ansible.builtin.find:
-    paths: "{{ workingDir }}/config/oc-mirror-workspace/working-dir/cluster-resources/"
+    paths: "{{ workingDir }}/config/cluster-resources/"
     patterns:
       - "cs-*.yaml"
       - "signature-configmap.yaml"
@@ -28,6 +28,37 @@
   register: r_catalog_apply
   changed_when: "'configured' in r_catalog_apply.stdout or 'created' in r_catalog_apply.stdout"
 
+# External registry mode applies the units' IDMS/ITMS on every sync, so the external registry
+# is a mirror for every repository the config needs (materialized with the entries already on
+# the cluster kept).
+- name: Find the materialized mirror sets
+  ansible.builtin.find:
+    paths: "{{ workingDir }}/config/cluster-resources/"
+    patterns:
+      - "idms-*.yaml"
+      - "itms-*.yaml"
+    recurse: false
+  register: r_mirror_set_manifests
+  when: mirror_mode == 'external'
+
+- name: Apply the mirror sets to the cluster
+  ansible.builtin.command:
+    argv:
+      - "{{ workingDir }}/bin/oc"
+      - apply
+      - --server-side
+      - --force-conflicts
+      - -f
+      - "{{ item }}"
+  loop: "{{ r_mirror_set_manifests.files | default([]) | map(attribute='path') | list }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  register: r_mirror_set_apply
+  changed_when: "'configured' in r_mirror_set_apply.stdout or 'created' in r_mirror_set_apply.stdout"
+  when: mirror_mode == 'external'
+
 - name: Wait for catalog sources to be ready
   kubernetes.core.k8s_info:
     api_version: operators.coreos.com/v1alpha1
@@ -50,23 +81,12 @@
   ansible.builtin.include_tasks:
     file: create_stable_catalog_source_aliases.yaml
 
-- name: Read the catalog targets from this mirror run
-  ansible.builtin.set_fact:
-    _mirrored_registry_catalog_sources: []
-    _mirrored_operator_catalogs: >-
-      {{ (lookup('ansible.builtin.file', workingDir ~ '/config/imagesetconfiguration.yaml')
-          | from_yaml).mirror.operators | default([]) }}
-
-- name: Build the list of mirrored CatalogSources and their stable aliases
+# The applied CatalogSources are the versioned ones (cs-<targetCatalog>-v<x>-<y>); each has a
+# stable alias without the version suffix.
+- name: Build the list of applied CatalogSources and their stable aliases
   ansible.builtin.set_fact:
     _mirrored_registry_catalog_sources: >-
-      {{ _mirrored_registry_catalog_sources + [_stable_source, _versioned_source] }}
-  vars:
-    _stable_source: "cs-{{ item.targetCatalog | basename }}"
-    _versioned_source: "{{ _stable_source }}-{{ item.catalog.split(':') | last | replace('.', '-') }}"
-  loop: "{{ _mirrored_operator_catalogs }}"
-  loop_control:
-    label: "{{ item.targetCatalog }}"
+      {{ _applied_cs_names + (_applied_cs_names | map('regex_replace', '-v[0-9]+-[0-9]+$', '') | list) }}
 
 - name: Refresh the catalogs published by the main mirror
   ansible.builtin.include_tasks:

@@ -1,0 +1,87 @@
+---
+# Fill {{ workingDir }}/config/cluster-resources/, the only directory the cluster consumers read
+# (ABI manifests at bootstrap, sync and plugin applies), rebuilt from scratch on every run.
+#
+# LZ mode: copy of the oc-mirror workspace cluster-resources files (top level only, the same files
+# `oc apply -f <dir>` would pick up).
+# External registry mode: the cluster resources of the selected unit metadata
+# (external_registry_selected, from external_registry_validate.yaml) with LZ mode names, the
+# endpoint substituted and the IDMS/ITMS entries already on the cluster kept.
+#
+# Optional variables (external registry mode):
+#   materialize_output_dir   write here instead of the shared directory (plugin deployment)
+#   materialize_day2_plugin  name the IDMS/ITMS of every unit *-plugin-<name>
+
+- name: Set cluster resources directories
+  ansible.builtin.set_fact:
+    cluster_resources_dir: "{{ materialize_output_dir | default(workingDir ~ '/config/cluster-resources') }}"
+    _lz_workspace_cluster_resources_dir: "{{ workingDir }}/config/oc-mirror-workspace/working-dir/cluster-resources"
+
+- name: Remove the previous cluster resources directory
+  ansible.builtin.file:
+    path: "{{ cluster_resources_dir }}"
+    state: absent
+
+- name: Create the cluster resources directory
+  ansible.builtin.file:
+    path: "{{ cluster_resources_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Find the cluster resources in the LZ oc-mirror workspace
+  ansible.builtin.find:
+    paths: "{{ _lz_workspace_cluster_resources_dir }}"
+    file_type: file
+    recurse: false
+  register: r_lz_cluster_resources
+  when: mirror_mode == 'lz'
+
+- name: Copy the LZ oc-mirror workspace cluster resources
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ cluster_resources_dir }}/{{ item.path | basename }}"
+    remote_src: true
+    mode: "0640"
+  loop: "{{ r_lz_cluster_resources.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: mirror_mode == 'lz'
+
+- name: Stat the cluster kubeconfig
+  ansible.builtin.stat:
+    path: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  register: r_materialize_kubeconfig
+  when: mirror_mode == 'external'
+
+- name: Read the IDMS/ITMS already on the cluster
+  ansible.builtin.shell: |
+    set -o pipefail
+    {{ workingDir }}/bin/oc get imagedigestmirrorset,imagetagmirrorset -o yaml \
+      > {{ external_registry_dir }}/existing-mirror-sets.yaml
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  register: r_existing_mirror_sets
+  changed_when: false
+  retries: 3
+  delay: 10
+  until: r_existing_mirror_sets is success
+  when:
+    - mirror_mode == 'external'
+    - r_materialize_kubeconfig.stat.exists
+
+- name: Materialize the selected unit cluster resources
+  ansible.builtin.command:
+    argv: >-
+      {{ ['enclave', 'tools', 'materialize-cluster-resources',
+          '--endpoint', mirror_endpoint, '--output', cluster_resources_dir]
+         + (external_registry_selected | map(attribute='directory')
+            | map('regex_replace', '^', '--unit-dir=') | list)
+         + ((external_registry_selected | map(attribute='directory')
+             | map('regex_replace', '$', '=' ~ materialize_day2_plugin)
+             | map('regex_replace', '^', '--day2-plugin=') | list)
+            if materialize_day2_plugin | default('') | length > 0 else [])
+         + (['--existing', external_registry_dir ~ '/existing-mirror-sets.yaml']
+            if r_materialize_kubeconfig.stat.exists else []) }}
+  register: r_materialized
+  changed_when: true
+  when: mirror_mode == 'external'

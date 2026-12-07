@@ -51,13 +51,17 @@ sshKey: |
 
 # We need to include the CA to trust the mirror-registry's self-signed certificate
 additionalTrustBundle: |
-  {{ lookup('file', quayCAPath) | indent(2) }}
+  {{ lookup('file', mirror_ca_path) | indent(2) }}
   {{ sslAPICertificateFullChain | default('') | indent(2) }}
 # And we add IMDS to point to the mirror during the installation
+{% set _default_digest_sources = [
+     {'mirrors': [mirror_endpoint ~ '/openshift/release'], 'source': 'quay.io/openshift-release-dev/ocp-v4.0-art-dev'},
+     {'mirrors': [mirror_endpoint ~ '/openshift/release-images'], 'source': 'quay.io/openshift-release-dev/ocp-release'}] %}
 imageDigestSources:
+{% for entry in install_image_digest_sources | default(_default_digest_sources) %}
   - mirrors:
-    - {{ quayHostname }}:8443/openshift/release
-    source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
-  - mirrors:
-    - {{ quayHostname }}:8443/openshift/release-images
-    source: quay.io/openshift-release-dev/ocp-release
+{% for mirror in entry.mirrors %}
+    - {{ mirror }}
+{% endfor %}
+    source: {{ entry.source }}
+{% endfor %}

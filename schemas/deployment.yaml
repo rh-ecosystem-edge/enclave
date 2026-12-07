@@ -35,6 +35,11 @@ properties:
     description: >-
       Path to the migration control file on the Landing Zone host. Records one applied migration
       filename per line (append-only).
+  mirrorModeFilePath:
+    type: string
+    description: >-
+      Path to the state file on the Landing Zone host that records the mirror mode (lz or
+      external) and the external registry endpoint of the installation.
   quayRegistryCAConfigmapName:
     type: string
     description: >-

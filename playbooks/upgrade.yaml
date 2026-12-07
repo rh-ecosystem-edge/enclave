@@ -30,6 +30,12 @@
       ansible.builtin.include_tasks:
         file: tasks/migrations.yaml
 
+    - name: Check the mirror mode
+      ansible.builtin.include_tasks:
+        file: tasks/mirror_mode.yaml
+      vars:
+        mirror_mode_action: check
+
     - name: Run metal3 upgrade tasks
       ansible.builtin.include_tasks: tasks/upgrade/metal3-components.yaml
 

@@ -1,0 +1,46 @@
+---
+# External registry mode: copy the selected OCP units (release image, component images and graph
+# image) by digest from the external registry to the Quay Enterprise repositories LZ mode uses,
+# and add the release IDMS/ITMS to the Quay workspace cluster resources, so
+# quay_disconnected_mirrors.yaml renames and applies them like the oc-mirror ones. No Cincinnati
+# access is needed.
+
+- name: List the OCP content to copy to Quay Enterprise
+  ansible.builtin.command:
+    argv:
+      - enclave
+      - tools
+      - quay-release-copies
+      - --selected
+      - "{{ workingDir }}/external-registry/selected.json"
+      - --endpoint
+      - "{{ mirror_endpoint }}"
+      - --quay
+      - "registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }}"
+      - --work-dir
+      - "{{ workingDir }}/external-registry/quay-release"
+      - --output
+      - "{{ workingDir }}/external-registry/quay-release-copies.txt"
+      - --mirror-sets-dir
+      - "{{ workingDir }}/config/oc-mirror-workspace-quay/working-dir/cluster-resources"
+  changed_when: true
+
+# Each copy is skipped when its destination tag already points to the source digest, so a re-run
+# only copies what is missing.
+- name: Copy the OCP content to Quay Enterprise
+  ansible.builtin.shell: |
+    set -o pipefail
+    xargs -r -a {{ (workingDir ~ '/external-registry/quay-release-copies.txt') | quote }} \
+      -P {{ ocMirrorParallelImages | int }} -L 1 \
+      sh -c 'set -e
+        auth=$1 certs=$2 retries=$3 src=$4 dst=$5
+        current=$(skopeo inspect --raw --authfile "${auth}" --tls-verify=false "docker://${dst}" \
+          2>/dev/null | sha256sum | cut -d" " -f1)
+        if [ "sha256:${current}" = "${src##*@}" ]; then exit 0; fi
+        skopeo copy --all --retry-times "${retries}" --authfile "${auth}" --src-cert-dir "${certs}" \
+          --dest-tls-verify=false "docker://${src}" "docker://${dst}"
+        echo "copied ${dst}"' \
+      _ {{ (workingDir ~ '/config/pull-secret.quay.json') | quote }} \
+      {{ (workingDir ~ '/external-registry/certs') | quote }} {{ ocMirrorRetryTimes | int }}
+  register: r_quay_release_copies
+  changed_when: "'copied ' in r_quay_release_copies.stdout"
