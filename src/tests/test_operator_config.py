@@ -140,9 +140,14 @@ def test_installed_operator_config_outside_checkout(
 def _operator_upgrade_dry_run_tasks(root: Path) -> list[dict[str, Any]]:
     """Exercise the actual upgrade argv and cwd with writes disabled at the CLI."""
     tasks = yaml.safe_load((root / "playbooks/upgrade.yaml").read_text())[0]["tasks"]
-    selected = [
+    reconciliation = next(
         task
         for task in tasks
+        if task["name"] == "Reconcile management cluster and operator versions"
+    )
+    selected = [
+        task
+        for task in reconciliation["block"]
         if task["name"]
         in {
             "Check for optional core operator override",
@@ -152,7 +157,8 @@ def _operator_upgrade_dry_run_tasks(root: Path) -> list[dict[str, Any]]:
     assert len(selected) == 2
     command = selected[1]["ansible.builtin.command"]
     command["argv"] = "{{ (" + command["argv"].strip()[2:-2] + ") + ['--dry-run'] }}"
-    return selected
+    reconciliation["block"] = selected
+    return [reconciliation]
 
 
 def test_upgrade_sync_and_operator_phase_order() -> None:
@@ -176,6 +182,20 @@ def test_upgrade_sync_and_operator_phase_order() -> None:
     positions = [steps.index(command) for command in commands]
     assert positions == sorted(positions)
     tasks = yaml.safe_load((root / "playbooks/upgrade.yaml").read_text())[0]["tasks"]
+    reconciliation = next(
+        task
+        for task in tasks
+        if task["name"] == "Reconcile management cluster and operator versions"
+    )
+    assert reconciliation["environment"] == {
+        "PATH": "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}",
+        "KUBECONFIG": "{{ workingDir }}/ocp-cluster/auth/kubeconfig",
+    }
+    tasks = [
+        nested
+        for task in tasks
+        for nested in (task["block"] if task is reconciliation else [task])
+    ]
     names = [task["name"] for task in tasks]
     assert len(names) == len(set(names))
     phases = [
@@ -883,6 +903,18 @@ def test_ansible_install_and_mirror_consumers(
     config_dir.mkdir()
     for filename in ("global.yaml", "certificates.yaml", "cloud_infra.yaml"):
         (config_dir / filename).write_text("{}")
+    (config_dir / "global.yaml").write_text(
+        yaml.safe_dump({"workingDir": str(tmp_path)})
+    )
+    (tmp_path / "bin/oc").write_text(
+        (tmp_path / "bin/oc")
+        .read_text()
+        .replace(
+            "set -eu\n",
+            "set -eu\n"
+            f'printf "%s\\n" "$KUBECONFIG" "$PATH" "$PWD" > "{tmp_path}/upgrade-environment.txt"\n',
+        )
+    )
     override = config_dir / "operators.yaml"
     if content is not None:
         override.write_text(content)
@@ -949,10 +981,16 @@ def test_ansible_install_and_mirror_consumers(
         assert result.returncode != 0, result.stdout + result.stderr
         assert not output.exists()
         assert not mirror.exists()
+        assert not (tmp_path / "upgrade-environment.txt").exists()
         return
     assert result.returncode == 0, result.stdout + result.stderr
     if check_mode:
         return
+    assert (tmp_path / "upgrade-environment.txt").read_text().splitlines() == [
+        str(tmp_path / "ocp-cluster/auth/kubeconfig"),
+        f"{tmp_path}/bin:{Path.home()}/.local/bin:{offline_cli_env['PATH']}",
+        str(tmp_path),
+    ]
     effective = json.loads(output.read_text())
     assert effective["upgrade"]["cmd"] == [
         "enclave",
