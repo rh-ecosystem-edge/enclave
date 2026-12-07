@@ -33,88 +33,93 @@
     - name: Run metal3 upgrade tasks
       ansible.builtin.include_tasks: tasks/upgrade/metal3-components.yaml
 
-    - name: Build management cluster upgrade arguments
-      ansible.builtin.set_fact:
-        mgmt_cluster_upgrade_argv: >-
-          {{
-            ['enclave', 'reconcile', 'mgmt-cluster-version', '--use-defaults']
-            + (['--platforms-vars-file', resolved_platforms_vars_file]
-              if r_platforms_override.stat.exists else [])
-            + (['--allow-not-recommended'] if (allow_not_recommended_upgrades | default(false) | bool) else [])
-          }}
-      when: upgrade_mgmt_cluster | default(true) | bool
+    - name: Reconcile management cluster and operator versions
+      environment:
+        PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+        KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+      block:
+        - name: Build management cluster upgrade arguments
+          ansible.builtin.set_fact:
+            mgmt_cluster_upgrade_argv: >-
+              {{
+                ['enclave', 'reconcile', 'mgmt-cluster-version', '--use-defaults']
+                + (['--platforms-vars-file', resolved_platforms_vars_file]
+                  if r_platforms_override.stat.exists else [])
+                + (['--allow-not-recommended'] if (allow_not_recommended_upgrades | default(false) | bool) else [])
+              }}
+          when: upgrade_mgmt_cluster | default(true) | bool
 
-    - name: Upgrade management cluster OpenShift version
-      ansible.builtin.command:
-        argv: "{{ mgmt_cluster_upgrade_argv }}"
-        chdir: "{{ (playbook_dir + '/..') | realpath }}"
-      register: r_mgmt_cluster_upgrade
-      when: upgrade_mgmt_cluster | default(true) | bool
+        - name: Upgrade management cluster OpenShift version
+          ansible.builtin.command:
+            argv: "{{ mgmt_cluster_upgrade_argv }}"
+            chdir: "{{ (playbook_dir + '/..') | realpath }}"
+          register: r_mgmt_cluster_upgrade
+          when: upgrade_mgmt_cluster | default(true) | bool
 
-    - name: Print management cluster upgrade output
-      ansible.builtin.debug:
-        var: r_mgmt_cluster_upgrade.stderr_lines
-      when: upgrade_mgmt_cluster | default(true) | bool
+        - name: Print management cluster upgrade output
+          ansible.builtin.debug:
+            var: r_mgmt_cluster_upgrade.stderr_lines
+          when: upgrade_mgmt_cluster | default(true) | bool
 
-    - name: Discover foundation plugin operators to upgrade
-      ansible.builtin.include_tasks:
-        file: tasks/upgrade/discover-plugin-operators.yaml
-      vars:
-        plugin_type: foundation
-        plugin_operators_caller: upgrade
-      when: upgrade_operators | default(true) | bool
+        - name: Discover foundation plugin operators to upgrade
+          ansible.builtin.include_tasks:
+            file: tasks/upgrade/discover-plugin-operators.yaml
+          vars:
+            plugin_type: foundation
+            plugin_operators_caller: upgrade
+          when: upgrade_operators | default(true) | bool
 
-    - name: Upgrade foundation plugin operator versions
-      ansible.builtin.command:
-        argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
-      register: r_plugin_operator_versions_upgrade
-      changed_when: "'[UPDATE]' in r_plugin_operator_versions_upgrade.stderr"
-      when:
-        - upgrade_operators | default(true) | bool
-        - plugin_operator_names | length > 0
+        - name: Upgrade foundation plugin operator versions
+          ansible.builtin.command:
+            argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
+          register: r_plugin_operator_versions_upgrade
+          changed_when: "'[UPDATE]' in r_plugin_operator_versions_upgrade.stderr"
+          when:
+            - upgrade_operators | default(true) | bool
+            - plugin_operator_names | length > 0
 
-    - name: Print foundation plugin operator versions upgrade output
-      ansible.builtin.debug:
-        var: r_plugin_operator_versions_upgrade.stderr_lines
-      when:
-        - upgrade_operators | default(true) | bool
-        - plugin_operator_names | length > 0
+        - name: Print foundation plugin operator versions upgrade output
+          ansible.builtin.debug:
+            var: r_plugin_operator_versions_upgrade.stderr_lines
+          when:
+            - upgrade_operators | default(true) | bool
+            - plugin_operator_names | length > 0
 
-    - name: Upgrade operator versions
-      ansible.builtin.command:
-        argv:
-          - enclave
-          - reconcile
-          - operator-versions
-          - --use-defaults
-      register: r_operator_versions_upgrade
-      when: upgrade_operators | default(true) | bool
+        - name: Upgrade operator versions
+          ansible.builtin.command:
+            argv:
+              - enclave
+              - reconcile
+              - operator-versions
+              - --use-defaults
+          register: r_operator_versions_upgrade
+          when: upgrade_operators | default(true) | bool
 
-    - name: Print operator versions upgrade output
-      ansible.builtin.debug:
-        var: r_operator_versions_upgrade.stderr_lines
-      when: upgrade_operators | default(true) | bool
+        - name: Print operator versions upgrade output
+          ansible.builtin.debug:
+            var: r_operator_versions_upgrade.stderr_lines
+          when: upgrade_operators | default(true) | bool
 
-    - name: Discover addon plugin operators to upgrade
-      ansible.builtin.include_tasks:
-        file: tasks/upgrade/discover-plugin-operators.yaml
-      vars:
-        plugin_type: addon
-        plugin_operators_caller: upgrade
-      when: upgrade_operators | default(true) | bool
+        - name: Discover addon plugin operators to upgrade
+          ansible.builtin.include_tasks:
+            file: tasks/upgrade/discover-plugin-operators.yaml
+          vars:
+            plugin_type: addon
+            plugin_operators_caller: upgrade
+          when: upgrade_operators | default(true) | bool
 
-    - name: Upgrade addon plugin operator versions
-      ansible.builtin.command:
-        argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
-      register: r_addon_plugin_operator_versions_upgrade
-      changed_when: "'[UPDATE]' in r_addon_plugin_operator_versions_upgrade.stderr"
-      when:
-        - upgrade_operators | default(true) | bool
-        - plugin_operator_names | length > 0
+        - name: Upgrade addon plugin operator versions
+          ansible.builtin.command:
+            argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
+          register: r_addon_plugin_operator_versions_upgrade
+          changed_when: "'[UPDATE]' in r_addon_plugin_operator_versions_upgrade.stderr"
+          when:
+            - upgrade_operators | default(true) | bool
+            - plugin_operator_names | length > 0
 
-    - name: Print addon plugin operator versions upgrade output
-      ansible.builtin.debug:
-        var: r_addon_plugin_operator_versions_upgrade.stderr_lines
-      when:
-        - upgrade_operators | default(true) | bool
-        - plugin_operator_names | length > 0
+        - name: Print addon plugin operator versions upgrade output
+          ansible.builtin.debug:
+            var: r_addon_plugin_operator_versions_upgrade.stderr_lines
+          when:
+            - upgrade_operators | default(true) | bool
+            - plugin_operator_names | length > 0

@@ -76,7 +76,8 @@ Each Enclave tarball release includes:
     ansible-playbook playbooks/upgrade.yaml -e workingDir=<your global.yaml workingDir variable> -e upgrade_mgmt_cluster=false -e upgrade_operators=false
 
     WORKING_DIR=<your global.yaml workingDir variable>
-    export KUBECONFIG=$WORKING_DIR/ocp-cluster/auth/kubeconfig
+    export PATH="$WORKING_DIR/bin:$HOME/.local/bin:$PATH"
+    export KUBECONFIG="$WORKING_DIR/ocp-cluster/auth/kubeconfig"
     enclave reconcile mgmt-cluster-version --use-defaults
     enclave reconcile plugin-operator-versions --plugin=<storage plugin, e.g. lvms>
     enclave reconcile operator-versions --use-defaults
