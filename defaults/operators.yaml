@@ -2,7 +2,7 @@
 operators:
 
   - name: quay-operator
-    version: 3.18.3
+    version: 3.18.4
     channel: stable-3.18
     init_version: 3.18.0
     namespace: quay-enterprise
