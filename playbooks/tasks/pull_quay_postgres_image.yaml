@@ -1,0 +1,51 @@
+---
+# Keep custom image references on Podman so its configured short-name aliases
+# and host trust policy continue to apply.
+- name: Pull a custom PostgreSQL image using Podman
+  when: quayPgImage != 'registry.redhat.io/rhel9/postgresql-16:9.7'
+  ansible.builtin.command:
+    argv:
+      - podman
+      - pull
+      - --authfile
+      - "{{ pullSecretPath }}"
+      - "{{ quayPgImage }}"
+  register: r_custom_pg_pull
+  changed_when: "'Writing manifest' in r_custom_pg_pull.stdout"
+
+# registry.redhat.io/rhel9/postgresql-16:9.7 has no Sigstore signature accepted
+# by the RHEL 10 default policy. Keep this exception limited to that image and
+# this Podman invocation; the system policy remains unchanged.
+- name: Pull the default PostgreSQL image with a scoped trust policy
+  when: quayPgImage == 'registry.redhat.io/rhel9/postgresql-16:9.7'
+  block:
+    - name: Create a temporary PostgreSQL image policy file
+      ansible.builtin.tempfile:
+        path: "{{ workingDir }}"
+        state: file
+        suffix: .quay-postgres-policy.json
+      register: r_pg_policy_file
+
+    - name: Render the PostgreSQL image policy
+      ansible.builtin.template:
+        src: ../../templates/quay-postgres-policy.json.j2
+        dest: "{{ r_pg_policy_file.path }}"
+        mode: "0600"
+
+    - name: Pull the default PostgreSQL image into Podman storage
+      ansible.builtin.command:
+        argv:
+          - podman
+          - pull
+          - --signature-policy
+          - "{{ r_pg_policy_file.path }}"
+          - --authfile
+          - "{{ pullSecretPath }}"
+          - "{{ quayPgImage }}"
+      changed_when: true
+  always:
+    - name: Remove the temporary PostgreSQL image policy file
+      ansible.builtin.file:
+        path: "{{ r_pg_policy_file.path }}"
+        state: absent
+      when: r_pg_policy_file is defined

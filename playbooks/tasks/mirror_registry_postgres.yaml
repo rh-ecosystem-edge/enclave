@@ -27,6 +27,7 @@
     _quay_config_path: "{{ workingDir }}/data/quay-config/config.yaml"
     _quay_app_unit: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-app.service"
     _pg_marker: "{{ workingDir }}/data/.pg-migration-done"
+    _pg_unit_restart_marker: "{{ workingDir }}/data/.pg-unit-restart-pending"
 
 - name: Migrate Quay backend to PostgreSQL
   environment: "{{ _pg_user_env }}"
@@ -36,13 +37,81 @@
         path: "{{ _pg_marker }}"
       register: r_pg_marker
 
+    - name: Check if the PostgreSQL image exists locally
+      ansible.builtin.command:
+        argv:
+          - podman
+          - image
+          - exists
+          - "{{ quayPgImage }}"
+      register: r_pg_image
+      changed_when: false
+      failed_when: r_pg_image.rc not in [0, 1]
+
+    - name: Ensure the PostgreSQL image is available
+      when: not r_pg_marker.stat.exists or r_pg_image.rc == 1
+      ansible.builtin.include_tasks:
+        file: pull_quay_postgres_image.yaml
+
+    - name: Check whether the PostgreSQL systemd unit needs an update
+      ansible.builtin.template:
+        src: ../../templates/quay-postgres.service.j2
+        dest: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-postgres.service"
+        mode: "0600"
+      check_mode: true
+      register: r_quay_pg_unit_preview
+
+    - name: Mark a PostgreSQL unit restart as pending before updating the unit
+      when: r_quay_pg_unit_preview.changed
+      ansible.builtin.copy:
+        dest: "{{ _pg_unit_restart_marker }}"
+        content: "PostgreSQL systemd unit update requires restart.\n"
+        mode: "0600"
+
+    - name: Check for a pending PostgreSQL unit restart
+      ansible.builtin.stat:
+        path: "{{ _pg_unit_restart_marker }}"
+      register: r_pg_unit_restart_pending
+
+    - name: Template the quay-postgres systemd user unit
+      ansible.builtin.template:
+        src: ../../templates/quay-postgres.service.j2
+        dest: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-postgres.service"
+        mode: "0600"
+      register: r_quay_pg_unit
+
     - name: Ensure quay-postgres is enabled and running when already migrated
       when: r_pg_marker.stat.exists
       ansible.builtin.systemd_service:
         name: quay-postgres.service
         scope: user
-        state: started
+        state: "{{ 'restarted' if r_pg_unit_restart_pending.stat.exists else 'started' }}"
         enabled: true
+        daemon_reload: true
+
+    - name: Wait for PostgreSQL after a migrated unit update
+      when: r_pg_marker.stat.exists and r_pg_unit_restart_pending.stat.exists
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - quay-postgres
+          - pg_isready
+          - -U
+          - "{{ quayPgUser }}"
+          - -d
+          - "{{ quayPgDatabase }}"
+      register: r_pg_ready_after_unit_update
+      until: r_pg_ready_after_unit_update.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    - name: Clear the pending PostgreSQL unit restart after it is healthy
+      when: r_pg_marker.stat.exists and r_pg_unit_restart_pending.stat.exists
+      ansible.builtin.file:
+        path: "{{ _pg_unit_restart_marker }}"
+        state: absent
 
     - name: Perform SQLite to PostgreSQL migration
       when: not r_pg_marker.stat.exists
@@ -97,17 +166,6 @@
             force: true
           no_log: true
 
-        - name: Pull the PostgreSQL image
-          ansible.builtin.command: podman pull --authfile {{ pullSecretPath }} {{ quayPgImage }}
-          register: r_pg_pull
-          changed_when: "'Writing manifest' in r_pg_pull.stdout"
-
-        - name: Template the quay-postgres systemd user unit
-          ansible.builtin.template:
-            src: ../../templates/quay-postgres.service.j2
-            dest: "{{ lookup('env', 'HOME') }}/.config/systemd/user/quay-postgres.service"
-            mode: "0600"
-
         - name: Start the quay-postgres service
           ansible.builtin.systemd_service:
             name: quay-postgres.service
@@ -124,6 +182,11 @@
           retries: 30
           delay: 5
           changed_when: false
+
+        - name: Clear the pending PostgreSQL unit restart after migration
+          ansible.builtin.file:
+            path: "{{ _pg_unit_restart_marker }}"
+            state: absent
 
         - name: Create the pg_trgm extension on the Quay database
           ansible.builtin.command: >-

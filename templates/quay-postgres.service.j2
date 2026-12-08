@@ -10,6 +10,7 @@ TimeoutStartSec=5m
 Environment=PODMAN_SYSTEMD_UNIT=%n
 ExecStartPre=-/bin/rm -f %t/%n-pid %t/%n-cid
 ExecStart=/usr/bin/podman run \
+    --pull=never \
     --name quay-postgres \
     --pod=quay-pod \
     -v {{ quayPgVolume }}:/var/lib/pgsql/data:Z,U \
