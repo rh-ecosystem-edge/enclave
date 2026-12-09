@@ -1,26 +1,25 @@
 ---
-# Remove Ironic Persistent Storage Volumes Migration
+# Remove Obsolete Ironic Configuration Volume Migration
 #
 # First upgrades Metal3 components (Ironic + BMO) so containers are redeployed
-# without the removed volume mounts, then removes the legacy persistent storage
-# volumes (metal3-ironic-conf, metal3-ironic-data) from both user and root podman.
+# without the obsolete configuration volume mount, then removes that volume.
+# Keep metal3-ironic-data mounted at /data because it contains Ironic's database
+# and must survive the container replacement.
 
-- name: Upgrade Metal3 components before removing volumes
+- name: Upgrade Metal3 components before removing the configuration volume
   ansible.builtin.include_tasks: ../upgrade/metal3-components.yaml
 
-- name: Remove ironic persistent storage volumes (user)
+- name: Remove obsolete ironic configuration volume (user)
   containers.podman.podman_volume:
     name: "{{ item }}"
     state: absent
   loop:
     - metal3-ironic-conf
-    - metal3-ironic-data
 
-- name: Remove ironic persistent storage volumes (root)
+- name: Remove obsolete ironic configuration volume (root)
   become: yes
   containers.podman.podman_volume:
     name: "{{ item }}"
     state: absent
   loop:
     - metal3-ironic-conf
-    - metal3-ironic-data
