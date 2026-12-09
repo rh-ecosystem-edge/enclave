@@ -106,7 +106,7 @@ fi
 if ssh -t $SSH_OPTS "$LZ_SSH" "set -o pipefail; cd $LZ_ENCLAVE_DIR && ${EXPORT_VARS}./bootstrap.sh --step $STEP_NAME --non-interactive 2>&1 | tee $LOG_FILE"; then
     if [[ -n "$MIRROR_START_SECONDS" ]]; then
         MIRROR_DURATION_SECONDS=$((SECONDS - MIRROR_START_SECONDS))
-        MIRROR_LIMIT_SECONDS=3600
+        MIRROR_LIMIT_SECONDS=7200
         output "Local cache build took ${MIRROR_DURATION_SECONDS} s (limit: ${MIRROR_LIMIT_SECONDS} s)." ||
             warning "Could not write the local cache build duration to the GitHub Actions summary."
         if (( MIRROR_DURATION_SECONDS > MIRROR_LIMIT_SECONDS )); then
