@@ -264,8 +264,6 @@ def _report_state(
         "pods",
         "-n",
         "redhat-ods-applications",
-        "-o",
-        "wide",
         compact_args=(
             "get",
             "pods",
@@ -282,8 +280,6 @@ def _report_state(
         "pods",
         "-n",
         "redhat-ods-operator",
-        "-o",
-        "wide",
         compact_args=(
             "get",
             "pods",
