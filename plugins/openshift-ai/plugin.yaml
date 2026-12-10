@@ -11,7 +11,7 @@ operators:
   - name: limitador-operator
     version: 1.4.2
     channel: stable
-    init_version: 1.4.0
+    init_version: 1.3.0
   - name: authorino-operator
     version: 1.4.3
     channel: stable
@@ -19,11 +19,11 @@ operators:
   - name: dns-operator
     version: 1.4.2
     channel: stable
-    init_version: 1.4.0
+    init_version: 1.3.0
   - name: rhcl-operator
     version: 1.4.3
     channel: stable
-    init_version: 1.4.0
+    init_version: 1.3.0
   - name: leader-worker-set
     version: 1.0.0
     channel: stable-v1.0
