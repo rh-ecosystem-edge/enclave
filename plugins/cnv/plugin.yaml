@@ -7,7 +7,7 @@ operators:
   - name: kubevirt-hyperconverged
     version: 4.22.16
     channel: stable
-    init_version: 4.22.0
+    init_version: 4.20.14
     namespace: openshift-cnv
     csvNames:
       - kubevirt-hyperconverged-operator
