@@ -77,15 +77,26 @@ wall throughout a disconnected mirror.
 
 ### OSD sizing
 
-CI runs **3 x 300GB** loopback OSDs = 900GB raw, ~855GB usable at
-`osd_pool_default_size=1`. This is set in `setup_ceph_on_lz.sh`
-(`OSD_SIZE_GB=300`), overriding the `setup_ceph.sh` standalone default of 50GB.
+`vm_infra.py` emits `ENCLAVE_CEPH_OSD_SIZE_GB` in `cluster-env.sh` and owns the
+sizing together with the LZ disk; `setup_ceph_on_lz.sh` consumes it (an explicit
+`OSD_SIZE_GB` env still wins). Plain ODF runs **3 x 300GB** loopback OSDs =
+900GB raw, ~855GB usable at `osd_pool_default_size=1`; ODF+SNO runs
+**3 x 700GB** = 2100GB raw, on a **3000 GiB** LZ disk. `setup_ceph.sh` also
+tunes `mon_data_avail_warn` from the default 30% down to 20%: the mon's disk
+warning would otherwise fire on the LZ's space-constrained single disk before
+the OSD `full_ratio` — the real constraint — does.
 
-Why 300GB: a disconnected mirror pushes **~512GB** of image blobs into RadosGW's
-`default.rgw.buckets.data`. The earlier 200GB OSDs (600GB raw) overflowed --
-one OSD crossed `full_ratio` and froze the whole cluster (see below). 300GB
-keeps the hottest OSD near ~63% for the current imageset, leaving headroom for
-imageset growth.
+Why 300GB for plain ODF: a disconnected mirror pushes **~512GB** of image blobs
+into RadosGW's `default.rgw.buckets.data`. The earlier 200GB OSDs (600GB raw)
+overflowed -- one OSD crossed `full_ratio` and froze the whole cluster (see
+below). 300GB keeps the hottest OSD near ~63% for the current imageset, leaving
+headroom for imageset growth.
+
+Why 700GB for ODF+SNO: the combined ODF+SNO+openshift-ai workload writes ~1.3 TiB
+into Ceph. At 3x500GB the CRUSH variance (hottest OSD ~1.09x) put OSD 0 at 95%
+(full_ratio) with the average at only 87%; 3x700GB keeps the hottest OSD near 68%.
+The OSD backing files are sparse — the LZ disk usage (~2.4T of 3000 GiB) depends on
+the actual data volume, not the provisioned OSD size.
 
 ### The full-ratio failure mode (read this before touching sizing)
 
@@ -137,17 +148,19 @@ details.
 
 The LZ disk is sized by `vm_infra.py` (via `LANDINGZONE_DISK`), which creates the LZ
 volume; `provision_landing_zone.sh` writes the cloud image into it and resizes to that
-size. For disconnected+odf it is **1500GB**.
+size. For disconnected+odf it is **1500GB**; the ODF + SNO/OpenShift AI job uses
+**3000GB**.
 
-It must be that large because the mirror lands on the LZ **twice**:
+It must be that large because the content lands on the LZ **twice**:
 
-- oc-mirror's `~/.local` container cache (~315GB), and
-- the Ceph loopback OSD files under `/var/lib/ceph-loops` (~575GB actual for the
-  ~512GB of RadosGW data)
+- the LZ registry mirror (core + ODF + SNO + openshift-ai, ~600-700 GiB), and
+- the Ceph loopback OSD files under `/var/lib/ceph-loops` (~1.3 TiB actual for the
+  hub Quay's RadosGW data plus the SNO's RBD PVCs)
 
-plus the OS and per-run session data. See the `LANDINGZONE_DISK` row in
-[`vm-infra.md`](vm-infra.md) for the connected / disconnected / disconnected+odf
-values.
+plus the OS, Ceph mon and per-run session data. The OSD backing files are sparse:
+the LZ disk usage depends on the actual data volume, not the provisioned OSD size.
+See the `LANDINGZONE_DISK` row in [`vm-infra.md`](vm-infra.md) for the
+connected / disconnected / disconnected+odf values.
 
 ### Why grow rather than shrink the mirror
 
@@ -261,7 +274,7 @@ The script is idempotent. Environment variables for customization:
 | `CEPH_HOST_IP` | auto-detected | Host IP for Ceph to bind to |
 | `CEPH_RELEASE` | `reef` | Ceph release to install |
 | `OSD_COUNT` | `3` | Number of loopback OSDs |
-| `OSD_SIZE_GB` | `50` | Size per OSD (sparse). CI overrides this to **300** via `setup_ceph_on_lz.sh` -- see [Capacity and sizing](#capacity-and-sizing) |
+| `OSD_SIZE_GB` | `50` | Size per OSD (sparse). CI uses **300** (plain ODF) or **700** (ODF+SNO) from `cluster-env.sh`'s `ENCLAVE_CEPH_OSD_SIZE_GB` — see [Capacity and sizing](#capacity-and-sizing) |
 | `RGW_PORT` | `7480` | RadosGW port |
 | `LOOP_DIR` | `/var/lib/ceph-loops` | Directory for loopback image files |
 | `SKIP_LOOPBACK_SERVICE` | `false` | Skip systemd loopback service |
