@@ -78,7 +78,7 @@
     quay_itms_apply_manifest: "{{ quay_itms_internal_manifest }}"
   when: quay_itms_src_stat.stat.exists
 
-# On LVMS, keep the UpdateService's PodDisruptionBudget from deadlocking the rollout's
+# keep the UpdateService's PodDisruptionBudget from deadlocking the rollout's
 # drains (see updateservice_mirror_rollout_guard.yaml); restored after the wait.
 - name: Lower the UpdateService for the mirror rollout
   ansible.builtin.include_tasks: ../../playbooks/tasks/updateservice_mirror_rollout_guard.yaml
@@ -86,7 +86,6 @@
     updateservice_guard: lower
   when:
     - not (quay_mirror_skip_apply | default(false) | bool)
-    - storage_plugin | default('') == 'lvms'
 
 - name: Apply Quay IDMS to cluster (fallback mirrors to internal Quay)
   ansible.builtin.command:
@@ -185,7 +184,6 @@
     updateservice_guard: restore
   when:
     - not (quay_mirror_skip_apply | default(false) | bool)
-    - storage_plugin | default('') == 'lvms'
 
 # Restart the UpdateService (only if a CA change is pending) once the rollout has settled, so its
 # new replicas start on a quiet cluster with the hub Quay up. Plugin mode: mirror_plugin.yaml

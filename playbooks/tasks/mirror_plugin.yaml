@@ -391,14 +391,13 @@
          or (r_plugin_ca_restart_pending.rc | default(1) != 0)
          or (r_plugin_ca_restart_pending.stdout | default('') | trim | length > 0) }}
 
-# On LVMS, keep the UpdateService's PodDisruptionBudget from deadlocking the rollout's
+# keep the UpdateService's PodDisruptionBudget from deadlocking the rollout's
 # drains (see updateservice_mirror_rollout_guard.yaml); restored after the wait.
 - name: Lower the UpdateService for the mirror rollout
   ansible.builtin.include_tasks: updateservice_mirror_rollout_guard.yaml
   vars:
     updateservice_guard: lower
   when:
-    - storage_plugin | default('') == 'lvms'
     - _plugin_hub_rollout | bool
 
 - name: Apply LZ mirror manifests to cluster
@@ -458,7 +457,6 @@
   ansible.builtin.include_tasks: updateservice_mirror_rollout_guard.yaml
   vars:
     updateservice_guard: restore
-  when: storage_plugin | default('') == 'lvms'
 
 # The Quay mirror step above deferred the UpdateService restart (only done if a CA change is
 # pending) until the rollout has settled.
