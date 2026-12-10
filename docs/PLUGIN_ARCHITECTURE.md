@@ -116,7 +116,7 @@ The OSAC plugin also runs a **PR-time** check that renders its values overlay (`
 - reuses the same `extractPlaceholders` from `plugin.yaml` for deploy-time-only stubs (single source of truth with the extract path above);
 - renders and schema-checks **every** profile permutation under `plugins/osac/test-fixtures/values/profile-*.yaml` (default, bmaas+metal3, netris, bcm, byodb, images).
 
-It runs as the `osac-values` job in `pr-validation.yml` (path-filtered to `plugins/osac/**`) and as the `osac-values-preflight` gate in `e2e-osac.yml`, which blocks the OSAC E2E jobs when the overlay fails to template against the chart that run would deploy (the latest nightly for scheduled/dispatch runs).
+It runs as the `osac-values` job in `pr-validation.yml` (path-filtered to `plugins/osac/**`) and as the `osac-values-preflight` gate in `e2e-osac.yml`, which blocks the OSAC E2E jobs when the overlay fails to template against the chart that run would deploy (the newest chart for the selected release line for scheduled/dispatch runs).
 
 Step 9 (`post-operators.yaml`) is useful for plugins that need to set up infrastructure after operators are installed but before Helm charts or deploy tasks run. For example, a plugin might use this hook to create a CR instance and extract credentials that the Helm values template depends on. Facts set in `post-operators.yaml` are available to later steps because all hooks run in the same Ansible play via `include_tasks`.
 

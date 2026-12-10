@@ -1,12 +1,22 @@
 name: E2E OSAC
 
 # OSAC plugin stack E2E deployment (connected mode).
-# Triggers on changes to OSAC-related plugins or manual dispatch.
+# Triggers on changes to OSAC-related plugins, manual dispatch, and the scheduled
+# dispatcher. Scheduled/auto dispatch rotates the configured OSAC chart release lines.
 # Calls the reusable e2e-deployment workflow with the OSAC plugin chain.
+
+env:
+  # OSAC release lines tested by the scheduled/auto dispatch. Add new lines here.
+  OSAC_CHART_LINES: "0.4,0.5"
 
 on:
   workflow_dispatch:
     inputs:
+      chart-minor:
+        description: 'OSAC chart release line to test (major.minor or auto)'
+        required: false
+        type: string
+        default: 'auto'
       skip-cleanup:
         description: 'Skip cleanup after deployment (leave infrastructure running)'
         required: false
@@ -38,26 +48,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  get-latest-chart-version:
-    name: Get latest OSAC nightly chart version
+  resolve-chart-version:
+    name: Get newest OSAC chart version
     if: github.event_name != 'pull_request'
     runs-on: [self-hosted, pr-validation-aws]
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
+      minor: ${{ steps.version.outputs.minor }}
       version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Query latest nightly OSAC chart version from OCI registry
-        id: version
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Determine chart release line
+        id: line
         run: |
-          VERSION=$(skopeo list-tags --no-creds docker://ghcr.io/osac-project/charts/osac \
-            | jq -r '.Tags[]' | { grep 'nightly' || test $? = 1; } | sort -V | tail -1)
-          if [ -z "$VERSION" ]; then
-            echo "::error::No nightly chart version found"
+          MINOR="${{ inputs.chart-minor || 'auto' }}"
+          MINOR="$(printf '%s' "$MINOR" | tr -d '[:space:]')"
+          if [ "$MINOR" = "auto" ]; then
+            IFS=',' read -ra LINES <<< "${OSAC_CHART_LINES}"
+            if [ "${#LINES[@]}" -eq 0 ]; then
+              echo "::error::OSAC_CHART_LINES is empty"
+              exit 1
+            fi
+            DAY=$(( $(date -u +%s) / 86400 ))
+            MINOR="${LINES[$((DAY % ${#LINES[@]}))]}"
+            MINOR="$(printf '%s' "$MINOR" | tr -d '[:space:]')"
+          fi
+          if [[ ! "$MINOR" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid chart-minor '$MINOR' (expected auto or major.minor, e.g. 0.4)"
             exit 1
           fi
+          echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
+          echo "Selected OSAC chart release line: $MINOR"
+
+      - name: Query newest chart version for the selected line
+        id: version
+        run: |
+          MINOR="${{ steps.line.outputs.minor }}"
+          VERSION="$(./ci/verification/resolve_osac_chart_version.sh "$MINOR")"
+          echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Latest OSAC nightly chart version: $VERSION"
+          echo "Newest OSAC chart for line $MINOR: $VERSION"
 
   # Resolve the CI image (with helm) used by the values overlay preflight.
   # The preflight only runs for scheduled/dispatched runs (on PRs the overlay is
@@ -69,19 +103,19 @@ jobs:
     secrets: inherit
 
   # Fast gate: render the OSAC values overlay for every profile and validate it
-  # against the latest nightly chart this run is about to deploy, via
-  # `helm template`. Fails in minutes if the latest chart broke the overlay —
+  # against the newest chart for the selected release line this run is about to deploy, via
+  # `helm template`. Fails in minutes if that chart broke the overlay —
   # before the ~hours-long E2E runs. Only runs on scheduled/dispatched runs; on
   # PRs the overlay is checked against the pinned chart by pr-validation.yml, and
   # this run deploys that same pinned chart, so a preflight would be redundant.
   osac-values-preflight:
     name: OSAC values schema preflight
-    needs: [resolve-image, get-latest-chart-version]
+    needs: [resolve-image, resolve-chart-version]
     if: >-
       always() &&
       github.event_name != 'pull_request' &&
       needs.resolve-image.result == 'success' &&
-      needs.get-latest-chart-version.result == 'success'
+      needs.resolve-chart-version.result == 'success'
     runs-on: [self-hosted, pr-validation-aws]
     timeout-minutes: 15
     permissions:
@@ -93,9 +127,9 @@ jobs:
       run:
         shell: bash
     env:
-      # The latest nightly chart resolved above — the exact chart this run will
-      # deploy, so the preflight validates the overlay against what E2E deploys.
-      OSAC_CHART_VERSION: ${{ needs.get-latest-chart-version.outputs.version }}
+      # The newest chart for the selected release line resolved above — the
+      # exact chart this run will deploy, so the preflight validates the overlay.
+      OSAC_CHART_VERSION: ${{ needs.resolve-chart-version.outputs.version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,6 +139,7 @@ jobs:
           set -o pipefail
           echo "## OSAC Values Overlay Preflight" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Chart line**: ${{ needs.resolve-chart-version.outputs.minor }}" >> $GITHUB_STEP_SUMMARY
           echo "**Chart version**: ${OSAC_CHART_VERSION:-<plugin default>}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           if make -f Makefile.ci validate-osac-values 2>&1 | tee osac-values-preflight.log; then
@@ -145,14 +180,14 @@ jobs:
           osac-chart-version: ${{ env.OSAC_CHART_VERSION || '<plugin default>' }}
 
   e2e-osac:
-    needs: [get-latest-chart-version, osac-values-preflight]
+    needs: [resolve-chart-version, osac-values-preflight]
     # On dispatched/scheduled runs the preflight must pass before deploying. Only
     # PRs may proceed on a skipped preflight (the overlay is checked there by
     # pr-validation.yml); a skip on a dispatched run means an upstream job failed,
     # so E2E must not deploy unvalidated.
     if: >-
       always() &&
-      needs.get-latest-chart-version.result != 'failure' &&
+      needs.resolve-chart-version.result != 'failure' &&
       (needs.osac-values-preflight.result == 'success' ||
        (github.event_name == 'pull_request' &&
         needs.osac-values-preflight.result == 'skipped'))
@@ -177,5 +212,5 @@ jobs:
       skip-cleanup: ${{ inputs.skip-cleanup || false }}
       send-slack-notification: ${{ inputs.send-slack-notification || false }}
       workflow-display-name: 'E2E OSAC'
-      osac-chart-version: ${{ needs.get-latest-chart-version.outputs.version || '' }}
+      osac-chart-version: ${{ needs.resolve-chart-version.outputs.version || '' }}
     secrets: inherit
