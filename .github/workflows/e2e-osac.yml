@@ -64,8 +64,10 @@ jobs:
 
       - name: Determine chart release line
         id: line
+        env:
+          CHART_MINOR: ${{ inputs.chart-minor || 'auto' }}
         run: |
-          MINOR="${{ inputs.chart-minor || 'auto' }}"
+          MINOR="$CHART_MINOR"
           MINOR="$(printf '%s' "$MINOR" | tr -d '[:space:]')"
           if [ "$MINOR" = "auto" ]; then
             IFS=',' read -ra LINES <<< "${OSAC_CHART_LINES}"

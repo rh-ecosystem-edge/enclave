@@ -7,34 +7,38 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+ENCLAVE_DIR="$(cd -- "${SCRIPT_DIR}/../.." &>/dev/null && pwd)"
+# shellcheck source=ci/lib/output.sh
+source "${ENCLAVE_DIR}/ci/lib/output.sh"
+
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-    echo "Usage: $0 <major.minor> [tags.json]" >&2
+    error "Usage: $0 <major.minor> [tags.json]"
     exit 2
 fi
 
 LINE="$1"
 TAGS_FILE="${2:-}"
+TEMP_TAGS_FILE=""
+
+trap 'if [ -n "$TEMP_TAGS_FILE" ]; then rm -f "$TEMP_TAGS_FILE"; fi' EXIT
 
 if [[ ! "$LINE" =~ ^[0-9]+\.[0-9]+$ ]]; then
-    echo "Invalid OSAC chart release line: '$LINE' (expected major.minor, e.g. 0.4)" >&2
+    error "Invalid OSAC chart release line: '$LINE' (expected major.minor, e.g. 0.4)"
     exit 2
 fi
 
-if [ -n "$TAGS_FILE" ]; then
-    TAGS_JSON="$(cat "$TAGS_FILE")"
-else
-    if [ -n "${OSAC_CHART_TAGS_JSON:-}" ]; then
-        TAGS_JSON="$OSAC_CHART_TAGS_JSON"
-    else
-        if ! command -v skopeo >/dev/null 2>&1; then
-            echo "Required tool not found on PATH: skopeo" >&2
-            exit 2
-        fi
-        TAGS_JSON="$(skopeo list-tags --no-creds docker://ghcr.io/osac-project/charts/osac)"
+if [ -z "$TAGS_FILE" ]; then
+    if ! command -v skopeo >/dev/null 2>&1; then
+        error "Required tool not found on PATH: skopeo"
+        exit 2
     fi
+    TEMP_TAGS_FILE="$(mktemp)"
+    skopeo list-tags --no-creds docker://ghcr.io/osac-project/charts/osac > "$TEMP_TAGS_FILE"
+    TAGS_FILE="$TEMP_TAGS_FILE"
 fi
 
-TAGS_JSON="$TAGS_JSON" python3 - "$LINE" <<'PY'
+TAGS_FILE="$TAGS_FILE" python3 - "$LINE" <<'PY'
 import json
 import os
 import re
@@ -42,7 +46,10 @@ import sys
 
 line = sys.argv[1]
 try:
-    data = json.loads(os.environ["TAGS_JSON"])
+    with open(os.environ["TAGS_FILE"], encoding="utf-8") as tags_file:
+        data = json.load(tags_file)
+except OSError as exc:
+    sys.exit(f"Could not read OSAC chart tags: {exc}")
 except json.JSONDecodeError as exc:
     sys.exit(f"skopeo returned invalid JSON for OSAC chart tags: {exc}")
 
