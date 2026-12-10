@@ -69,7 +69,7 @@ operators:
   - name: redhat-oadp-operator
     version: 1.6.2
     channel: stable
-    init_version: 1.6.0
+    init_version: 1.5.5
     namespace: openshift-oadp
     csvNames:
       - oadp-operator
@@ -77,7 +77,7 @@ operators:
   - name: openshift-cert-manager-operator
     version: 1.19.0
     channel: stable-v1
-    init_version: 1.19.0
+    init_version: 1.18.1
     namespace: cert-manager-operator
     csvNames:
       - cert-manager-operator
