@@ -134,10 +134,10 @@ The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
 
 1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists
 2. **mirror** — mirrors images (disconnected environments only)
-3. **post-operators** — creates the OSAC Keycloak realm, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
+3. **post-operators** — creates the OSAC Keycloak realm, the `osac-ui-backend` client and credentials, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
 4. **helm deploy** — installs the OSAC Helm chart
 5. **deploy** — waits for AAP, creates access token, patches the OSAC operator
-6. **post-validate** — verifies all components are healthy
+6. **post-validate** — verifies the OSAC UI, metering, and core components are healthy
 
 > **Note:** AAP takes 30+ minutes to become fully available. The deploy step waits up to 45 minutes for the AAP gateway.
 
@@ -147,10 +147,10 @@ The OSAC plugin reconciles the `osac` realm to the OSAC realm contract:
 
 - Realm roles: `tenant-admin`, `tenant-reader`, `cloud-provider-reader`, `tenant-user-manager`, `tenant-idp-manager`, and `osac-csi-driver`.
 - Public clients: `osac-cli` and `osac-ui`.
-- Confidential service clients: `osac-controller`, `osac-admin`, and `osac-csi-driver`.
+- Confidential service clients: `osac-controller`, `osac-admin`, `osac-csi-driver`, and `osac-ui-backend`.
 - Client scopes: `groups`, `username`, `organization`, and `osac-api`.
 
-The `osac-ui` redirect URIs and web origins are derived from the cluster ingress domain. The `osac-csi-driver` service account is mapped to the `osac-csi-driver` realm role. Client-scope protocol mappers and default/optional client-scope assignments are reconciled idempotently, including moving a scope between those classifications.
+The `osac-ui` redirect URIs and web origins are derived from the cluster ingress domain. The `osac-csi-driver` service account is mapped to the `osac-csi-driver` realm role. The `osac-ui-backend` client backs the UI proxy’s authenticated gRPC reflection and internal service calls; Enclave reconciles that client and stores its credentials in the `osac-ui-backend-credentials` Secret. Client-scope protocol mappers and default/optional client-scope assignments are reconciled idempotently, including moving a scope between those classifications.
 
 ### Experience Bundle
 
@@ -177,9 +177,17 @@ oc get pods -n osac
 # - fulfillment-controller-*
 # - fulfillment-ingress-proxy-*
 # - osac-operator-*
+# - osac-ui-*
+# - osac-metering-*
 # - osac-aap-* (multiple pods: web, task, eda, redis, etc.)
 # - postgres-* (unless BYO database)
 # - osac-aap-bootstrap-* (Completed)
+
+# Check the OSAC UI and metering resources
+oc get deployment osac-ui -n osac
+oc get route osac-ui -n osac
+oc get deployment osac-metering -n osac
+oc get kafkauser osac-metering -n osac-kafka
 
 # Check the Kafka cluster (Ready) and its pods
 oc get kafka osac-kafka -n osac-kafka
@@ -202,10 +210,11 @@ oc get deployments -n osac
 
 ### CLI smoke test
 
-The checks above (and the plugin's `post-validate`) confirm pod/replica health via
-the Kubernetes API. For an end-to-end check that the fulfillment API is actually
-reachable through its route and that OAuth authz works, run the OSAC CLI smoke
-test:
+The checks above and the plugin’s `post-validate` confirm resource health. In
+connected deployments, `post-validate` also registers the OSAC UI route on the
+Landing Zone before checking its health endpoint. For an end-to-end check that
+the fulfillment API is reachable through its route, that OAuth works, and that
+the chart-managed metering reader can reach Kafka, run the OSAC CLI smoke test:
 
 ```bash
 make -f Makefile.ci osac-smoke
@@ -216,13 +225,19 @@ runs the following checks in order:
 
 1. **Debug info** — dumps cluster and OSAC namespace state up front to aid triage.
 2. **Deployment health** — gates on the core fulfillment/operator deployments
-   being fully rolled out; on the AAP gateway being reachable as admin (per the
+   being fully rolled out; on the OSAC UI Route answering `/health`; on the
+   `osac-ui-backend` client exchanging its credentials for a token with the
+   `osac-api` audience; on the metering Deployment being available and its
+   KafkaUser being Ready; on the AAP gateway being reachable as admin (per the
    osac-installer "Accessing AAP" flow: resolve the route, read the admin
    password, and make an authenticated request); on the AAP controller API
    answering JSON at `/api/controller/v2/ping/`; on every OSAC operator's
    `OSAC_AAP_URL` matching that controller base (`<route>/api/controller`); and
    on an `osac-controller` token having the `osac` realm issuer and the
-   `osac-api` audience.
+   `osac-api` audience. Keycloak checks use the OSAC trust-manager and OpenShift
+   ingress CA bundle; the UI and AAP route checks use the connected CI route
+   behavior because the cluster may provide an externally managed ingress
+   certificate.
 3. **Setup & login** — resolves the fulfillment-api route, extracts the `osac` CLI
    from the deployed image, and logs in with the controller credentials
    (`fulfillment-controller-credentials`, OAuth credentials flow).
@@ -230,12 +245,21 @@ runs the following checks in order:
    service account with a role set) and performs read calls (`get clusters`, …)
    end-to-end.
 5. **Tenant provisioning** — creates a Tenant CR (`tenants.osac.openshift.io`),
-   waits for the osac-operator to mark it `Ready`, then tears it down. This creates
+   waits for the osac-operator to mark it `Ready`, then verifies that the
+   chart-managed metering reader can query heartbeat topics over SCRAM/TLS: the
+   smoke test probes a guaranteed-absent heartbeat topic with the reader’s
+   credentials, and the broker must report `UNKNOWN_TOPIC_OR_PARTITION`
+   (authorized) rather than `TOPIC_AUTHORIZATION_FAILED` (not authorized). A
+   bare smoke tenant produces no heartbeats — heartbeats are usage deltas for
+   tenants with events, and the per-tenant topic is only created once metering
+   sees the tenant’s fulfillment event topic — so the check exercises the
+   reader’s Kafka access instead of consuming messages. This creates
    and deletes cluster-scoped resources, so it is meant for the ephemeral e2e
    cluster, not a shared one.
 
-Credentials (controller client secret, AAP/Keycloak admin passwords) are read and
-used with shell tracing disabled so they never appear in the CI log.
+Credentials (controller and UI backend client secrets, KafkaUser credentials,
+AAP/Keycloak admin passwords) are read and used with shell tracing disabled so
+they never appear in the CI log.
 
 The CLI is **extracted from the deployed `fulfillment-service` image** and needs
 no external download. The image reference is the immutable digest a running pod
@@ -249,7 +273,16 @@ extraction step.
 In connected/libvirt deployments the fulfillment-api route is not resolvable by
 default (dnsmasq only resolves a fixed set of app hostnames); the smoke test adds
 a temporary `/etc/hosts` entry pointing the route at the ingress VIP, mirroring
-how the plugin registers its AAP and Keycloak routes.
+how the plugin registers its AAP and Keycloak routes. The UI health check uses
+`curl --resolve` against the same ingress VIP, while `post-validate` registers the
+UI route in `/etc/hosts` for the plugin lifecycle check.
+
+The full smoke test is supported in connected deployments only. Disconnected
+installs do not configure the chart-managed `enclave-smoke-reader` KafkaUser
+that the metering check needs, and no OSAC step registers the Keycloak, AAP,
+or UI route hostnames on the Landing Zone in disconnected mode, so the smoke
+test would stop at its first route check. The E2E OSAC job runs the smoke test
+automatically in connected mode.
 
 ## BYO Database
 

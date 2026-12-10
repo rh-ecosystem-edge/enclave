@@ -36,6 +36,14 @@ global:
 cliImage: "{{ osac_images.cli }}"
 {% endif %}
 
+{% if not (disconnected | default(true) | bool) %}
+# Connected CI probes heartbeat-topic authorization with the chart-managed
+# reader identity, matching the upstream metering reader configuration.
+metering:
+  readers:
+    - name: enclave-smoke-reader
+{% endif %}
+
 dbInit:
   host: "{{ osac_db_name }}.osac.svc.cluster.local"
 
