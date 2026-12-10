@@ -156,17 +156,21 @@ in the bundle.
 The non-e2e checks map to Makefile targets you can run before pushing:
 
 ```bash
-make -f Makefile.ci validate             # all infra checks
+make -f Makefile.ci validate             # aggregate infrastructure checks
 make -f Makefile.ci validate-shell       # shellcheck
 make -f Makefile.ci validate-yaml        # yamllint
 make -f Makefile.ci validate-ansible     # ansible-lint
 make -f Makefile.ci validate-plugins     # plugin descriptors
 make -f Makefile.ci validate-json-schema # config/defaults vs schemas
+make -f Makefile.ci validate-osac-values # OSAC values overlay against the pinned chart schema
 make python-unit-test                    # pytest
 ```
+
+Run `validate-osac-values` separately; the aggregate `validate` target does not run it.
 
 ## Related docs
 
 - [CI_WORKFLOWS.md](CI_WORKFLOWS.md) — what each workflow runs and how to trigger it
 - [CI_RUNNER_SETUP.md](CI_RUNNER_SETUP.md) / [CI_RUNNER_MAINTENANCE.md](CI_RUNNER_MAINTENANCE.md) — runner host
 - [ODF_CEPH_CI.md](ODF_CEPH_CI.md) — ODF/Ceph e2e specifics
+
