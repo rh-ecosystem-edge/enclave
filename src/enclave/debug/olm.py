@@ -204,7 +204,10 @@ def _render_channel(
             marker in detail.lower()
             for marker in ("x509:", "unauthorized", "authentication required")
         ):
-            detail += "\nPass --config with the Enclave global.yaml to load the mirror CA and pull secret."
+            detail += (
+                "\nPass --config with the Enclave global.yaml "
+                "to load the mirror CA and pull secret."
+            )
         raise CatalogGraphError(detail)
 
     decoder = json.JSONDecoder()
