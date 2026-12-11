@@ -184,7 +184,7 @@ def _opm_environment(
         auth_file = Path(directory) / "config.json"
         with auth_file.open("x", encoding="utf-8") as stream:
             os.fchmod(stream.fileno(), 0o600)
-            json.dump({"auths": {registry: {"auth": auth}}}, stream)
+            json.dump({"auths": {registry.lower(): {"auth": auth}}}, stream)
     except OSError as exc:
         raise CatalogGraphError(
             f"Could not configure registry authentication: {exc.strerror}"
@@ -252,7 +252,7 @@ def read_catalog_graph(
     """Summarize the FBC entries and target membership in the served image."""
     image = _served_image(catalog)
     host, separator, _ = image.partition("/")
-    if not separator or host.lower() != registry:
+    if not separator or host.lower() != registry.lower():
         raise CatalogGraphError(
             f"Catalog image registry {host!r} does not match the Enclave mirror {registry}."
         )

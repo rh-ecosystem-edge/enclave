@@ -378,11 +378,9 @@ def graph_api(api: Path) -> tuple[Path, str, str]:
     return api, target, image
 
 
-def _write_graph_config(config: Path, work: Path) -> None:
+def _write_graph_config(config: Path, work: Path, domain: str = "example.test") -> None:
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(
-        f"workingDir: {work}\nbaseDomain: example.test\n", encoding="utf-8"
-    )
+    config.write_text(f"workingDir: {work}\nbaseDomain: {domain}\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -464,11 +462,15 @@ print(json.dumps({{
     assert "catalog_graph: invalid JSON from opm" in result.stdout
 
 
-@pytest.mark.parametrize("override", [False, True])
+@pytest.mark.parametrize(
+    ("override", "domain"),
+    [(False, "example.test"), (True, "example.test"), (True, "EXAMPLE.TEST")],
+)
 def test_catalog_graph_uses_working_dir_registry_files(
     graph_api: tuple[Path, str, str],
     mirror_credentials: dict[str, dict[str, str]],
     override: bool,
+    domain: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Resolve the configured workingDir and isolate registry credentials to opm."""
@@ -480,12 +482,12 @@ def test_catalog_graph_uses_working_dir_registry_files(
     if override:
         config = checkout / "custom.yaml"
         work = checkout / "override-work"
-        _write_graph_config(config, work)
+        _write_graph_config(config, work, domain)
         args = ("--config", str(config))
 
+    mirror_auth = mirror_credentials.pop("mirror.example.test:8443")
+    mirror_credentials[f"mirror.{domain}:8443"] = mirror_auth
     ca, auth = _write_registry_files(work, mirror_credentials)
-    mirror = "mirror.example.test:8443"
-    scoped_auth = {"auths": {mirror: mirror_credentials[mirror]}}
     docker_config = checkout / "host-docker"
     monkeypatch.setenv("DOCKER_CONFIG", str(docker_config))
     opm = checkout / "bin/opm"
@@ -499,7 +501,7 @@ directory = Path(os.environ["DOCKER_CONFIG"])
 auth = directory / "config.json"
 assert os.environ["SSL_CERT_FILE"] == {str(ca)!r}
 assert os.environ["REGISTRY_AUTH_FILE"] == str(auth)
-assert json.loads(auth.read_text()) == {scoped_auth!r}
+assert json.loads(auth.read_text()) == {{"auths": {{"mirror.example.test:8443": {mirror_auth!r}}}}}
 assert auth.stat().st_mode & 0o077 == 0
 assert directory.stat().st_mode & 0o077 == 0
 Path("opm-config-path").write_text(str(directory))

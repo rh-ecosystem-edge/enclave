@@ -294,7 +294,7 @@ def _load_mirror_config(config: Path | None, checkout: Path | None) -> tuple[Pat
         or re.fullmatch(r"[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*", domain) is None
     ):
         raise CatalogGraphError(f"{path} must define a valid baseDomain")
-    return directory, f"mirror.{domain.lower()}:8443"
+    return directory, f"mirror.{domain}:8443"
 
 
 def _add_catalog_graph(
