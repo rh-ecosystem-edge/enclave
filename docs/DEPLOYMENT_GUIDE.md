@@ -536,7 +536,7 @@ sslCACertificate: |
 
 Content is configured in separate files under `defaults/`:
 
-**`defaults/control_binaries.yaml`** - Control binaries (oc, helm, mirror-registry, oc-mirror):
+**`defaults/control_binaries.yaml`** - Control binaries (oc, helm, mirror-registry, oc-mirror, opm):
 ```yaml
 control_binaries:
   openshift_client:
@@ -550,6 +550,9 @@ control_binaries:
     checksum: "sha256:..."
   oc_mirror:
     url: "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/4.19.17/oc-mirror.tar.gz"
+    checksum: "sha256:..."
+  opm:
+    url: "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/4.21.32/opm-linux-rhel9.tar.gz"
     checksum: "sha256:..."
 ```
 
