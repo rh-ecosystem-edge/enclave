@@ -168,7 +168,7 @@ osac_keycloak_test_users:
 # Fulfillment database (built-in dev postgres)
 osacBYODatabase: false
 osac_db_name: postgres
-osac_db_image: "registry.redhat.io/rhel10/postgresql-18:latest"
+osac_db_image: "registry.redhat.io/rhel10/postgresql-18@sha256:4b9bcd0a84eb02fc9a7fe79867cf06a90c3033b3d23c779976ea819126f1e9f7"
 osac_db_size: 5Gi
 osac_db_user: service
 osac_db_database: service
