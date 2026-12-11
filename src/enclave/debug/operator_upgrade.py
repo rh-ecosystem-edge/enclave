@@ -182,7 +182,7 @@ def _target_csv_summaries(
     return summaries
 
 
-def _inspect(name: str, catalog_graph: bool) -> JsonObject:
+def _inspect(name: str, catalog_graph: bool, config: Path | None) -> JsonObject:
     """Collect a single report from the configured operator and live evidence."""
     entry, path, plugin, install_on_management = _find_operator(name)
     checkout = enclave_checkout_root()
@@ -213,7 +213,7 @@ def _inspect(name: str, catalog_graph: bool) -> JsonObject:
         setup_kubeconfig()
         _collect_live_state(report, snapshot, entry, versions, targets)
     if catalog_graph:
-        _add_catalog_graph(report, targets)
+        _add_catalog_graph(report, targets, config, checkout)
     return {"findings": findings(report), **report}
 
 
@@ -257,7 +257,34 @@ def _collect_live_state(
         )
 
 
-def _add_catalog_graph(report: JsonObject, targets: set[str]) -> None:
+def _load_working_dir(config: Path | None, checkout: Path | None) -> Path | None:
+    """Read the deployment working directory from the selected global config."""
+    path = config or (checkout / "config/global.yaml" if checkout else None)
+    if path is None:
+        return None
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = yaml.safe_load(stream)
+    except FileNotFoundError as exc:
+        if config is None:
+            return None
+        raise CatalogGraphError(f"Config file not found: {path}") from exc
+    except OSError as exc:
+        raise CatalogGraphError(f"Cannot read {path}: {exc.strerror}") from exc
+    except (yaml.YAMLError, UnicodeError) as exc:
+        raise CatalogGraphError(f"Cannot parse {path} as YAML") from exc
+    working_dir = data.get("workingDir") if isinstance(data, dict) else None
+    if not isinstance(working_dir, str) or not working_dir.strip():
+        raise CatalogGraphError(f"{path} must define a non-empty workingDir")
+    return Path(working_dir).expanduser().absolute()
+
+
+def _add_catalog_graph(
+    report: JsonObject,
+    targets: set[str],
+    config: Path | None,
+    checkout: Path | None,
+) -> None:
     """Populate the optional graph or record why it was unavailable."""
     subscription = report["subscription"] or {}
     desired = report["desired_state"]
@@ -274,6 +301,7 @@ def _add_catalog_graph(report: JsonObject, targets: set[str]) -> None:
             subscription.get("package") or desired["name"],
             channel,
             targets,
+            _load_working_dir(config, checkout),
         )
     except CatalogGraphError as exc:
         report["errors"]["catalog_graph"] = {
@@ -296,10 +324,17 @@ def _add_catalog_graph(report: JsonObject, targets: set[str]) -> None:
     is_flag=True,
     help="Inspect the desired channel in the served catalog image using opm.",
 )
-def operator_upgrade(name: str, output: str, catalog_graph: bool) -> None:
+@click.option(
+    "--config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Enclave global.yaml for catalog registry access. Defaults to config/global.yaml in the active checkout.",
+)
+def operator_upgrade(
+    name: str, output: str, catalog_graph: bool, config: Path | None
+) -> None:
     """Diagnose the upgrade of the configured operator package NAME."""
     try:
-        report = _inspect(name, catalog_graph)
+        report = _inspect(name, catalog_graph, config)
     except KubeconfigNotFoundError as exc:
         raise click.ClickException(str(exc)) from exc
 

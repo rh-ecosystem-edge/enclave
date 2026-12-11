@@ -1,8 +1,12 @@
 """Read OLM and catalog evidence from OpenShift."""
 
 import json
+import os
 import re
 import subprocess
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -150,26 +154,58 @@ def _served_image(catalog: JsonObject) -> str:
     return image
 
 
-def _render_channel(image: str, package: str, channel: str) -> JsonObject | None:
-    """Find an OLM channel record in opm's stream of JSON objects."""
+def _opm_environment(working_dir: Path | None, stack: ExitStack) -> dict[str, str]:
+    """Configure registry access for the opm process."""
+    env = os.environ.copy()
+    if working_dir is None:
+        return env
+
+    ca = working_dir / "data/quay-rootCA/rootCA.pem"
+    auth = working_dir / "config/pull-secret.json"
+    if ca.is_file():
+        env["SSL_CERT_FILE"] = str(ca)
     try:
-        result = subprocess.run(
-            ["opm", "render", "-o", "json", "--", image],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise CatalogGraphError("opm is not available on PATH") from exc
+        if auth.is_file():
+            directory = stack.enter_context(TemporaryDirectory(prefix="enclave-opm-"))
+            # Some opm builds look for config.json even with REGISTRY_AUTH_FILE set.
+            (Path(directory) / "config.json").symlink_to(auth)
+            env.update(DOCKER_CONFIG=directory, REGISTRY_AUTH_FILE=str(auth))
     except OSError as exc:
-        raise CatalogGraphError(f"could not run opm: {exc}") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise CatalogGraphError("opm render timed out after 180 seconds") from exc
-    if result.returncode != 0:
         raise CatalogGraphError(
-            result.stderr.strip() or f"opm exited {result.returncode}"
-        )
+            f"could not configure registry authentication: {exc}"
+        ) from exc
+    return env
+
+
+def _render_channel(
+    image: str, package: str, channel: str, working_dir: Path | None
+) -> JsonObject | None:
+    """Find an OLM channel record in opm's stream of JSON objects."""
+    with ExitStack() as stack:
+        env = _opm_environment(working_dir, stack)
+        try:
+            result = subprocess.run(
+                ["opm", "render", "-o", "json", "--", image],
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+                env=env,
+            )
+        except FileNotFoundError as exc:
+            raise CatalogGraphError("opm is not available on PATH") from exc
+        except OSError as exc:
+            raise CatalogGraphError(f"could not run opm: {exc}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise CatalogGraphError("opm render timed out after 180 seconds") from exc
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"opm exited {result.returncode}"
+        if working_dir is None and any(
+            marker in detail.lower()
+            for marker in ("x509:", "unauthorized", "authentication required")
+        ):
+            detail += "\nPass --config with the Enclave global.yaml to load the mirror CA and pull secret."
+        raise CatalogGraphError(detail)
 
     decoder = json.JSONDecoder()
     next_record = re.compile(r"\S")
@@ -190,11 +226,15 @@ def _render_channel(image: str, package: str, channel: str) -> JsonObject | None
 
 
 def read_catalog_graph(
-    catalog: JsonObject, package: str, channel: str, targets: set[str]
+    catalog: JsonObject,
+    package: str,
+    channel: str,
+    targets: set[str],
+    working_dir: Path | None,
 ) -> JsonObject:
     """Summarize the FBC entries and target membership in the served image."""
     image = _served_image(catalog)
-    record = _render_channel(image, package, channel)
+    record = _render_channel(image, package, channel, working_dir)
     raw_entries = (record or {}).get("entries", [])
     if not isinstance(raw_entries, list) or any(
         not isinstance(entry, dict) or not isinstance(entry.get("name"), str)

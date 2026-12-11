@@ -326,8 +326,9 @@ def test_ambiguous_operator_reports_config_sources(checkout: Path) -> None:
     assert "plugins/lvms/plugin.yaml" in result.stderr
 
 
-def test_catalog_graph_uses_digest_and_preserves_other_evidence(api: Path) -> None:
-    """The optional render targets the running digest and reads streamed JSON."""
+@pytest.fixture
+def graph_api(api: Path) -> tuple[Path, str, str]:
+    """Provide a running LVMS catalog and its target CSV."""
     target = "lvms-operator.v4.21.2"
     image = f"mirror.example.test/redhat/lvms@sha256:{'1' * 64}"
     api.write_text(
@@ -365,6 +366,14 @@ def test_catalog_graph_uses_digest_and_preserves_other_evidence(api: Path) -> No
         }),
         encoding="utf-8",
     )
+    return api, target, image
+
+
+def test_catalog_graph_uses_digest_and_preserves_other_evidence(
+    graph_api: tuple[Path, str, str],
+) -> None:
+    """The optional render targets the running digest and reads streamed JSON."""
+    api, target, image = graph_api
     result = _run("lvms-operator", "--output", "json", "--catalog-graph")
     assert result.exit_code == 0, result.output
     report = json.loads(result.stdout)
@@ -412,3 +421,93 @@ print(json.dumps({{
     assert result.exit_code == 0, result.output
     assert "Collection errors" in result.stdout
     assert "catalog_graph: invalid JSON from opm" in result.stdout
+
+    opm.write_text(
+        f"#!{sys.executable}\nraise SystemExit('tls: x509: unknown authority')\n",
+        encoding="utf-8",
+    )
+    result = _run("lvms-operator", "--catalog-graph")
+    assert result.exit_code == 0, result.output
+    assert "Pass --config with the Enclave global.yaml" in result.stdout
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_catalog_graph_uses_working_dir_registry_files(
+    graph_api: tuple[Path, str, str], override: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolve the configured workingDir and isolate registry credentials to opm."""
+    api, _, _ = graph_api
+    checkout = api.parent
+    default_config = checkout / "config/global.yaml"
+    default_config.parent.mkdir()
+    default_work = checkout / "default-work"
+    default_config.write_text(f"workingDir: {default_work}\n", encoding="utf-8")
+    work = default_work
+    args: tuple[str, ...] = ()
+    if override:
+        config = checkout / "custom.yaml"
+        work = checkout / "override-work"
+        config.write_text(f"workingDir: {work}\n", encoding="utf-8")
+        args = ("--config", str(config))
+
+    ca = work / "data/quay-rootCA/rootCA.pem"
+    ca.parent.mkdir(parents=True)
+    ca.touch()
+    auth = work / "config/pull-secret.json"
+    auth.parent.mkdir()
+    auth.write_text('{"auths": {}}', encoding="utf-8")
+    docker_config = checkout / "host-docker"
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_config))
+    opm = checkout / "bin/opm"
+    opm.write_text(
+        f"""#!{sys.executable}
+import json
+import os
+from pathlib import Path
+
+directory = Path(os.environ["DOCKER_CONFIG"])
+auth = Path({str(auth)!r})
+assert os.environ["SSL_CERT_FILE"] == {str(ca)!r}
+assert os.environ["REGISTRY_AUTH_FILE"] == str(auth)
+assert (directory / "config.json").resolve() == auth
+assert directory.stat().st_mode & 0o077 == 0
+Path("opm-config-path").write_text(str(directory))
+print(json.dumps({{
+    "schema": "olm.channel",
+    "package": "lvms-operator",
+    "name": "stable-4.21",
+    "entries": [],
+}}))
+""",
+        encoding="utf-8",
+    )
+    opm.chmod(0o700)
+
+    result = _run("lvms-operator", "--output", "json", "--catalog-graph", *args)
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["catalog_graph"]["channel_present"]
+    assert not report["errors"]
+    temporary_config = Path((checkout / "opm-config-path").read_text(encoding="utf-8"))
+    assert not temporary_config.exists()
+    assert not docker_config.exists()
+    assert auth.read_text(encoding="utf-8") == '{"auths": {}}'
+
+
+def test_invalid_global_config_only_affects_graph(
+    graph_api: tuple[Path, str, str],
+) -> None:
+    """Keep cluster evidence available without exposing malformed config contents."""
+    api, _, _ = graph_api
+    config = api.parent / "malformed.yaml"
+    config.write_text("pullSecret: [secret-value\n", encoding="utf-8")
+    args = ("--output", "json", "--config", str(config))
+    result = _run("lvms-operator", *args)
+    assert result.exit_code == 0, result.output
+    assert not json.loads(result.stdout)["errors"]
+    result = _run("lvms-operator", "--catalog-graph", *args)
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["csvs"][0]["phase"] == "Succeeded"
+    assert "Cannot parse" in report["errors"]["catalog_graph"]["message"]
+    assert "secret-value" not in result.stdout
