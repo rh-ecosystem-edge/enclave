@@ -90,7 +90,7 @@ jobs:
         id: version
         run: |
           MINOR="${{ steps.line.outputs.minor }}"
-          VERSION="$(./ci/verification/resolve_osac_chart_version.sh "$MINOR")"
+          VERSION="$(uv run --quiet --frozen --package enclave-ci enclave-ci osac resolve-chart-version --line "$MINOR")"
           echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Newest OSAC chart for line $MINOR: $VERSION"
