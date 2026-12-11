@@ -281,7 +281,9 @@ def test_query_failure_is_distinct_from_empty(api: Path) -> None:
     assert "target_plan_missing" not in {
         finding["code"] for finding in report["findings"]
     }
-    api.write_text(json.dumps({"clusterserviceversions": "Forbidden"}), encoding="utf-8")
+    api.write_text(
+        json.dumps({"clusterserviceversions": "Forbidden"}), encoding="utf-8"
+    )
     result = _run("lvms-operator", "--output", "json")
     assert result.exit_code == 0, result.output
     report = json.loads(result.stdout)
@@ -518,3 +520,24 @@ def test_invalid_global_config_only_affects_graph(
     assert report["csvs"][0]["phase"] == "Succeeded"
     assert "Cannot parse" in report["errors"]["catalog_graph"]["message"]
     assert "secret-value" not in result.stdout
+
+
+def test_catalog_graph_rejects_relative_working_dir(
+    graph_api: tuple[Path, str, str],
+) -> None:
+    """Registry files cannot depend on the CLI's launch directory."""
+    api, _, _ = graph_api
+    config = api.parent / "relative.yaml"
+    config.write_text(
+        "workingDir: relative/work\nbaseDomain: example.test\n", encoding="utf-8"
+    )
+    result = _run(
+        "lvms-operator", "--catalog-graph", "--config", str(config), "--output", "json"
+    )
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["csvs"][0]["phase"] == "Succeeded"
+    assert (
+        "workingDir must be an absolute path"
+        in report["errors"]["catalog_graph"]["message"]
+    )

@@ -276,7 +276,13 @@ def _load_working_dir(config: Path | None, checkout: Path | None) -> Path | None
     working_dir = data.get("workingDir") if isinstance(data, dict) else None
     if not isinstance(working_dir, str) or not working_dir.strip():
         raise CatalogGraphError(f"{path} must define a non-empty workingDir")
-    return Path(working_dir).expanduser().absolute()
+    try:
+        directory = Path(working_dir).expanduser()
+    except RuntimeError as exc:
+        raise CatalogGraphError(f"{path} workingDir could not be expanded") from exc
+    if not directory.is_absolute():
+        raise CatalogGraphError(f"{path} workingDir must be an absolute path")
+    return directory
 
 
 def _add_catalog_graph(
