@@ -118,6 +118,10 @@ storage_plugin: lvms
 # Log level for oc-mirror (default: info, options: trace, debug, info, error)
 # ocMirrorLogLevel: debug
 
+# Timeout in seconds for the async oc-mirror Quay mirror task (default: 28800 = 8 hours).
+# Raise for large mirrors on slow storage backends (e.g. external Ceph RadosGW).
+# ocMirrorAsyncTimeout: 28800
+
 # Apply master PinnedImageSet after Quay mirror (default: true). Set false to skip
 # post-mirror prefetch pinning (e.g. faster iteration or when MCO pin step is unwanted).
 # quayPinnedImageSetEnabled: false

@@ -9,6 +9,8 @@
   ansible.builtin.include_tasks: "../../playbooks/tasks/background_task_wait.yaml"
   vars:
     task_id: quay
+    wait_timeout: "{{ ocMirrorAsyncTimeout | int }}"
+    timeout_hint: "If the job simply needs more time, increase ocMirrorAsyncTimeout in config/global.yaml and rerun the playbook."
 
 - name: Delete registries.conf for the oc-mirror process
   ansible.builtin.file:
