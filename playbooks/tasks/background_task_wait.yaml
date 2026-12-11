@@ -42,6 +42,7 @@
     _retry_delay: "{{ retry_delay | default(30) | int }}"
     _cleanup_job_file: "{{ cleanup_job_file | default(true) }}"
     _job_id_file_path: "{{ workingDir }}/logs/{{ task_id }}.async_job_id"
+    _async_job_id_var: "async_{{ task_id }}_job_id"
 
 - name: "Derive the retry count for background task waiting"
   ansible.builtin.set_fact:
@@ -71,15 +72,15 @@
 
       The job ID should be available in: {{ _job_id_file_path }}
 
-- name: "Set {{ task_id }} async job ID"
+- name: "Set {{ task_id }} async job ID from file"
   ansible.builtin.set_fact:
-    _task_async_job_id: "{{ _async_job_id_file_content.content | b64decode | trim }}"
+    "{{ _async_job_id_var }}": "{{ _async_job_id_file_content.content | b64decode | trim }}"
 
 - name: "Wait for {{ task_id }} async task to complete"
   block:
     - name: "Poll {{ task_id }} async task until completion"
       ansible.builtin.async_status:
-        jid: "{{ _task_async_job_id }}"
+        jid: "{{ lookup('vars', _async_job_id_var) }}"
       register: _async_task_result
       until: _async_task_result.finished | bool
       retries: "{{ _max_retries | int }}"
@@ -106,7 +107,7 @@
     - name: "Report {{ task_id }} poll failure"
       ansible.builtin.fail:
         msg: |
-          Failed to poll async job {{ _task_async_job_id | default('unknown') }} for {{ task_id }}:
+          Failed to poll async job {{ lookup('vars', _async_job_id_var) | default('unknown') }} for {{ task_id }}:
           {{ _async_task_result.msg | default(_async_task_result | to_nice_json) }}
 
 - name: "Display {{ task_id }} results"
