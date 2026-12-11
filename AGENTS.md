@@ -21,10 +21,11 @@ plugins/         Optional components (lvms, odf, openshift-ai, nvidia-gpu, vast-
 experiences/     Experience bundles (collections of plugins, e.g. osac, aiaas)
 src/             Python source root; a uv workspace (root package + members)
   enclave/       Shipped root package (the `enclave` CLI), installed on clients
-    cli.py       Unified CLI entry point (reconcile + tools subcommands)
+    cli.py       Unified CLI entry point (reconcile, tools, debug)
     utils.py     Shared utilities (configure_logging, etc.) for the enclave package
     reconcile/   Cluster/operator version reconciliation (enclave reconcile subcommand)
-    tools/       Additional tools (enclave tools subcommand); new shipped tools go here
+    tools/       General-purpose shipped tools (enclave tools subcommand)
+    debug/       Read-only troubleshooting tools (enclave debug subcommand)
   enclave_ci/    CI-only workspace member (the `enclave-ci` CLI); never shipped to clients
     pyproject.toml   Member project metadata + its own dependencies
     enclave_ci/  Package code (cli.py, cert_gen/, environment/ (vm_infra.py), verify/, ...)
@@ -107,7 +108,9 @@ root `[tool.uv.workspace] members` and are excluded from the release tarball
 
 **Where code goes.**
 - Shipped code (runs on a client/Landing Zone): a package under `src/enclave/`.
-  New shipped tools go under `src/enclave/tools/` (exposed via `enclave tools`).
+  General-purpose tools go under `src/enclave/tools/` (exposed via `enclave tools`).
+  Debug-only, read-only diagnostics go under `src/enclave/debug/` (exposed via
+  `enclave debug`).
 - CI/runner-only code (never installed on clients, e.g. certificate generation,
   test-env provisioning): a workspace member under `src/`. Add it to the root
   `[tool.uv.workspace] members`, give it its own `pyproject.toml` (with its own
