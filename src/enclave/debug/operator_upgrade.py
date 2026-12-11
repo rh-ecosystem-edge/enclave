@@ -327,7 +327,10 @@ def _add_catalog_graph(
 @click.option(
     "--config",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="Enclave global.yaml for catalog registry access. Defaults to config/global.yaml in the active checkout.",
+    help=(
+        "Enclave global.yaml for catalog registry access. "
+        "Defaults to config/global.yaml in the active checkout."
+    ),
 )
 def operator_upgrade(
     name: str, output: str, catalog_graph: bool, config: Path | None
