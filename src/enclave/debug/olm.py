@@ -154,35 +154,55 @@ def _served_image(catalog: JsonObject) -> str:
     return image
 
 
-def _opm_environment(working_dir: Path | None, stack: ExitStack) -> dict[str, str]:
+def _opm_environment(
+    working_dir: Path, registry: str, stack: ExitStack
+) -> dict[str, str]:
     """Configure registry access for the opm process."""
-    env = os.environ.copy()
-    if working_dir is None:
-        return env
-
     ca = working_dir / "data/quay-rootCA/rootCA.pem"
-    auth = working_dir / "config/pull-secret.json"
-    if ca.is_file():
-        env["SSL_CERT_FILE"] = str(ca)
+    if not ca.is_file():
+        raise CatalogGraphError(f"Mirror CA not found: {ca}")
+    pull_secret = working_dir / "config/pull-secret.json"
     try:
-        if auth.is_file():
-            directory = stack.enter_context(TemporaryDirectory(prefix="enclave-opm-"))
-            # Some opm builds look for config.json even with REGISTRY_AUTH_FILE set.
-            (Path(directory) / "config.json").symlink_to(auth)
-            env.update(DOCKER_CONFIG=directory, REGISTRY_AUTH_FILE=str(auth))
+        with pull_secret.open(encoding="utf-8") as stream:
+            auth = json.load(stream)["auths"][registry]["auth"]
+    except OSError as exc:
+        raise CatalogGraphError(f"Cannot read {pull_secret}: {exc.strerror}") from exc
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise CatalogGraphError(f"Cannot parse {pull_secret} as JSON") from exc
+    except (KeyError, TypeError) as exc:
+        raise CatalogGraphError(
+            f"No mirror credentials for {registry} in {pull_secret}"
+        ) from exc
+    if not isinstance(auth, str) or not auth.strip():
+        raise CatalogGraphError(
+            f"No mirror credentials for {registry} in {pull_secret}"
+        )
+
+    try:
+        directory = stack.enter_context(TemporaryDirectory(prefix="enclave-opm-"))
+        # Some opm builds look for config.json even with REGISTRY_AUTH_FILE set.
+        auth_file = Path(directory) / "config.json"
+        with auth_file.open("x", encoding="utf-8") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump({"auths": {registry: {"auth": auth}}}, stream)
     except OSError as exc:
         raise CatalogGraphError(
-            f"could not configure registry authentication: {exc}"
+            f"Could not configure registry authentication: {exc.strerror}"
         ) from exc
-    return env
+    return {
+        **os.environ,
+        "SSL_CERT_FILE": str(ca),
+        "DOCKER_CONFIG": directory,
+        "REGISTRY_AUTH_FILE": str(auth_file),
+    }
 
 
 def _render_channel(
-    image: str, package: str, channel: str, working_dir: Path | None
+    image: str, package: str, channel: str, working_dir: Path, registry: str
 ) -> JsonObject | None:
     """Find an OLM channel record in opm's stream of JSON objects."""
     with ExitStack() as stack:
-        env = _opm_environment(working_dir, stack)
+        env = _opm_environment(working_dir, registry, stack)
         try:
             result = subprocess.run(
                 ["opm", "render", "-o", "json", "--", image],
@@ -199,16 +219,9 @@ def _render_channel(
         except subprocess.TimeoutExpired as exc:
             raise CatalogGraphError("opm render timed out after 180 seconds") from exc
     if result.returncode != 0:
-        detail = result.stderr.strip() or f"opm exited {result.returncode}"
-        if working_dir is None and any(
-            marker in detail.lower()
-            for marker in ("x509:", "unauthorized", "authentication required")
-        ):
-            detail += (
-                "\nPass --config with the Enclave global.yaml "
-                "to load the mirror CA and pull secret."
-            )
-        raise CatalogGraphError(detail)
+        raise CatalogGraphError(
+            result.stderr.strip() or f"opm exited {result.returncode}"
+        )
 
     decoder = json.JSONDecoder()
     next_record = re.compile(r"\S")
@@ -233,11 +246,17 @@ def read_catalog_graph(
     package: str,
     channel: str,
     targets: set[str],
-    working_dir: Path | None,
+    working_dir: Path,
+    registry: str,
 ) -> JsonObject:
     """Summarize the FBC entries and target membership in the served image."""
     image = _served_image(catalog)
-    record = _render_channel(image, package, channel, working_dir)
+    host, separator, _ = image.partition("/")
+    if not separator or host.lower() != registry:
+        raise CatalogGraphError(
+            f"Catalog image registry {host!r} does not match the Enclave mirror {registry}."
+        )
+    record = _render_channel(image, package, channel, working_dir, registry)
     raw_entries = (record or {}).get("entries", [])
     if not isinstance(raw_entries, list) or any(
         not isinstance(entry, dict) or not isinstance(entry.get("name"), str)

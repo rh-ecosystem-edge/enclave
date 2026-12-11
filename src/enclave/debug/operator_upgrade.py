@@ -1,6 +1,7 @@
 """Inspect one Enclave operator's upgrade state without changing the cluster."""
 
 import json
+import re
 from pathlib import Path
 
 import click
@@ -257,23 +258,28 @@ def _collect_live_state(
         )
 
 
-def _load_working_dir(config: Path | None, checkout: Path | None) -> Path | None:
-    """Read the deployment working directory from the selected global config."""
+def _load_mirror_config(config: Path | None, checkout: Path | None) -> tuple[Path, str]:
+    """Resolve the working directory and trusted mirror from Enclave config."""
     path = config or (checkout / "config/global.yaml" if checkout else None)
     if path is None:
-        return None
+        raise CatalogGraphError(
+            "Pass --config with the Enclave global.yaml "
+            "to load the mirror CA and pull secret."
+        )
     try:
         with path.open(encoding="utf-8") as stream:
             data = yaml.safe_load(stream)
     except FileNotFoundError as exc:
-        if config is None:
-            return None
-        raise CatalogGraphError(f"Config file not found: {path}") from exc
+        raise CatalogGraphError(
+            f"Config file not found: {path}. Pass --config with the Enclave global.yaml."
+        ) from exc
     except OSError as exc:
         raise CatalogGraphError(f"Cannot read {path}: {exc.strerror}") from exc
     except (yaml.YAMLError, UnicodeError) as exc:
         raise CatalogGraphError(f"Cannot parse {path} as YAML") from exc
-    working_dir = data.get("workingDir") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise CatalogGraphError(f"{path} must contain a YAML mapping")
+    working_dir = data.get("workingDir")
     if not isinstance(working_dir, str) or not working_dir.strip():
         raise CatalogGraphError(f"{path} must define a non-empty workingDir")
     try:
@@ -282,7 +288,13 @@ def _load_working_dir(config: Path | None, checkout: Path | None) -> Path | None
         raise CatalogGraphError(f"{path} workingDir could not be expanded") from exc
     if not directory.is_absolute():
         raise CatalogGraphError(f"{path} workingDir must be an absolute path")
-    return directory
+    domain = data.get("baseDomain")
+    if (
+        not isinstance(domain, str)
+        or re.fullmatch(r"[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*", domain) is None
+    ):
+        raise CatalogGraphError(f"{path} must define a valid baseDomain")
+    return directory, f"mirror.{domain.lower()}:8443"
 
 
 def _add_catalog_graph(
@@ -302,12 +314,14 @@ def _add_catalog_graph(
         }
         return
     try:
+        working_dir, registry = _load_mirror_config(config, checkout)
         report["catalog_graph"] = read_catalog_graph(
             report["catalog"],
             subscription.get("package") or desired["name"],
             channel,
             targets,
-            _load_working_dir(config, checkout),
+            working_dir,
+            registry,
         )
     except CatalogGraphError as exc:
         report["errors"]["catalog_graph"] = {
@@ -328,7 +342,7 @@ def _add_catalog_graph(
 @click.option(
     "--catalog-graph",
     is_flag=True,
-    help="Inspect the desired channel in the served catalog image using opm.",
+    help="Inspect the served catalog image from the configured Enclave mirror.",
 )
 @click.option(
     "--config",

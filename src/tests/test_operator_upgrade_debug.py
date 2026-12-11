@@ -339,7 +339,7 @@ def test_ambiguous_operator_reports_config_sources(checkout: Path) -> None:
 def graph_api(api: Path) -> tuple[Path, str, str]:
     """Provide a running LVMS catalog and its target CSV."""
     target = "lvms-operator.v4.21.2"
-    image = f"mirror.example.test/redhat/lvms@sha256:{'1' * 64}"
+    image = f"mirror.example.test:8443/redhat/lvms@sha256:{'1' * 64}"
     api.write_text(
         json.dumps({
             "subscriptions": [
@@ -378,11 +378,43 @@ def graph_api(api: Path) -> tuple[Path, str, str]:
     return api, target, image
 
 
+def _write_graph_config(config: Path, work: Path) -> None:
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        f"workingDir: {work}\nbaseDomain: example.test\n", encoding="utf-8"
+    )
+
+
+@pytest.fixture
+def mirror_credentials() -> dict[str, dict[str, str]]:
+    """Provide credentials for the mirror and an unrelated registry."""
+    return {
+        "mirror.example.test:8443": {"auth": "bWlycm9yOnBhc3M="},
+        "external.example.test": {"auth": "b3RoZXI6cGFzcw=="},
+    }
+
+
+def _write_registry_files(
+    work: Path, credentials: dict[str, dict[str, str]]
+) -> tuple[Path, Path]:
+    ca = work / "data/quay-rootCA/rootCA.pem"
+    ca.parent.mkdir(parents=True)
+    ca.touch()
+    auth = work / "config/pull-secret.json"
+    auth.parent.mkdir()
+    auth.write_text(json.dumps({"auths": credentials}), encoding="utf-8")
+    return ca, auth
+
+
 def test_catalog_graph_uses_digest_and_preserves_other_evidence(
     graph_api: tuple[Path, str, str],
+    mirror_credentials: dict[str, dict[str, str]],
 ) -> None:
     """The optional render targets the running digest and reads streamed JSON."""
     api, target, image = graph_api
+    work = api.parent / "work"
+    _write_graph_config(api.parent / "config/global.yaml", work)
+    _write_registry_files(work, mirror_credentials)
     result = _run("lvms-operator", "--output", "json", "--catalog-graph")
     assert result.exit_code == 0, result.output
     report = json.loads(result.stdout)
@@ -431,40 +463,29 @@ print(json.dumps({{
     assert "Collection errors" in result.stdout
     assert "catalog_graph: invalid JSON from opm" in result.stdout
 
-    opm.write_text(
-        f"#!{sys.executable}\nraise SystemExit('tls: x509: unknown authority')\n",
-        encoding="utf-8",
-    )
-    result = _run("lvms-operator", "--catalog-graph")
-    assert result.exit_code == 0, result.output
-    assert "Pass --config with the Enclave global.yaml" in result.stdout
-
 
 @pytest.mark.parametrize("override", [False, True])
 def test_catalog_graph_uses_working_dir_registry_files(
-    graph_api: tuple[Path, str, str], override: bool, monkeypatch: pytest.MonkeyPatch
+    graph_api: tuple[Path, str, str],
+    mirror_credentials: dict[str, dict[str, str]],
+    override: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Resolve the configured workingDir and isolate registry credentials to opm."""
     api, _, _ = graph_api
     checkout = api.parent
-    default_config = checkout / "config/global.yaml"
-    default_config.parent.mkdir()
-    default_work = checkout / "default-work"
-    default_config.write_text(f"workingDir: {default_work}\n", encoding="utf-8")
-    work = default_work
+    work = checkout / "default-work"
+    _write_graph_config(checkout / "config/global.yaml", work)
     args: tuple[str, ...] = ()
     if override:
         config = checkout / "custom.yaml"
         work = checkout / "override-work"
-        config.write_text(f"workingDir: {work}\n", encoding="utf-8")
+        _write_graph_config(config, work)
         args = ("--config", str(config))
 
-    ca = work / "data/quay-rootCA/rootCA.pem"
-    ca.parent.mkdir(parents=True)
-    ca.touch()
-    auth = work / "config/pull-secret.json"
-    auth.parent.mkdir()
-    auth.write_text('{"auths": {}}', encoding="utf-8")
+    ca, auth = _write_registry_files(work, mirror_credentials)
+    mirror = "mirror.example.test:8443"
+    scoped_auth = {"auths": {mirror: mirror_credentials[mirror]}}
     docker_config = checkout / "host-docker"
     monkeypatch.setenv("DOCKER_CONFIG", str(docker_config))
     opm = checkout / "bin/opm"
@@ -475,10 +496,11 @@ import os
 from pathlib import Path
 
 directory = Path(os.environ["DOCKER_CONFIG"])
-auth = Path({str(auth)!r})
+auth = directory / "config.json"
 assert os.environ["SSL_CERT_FILE"] == {str(ca)!r}
 assert os.environ["REGISTRY_AUTH_FILE"] == str(auth)
-assert (directory / "config.json").resolve() == auth
+assert json.loads(auth.read_text()) == {scoped_auth!r}
+assert auth.stat().st_mode & 0o077 == 0
 assert directory.stat().st_mode & 0o077 == 0
 Path("opm-config-path").write_text(str(directory))
 print(json.dumps({{
@@ -500,7 +522,64 @@ print(json.dumps({{
     temporary_config = Path((checkout / "opm-config-path").read_text(encoding="utf-8"))
     assert not temporary_config.exists()
     assert not docker_config.exists()
-    assert auth.read_text(encoding="utf-8") == '{"auths": {}}'
+    assert json.loads(auth.read_text(encoding="utf-8")) == {"auths": mirror_credentials}
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("no_config", "Pass --config"),
+        ("wrong_host", "does not match the Enclave mirror"),
+        ("wrong_port", "does not match the Enclave mirror"),
+        ("no_ca", "Mirror CA not found"),
+        ("no_auth_file", "Cannot read"),
+        ("no_mirror_auth", "No mirror credentials for mirror.example.test:8443"),
+    ],
+)
+def test_catalog_graph_does_not_pull_without_trusted_registry_access(
+    graph_api: tuple[Path, str, str],
+    mirror_credentials: dict[str, dict[str, str]],
+    case: str,
+    message: str,
+) -> None:
+    """Refuse to invoke opm when the registry or its credentials cannot be verified."""
+    api, target, image = graph_api
+    checkout = api.parent
+    work = checkout / "work"
+    if case != "no_config":
+        _write_graph_config(checkout / "config/global.yaml", work)
+    if case == "no_mirror_auth":
+        mirror_credentials.pop("mirror.example.test:8443")
+    ca, auth = _write_registry_files(work, mirror_credentials)
+    if case == "no_ca":
+        ca.unlink()
+    if case == "no_auth_file":
+        auth.unlink()
+    if case in {"wrong_host", "wrong_port"}:
+        host = (
+            "external.example.test:8443"
+            if case == "wrong_host"
+            else "mirror.example.test:443"
+        )
+        wrong_image = f"{host}/{image.split('/', 1)[1]}"
+        api.write_text(
+            api.read_text(encoding="utf-8").replace(image, wrong_image),
+            encoding="utf-8",
+        )
+
+    opm = checkout / "bin/opm"
+    opm.write_text(
+        f"#!{sys.executable}\nfrom pathlib import Path\nPath('opm-ran').touch()\n",
+        encoding="utf-8",
+    )
+    opm.chmod(0o700)
+    result = _run("lvms-operator", "--output", "json", "--catalog-graph")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["csvs"][0]["name"] == target
+    assert report["catalog_graph"] is None
+    assert message in report["errors"]["catalog_graph"]["message"]
+    assert not (checkout / "opm-ran").exists()
 
 
 def test_invalid_global_config_only_affects_graph(
