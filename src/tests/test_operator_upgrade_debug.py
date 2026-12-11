@@ -281,9 +281,16 @@ def test_query_failure_is_distinct_from_empty(api: Path) -> None:
     assert "target_plan_missing" not in {
         finding["code"] for finding in report["findings"]
     }
-    api.write_text("{}", encoding="utf-8")
+    api.write_text(json.dumps({"clusterserviceversions": "Forbidden"}), encoding="utf-8")
     result = _run("lvms-operator", "--output", "json")
-    assert json.loads(result.stdout)["install_plans"] == []
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["install_plans"] == []
+    assert report["csvs"] is None
+    assert "csvs" in report["errors"]
+    assert "target_plan_missing" not in {
+        finding["code"] for finding in report["findings"]
+    }
 
 
 @pytest.mark.usefixtures("api")

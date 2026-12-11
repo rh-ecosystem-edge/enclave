@@ -75,10 +75,11 @@ def _plan_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
             )
         if plan["phase"] == "Failed":
             yield "install_plan_failed", f"InstallPlan {plan['name']} reports Failed."
+    csvs = report["csvs"]
+    if csvs is None:
+        return
     planned = {csv for plan in plans for csv in plan["target_csvs"]}
-    succeeded = {
-        csv["name"] for csv in report["csvs"] or [] if csv["phase"] == "Succeeded"
-    }
+    succeeded = {csv["name"] for csv in csvs if csv["phase"] == "Succeeded"}
     missing = set(report["desired_state"]["target_csvs"]) - planned - succeeded
     if missing:
         yield (
