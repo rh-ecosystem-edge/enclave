@@ -1,7 +1,7 @@
 name: E2E OSAC (Scheduled)
 
-# Nightly OSAC plugin stack E2E deployment. Dispatches the e2e-osac workflow
-# so the full OSAC plugin chain runs on a daily schedule.
+# Scheduled OSAC plugin stack E2E deployment. Dispatches the e2e-osac workflow
+# daily; e2e-osac alternates the configured chart release lines by UTC day.
 
 on:
   schedule:
@@ -25,5 +25,6 @@ jobs:
           gh workflow run e2e-osac.yml \
             --ref "${REF}" \
             -f send-slack-notification=true \
+            -f chart-minor=auto \
             -R "${REPO}"
-          echo "Dispatched OSAC E2E nightly run" | tee -a $GITHUB_STEP_SUMMARY
+          echo "Dispatched OSAC E2E run with automatic chart line selection" | tee -a $GITHUB_STEP_SUMMARY
