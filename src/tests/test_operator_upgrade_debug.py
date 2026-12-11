@@ -419,7 +419,8 @@ def test_catalog_graph_uses_digest_and_preserves_other_evidence(
     assert report["csvs"][0]["phase"] == "Succeeded"
     assert "opm" in report["errors"]["catalog_graph"]["message"]
 
-    opm = api.parent / "bin/opm"
+    opm = work / "bin/opm"
+    opm.parent.mkdir()
     opm.write_text(
         f"""#!{sys.executable}
 import json

@@ -12,3 +12,6 @@ control_binaries:
   oc_mirror:
     url: "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/4.21.32/oc-mirror.tar.gz"
     checksum: "sha256:730660229becb6526725bd017e9482b3d01bd9b725f88065e702027cd40de6ca"
+  opm:
+    url: "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/4.21.32/opm-linux-rhel9.tar.gz"
+    checksum: "sha256:097314ddec805962535c6b1bf3f3064e1a2447e2c7c26ad977a469d22ade6afd"

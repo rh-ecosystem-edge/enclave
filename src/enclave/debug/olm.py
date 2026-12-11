@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
@@ -201,11 +202,13 @@ def _render_channel(
     image: str, package: str, channel: str, working_dir: Path, registry: str
 ) -> JsonObject | None:
     """Find an OLM channel record in opm's stream of JSON objects."""
+    bin_dir = working_dir / "bin"
+    opm = shutil.which("opm", path=str(bin_dir)) or "opm"
     with ExitStack() as stack:
         env = _opm_environment(working_dir, registry, stack)
         try:
             result = subprocess.run(
-                ["opm", "render", "-o", "json", "--", image],
+                [opm, "render", "-o", "json", "--", image],
                 capture_output=True,
                 text=True,
                 timeout=180,
@@ -213,7 +216,9 @@ def _render_channel(
                 env=env,
             )
         except FileNotFoundError as exc:
-            raise CatalogGraphError("opm is not available on PATH") from exc
+            raise CatalogGraphError(
+                f"opm is not available in {bin_dir} or on PATH"
+            ) from exc
         except OSError as exc:
             raise CatalogGraphError(f"could not run opm: {exc}") from exc
         except subprocess.TimeoutExpired as exc:

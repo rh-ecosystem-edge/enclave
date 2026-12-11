@@ -86,3 +86,29 @@
   ansible.builtin.file:
     path: "{{ workingDir }}/bin/oc-mirror"
     mode: "0755"
+
+- name: Download opm
+  ansible.builtin.get_url:
+    url: "{{ control_binaries.opm.url }}"
+    dest: "{{ workingDir }}/dist/opm-linux-rhel9.tar.gz"
+    checksum: "{{ control_binaries.opm.checksum }}"
+    timeout: "{{ download_timeout }}"
+  register: _download_opm
+  retries: "{{ download_retries }}"
+  delay: "{{ download_delay }}"
+  until: _download_opm is success
+
+- name: Extract the opm binary
+  ansible.builtin.unarchive:
+    src: "{{ workingDir }}/dist/opm-linux-rhel9.tar.gz"
+    dest: "{{ workingDir }}/dist/"
+    remote_src: true
+    include:
+      - opm-rhel9
+
+- name: Install opm in the working directory
+  ansible.builtin.copy:
+    src: "{{ workingDir }}/dist/opm-rhel9"
+    dest: "{{ workingDir }}/bin/opm"
+    remote_src: true
+    mode: "0755"
