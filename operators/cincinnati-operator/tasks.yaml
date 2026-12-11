@@ -5,9 +5,16 @@
     updateservice_graph_url: "https://service-route-openshift-update-service.apps.{{ clusterName }}.{{ baseDomain }}/api/upgrades_info/v1/graph"
 
 # UpdateService requires image.config additionalTrustedCA with updateservice-registry
-# before graph-builder can scrape the mirrored release repository over TLS.
+# before graph-builder can scrape its configured release repository over TLS.
 - name: Trust Quay registry CA in image.config for UpdateService
   ansible.builtin.include_tasks: ../../playbooks/tasks/trust_quay_registry_ca_for_image_config.yaml
+
+- name: Select the registry for UpdateService images
+  ansible.builtin.set_fact:
+    updateservice_image_registry: >-
+      {{ quayHostname ~ ':8443'
+         if disconnected | default(true) | bool
+         else quay_registry_hostname }}
 
 - name: Create OpenShift Update Service application object
   environment:
@@ -21,8 +28,8 @@
         name: service
         namespace: openshift-update-service
       spec:
-        graphDataImage: registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }}/openshift/graph-image
-        releases: registry-quay-quay-enterprise.apps.{{ clusterName }}.{{ baseDomain }}/openshift/release-images
+        graphDataImage: "{{ updateservice_image_registry }}/openshift/graph-image"
+        releases: "{{ updateservice_image_registry }}/openshift/release-images"
         replicas: "{{ updateservice_replicas }}"
   register: r_update_service
   retries: "{{ k8s_retries }}"

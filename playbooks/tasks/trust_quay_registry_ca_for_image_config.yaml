@@ -28,12 +28,20 @@
   changed_when: false
 
 # UpdateService operator requires updateservice-registry; nodes use the registry hostname key.
+# In disconnected mode OSUS scrapes the Landing Zone mirror registry, so
+# updateservice-registry must hold exactly its CA, not a concatenated bundle:
+# cincinnati parses each mounted .pem as a single certificate and skips the
+# file entirely on any parse error.
 - name: Set Quay registry CA ConfigMap data keys
   ansible.builtin.set_fact:
     quay_registry_ca_configmap_data: >-
       {{ {
         quay_registry_hostname: quay_registry_ca_resolved.stdout,
-        'updateservice-registry': quay_registry_ca_resolved.stdout
+        'updateservice-registry': (
+          lookup('ansible.builtin.file', quayCAPath)
+          if disconnected | default(true) | bool
+          else quay_registry_ca_resolved.stdout
+        )
       } }}
 
 - name: Get current image config additionalTrustedCA ConfigMap name

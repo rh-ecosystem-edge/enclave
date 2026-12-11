@@ -1,0 +1,82 @@
+---
+# Move an existing disconnected UpdateService to the Landing Zone mirror registry.
+# The regular Cincinnati operator task applies this image configuration on fresh
+# installs; this migration updates clusters that already have the UpdateService.
+
+- name: Read the existing UpdateService before migrating its image references
+  when: disconnected | default(true) | bool
+  kubernetes.core.k8s_info:
+    api_version: updateservice.operator.openshift.io/v1
+    kind: UpdateService
+    name: service
+    namespace: openshift-update-service
+  register: r_updateservice_image_migration
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+
+- name: Point the existing UpdateService at the Landing Zone mirror registry
+  when:
+    - disconnected | default(true) | bool
+    - r_updateservice_image_migration.resources | default([]) | length > 0
+  kubernetes.core.k8s:
+    state: patched
+    api_version: updateservice.operator.openshift.io/v1
+    kind: UpdateService
+    name: service
+    namespace: openshift-update-service
+    merge_type: merge
+    definition:
+      spec:
+        graphDataImage: "{{ quayHostname }}:8443/openshift/graph-image"
+        releases: "{{ quayHostname }}:8443/openshift/release-images"
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+
+- name: Wait for UpdateService registry CA condition
+  when:
+    - disconnected | default(true) | bool
+    - r_updateservice_image_migration.resources | default([]) | length > 0
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  kubernetes.core.k8s_info:
+    api_version: updateservice.operator.openshift.io/v1
+    kind: UpdateService
+    name: service
+    namespace: openshift-update-service
+  register: r_update_service_registry_ca
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: >-
+    r_update_service_registry_ca.resources | default([]) | length > 0
+    and (
+      r_update_service_registry_ca.resources[0].status.conditions | default([])
+      | selectattr('type', 'equalto', 'RegistryCACertFound')
+      | selectattr('status', 'equalto', 'True')
+      | list | length > 0
+    )
+
+- name: Wait for UpdateService deployment pods to be ready
+  when:
+    - disconnected | default(true) | bool
+    - r_updateservice_image_migration.resources | default([]) | length > 0
+  vars:
+    # Match the Cincinnati operator's default when the existing spec omits replicas.
+    updateservice_replicas: >-
+      {{ r_updateservice_image_migration.resources[0].spec.replicas | default(3) }}
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: service
+    namespace: openshift-update-service
+  register: r_update_service_deployment
+  retries: 60
+  delay: 10
+  until: >-
+    r_update_service_deployment.resources | default([]) | length > 0
+    and r_update_service_deployment.resources[0].status.replicas | default(0) == (updateservice_replicas | int)
+    and r_update_service_deployment.resources[0].status.readyReplicas | default(0) == (updateservice_replicas | int)
+    and r_update_service_deployment.resources[0].status.updatedReplicas | default(0) == (updateservice_replicas | int)
+    and r_update_service_deployment.resources[0].status.availableReplicas | default(0) == (updateservice_replicas | int)
+  failed_when: false

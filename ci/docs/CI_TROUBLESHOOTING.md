@@ -86,6 +86,9 @@ artifacts/
     ├── events.txt              All events + Warning-only events (FailedScheduling, etc.)
     ├── pods.txt                All pods + Pending/Failed/not-Running selectors
     ├── <ns>_<pod>.log          Problem-pod logs (all containers, --previous, describe)
+    ├── updateservice-diagnostics-*/ UpdateService spec/status, pod readiness, PDBs,
+    │                               graph-builder logs and mounted runtime trust bundles,
+    │                               configured CA bundle, source mirror CA, registry chain
     ├── plugin-diagnostics/     Per-plugin namespace state (events w/ node names redacted; ODF: StorageCluster/CephCluster state/phase/message/conditions, CSI CRs (ClientProfile phase/message), NooBaa phase/conditions + backingstores + PVCs, configmaps + ceph-csi-config keys/sizes, ctrlplugin configmap mounts, operator + csi-rbdplugin + noobaa-operator logs, secret names)
     └── quay-diagnostics-*/     Quay (see below)
         ├── quayregistry.yaml   QuayRegistry CR — .status.conditions is the operator's own diagnosis
@@ -132,6 +135,7 @@ URLs are stripped — but treat them as best-effort: do not add raw secret dumps
 | --- | --- |
 | `ProgressDeadlineExceeded`, rollout never completes | When `wait_mcp` fails, its message includes the MCPs, redacted node/pod details, PodDisruptionBudgets and the last warning events (a PDB with `ALLOWED DISRUPTIONS 0` plus a node in `SchedulingDisabled` means a blocked drain; a pending replacement pod is the usual reason a drain stays blocked). For the full history: `cluster/events.txt` (`FailedScheduling`, `Insufficient memory/cpu`), `cluster/pods.txt` (Pending pod), the Pending pod's `*_describe.txt` |
 | Quay unhealthy / crashloop | After a mirror rollout, the "hub Quay app … has no ready replica" failure already names the not-running pods and why (all storage backends). Then `cluster/quay-diagnostics-*/quayregistry.yaml` (`.status.conditions`), `overview.txt`, per-pod `*.log` and `*_previous.log`, `health-instance.txt` |
+| UpdateService cannot scrape mirrored releases / TLS verification fails | `cluster/updateservice-diagnostics-*/pods/*/graph-builder*.log`, the pod's `tls-ca-bundle.pem` and `ca-bundle.trust.crt` (exact runtime trust files), `trust/updateservice-registry.pem` (configured bundle), `trust/quay-rootCA.pem` (source CA), `trust/mirror-registry-chain.pem`, `trust/certificate-verification.txt` and `trust/certificate-validation.txt`, then `updateservice.json`, `deployment.json`, `pdb.json`, and `events.txt` |
 | Operator/ClusterOperator degraded | `cluster/cluster-status.txt` (degraded CO list), then the operator pod logs under `cluster/` |
 | PVC unbound / storage | `cluster/events.txt` (ProvisioningFailed), `cluster/plugin-diagnostics/openshift-storage.txt` (events with node names redacted, StorageCluster/CephCluster state/phase/message/conditions, CSI CRs (ClientProfile phase/message), NooBaa phase/conditions, backingstores, PVCs, ceph-csi-config keys/sizes, ctrlplugin configmap volumes/mounts, rook/ceph-csi/ocs-operator/csi-rbdplugin/noobaa-operator logs, secret names), `cluster/quay-diagnostics-*/overview.txt` (PVCs), `libvirt/` storage |
 | Mirroring / disconnected image pull | `landing-zone/pipeline-logs/` (`oc-mirror*`, `mirroring_errors_*`) |

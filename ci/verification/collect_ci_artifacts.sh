@@ -894,6 +894,290 @@ collect_cluster_quay_diagnostics() {
     fi
 }
 
+collect_cluster_updateservice_diagnostics() {
+    local lz_ip="$1"
+
+    info "Collecting UpdateService registry trust diagnostics..."
+    # Let the remote timeout stop readers before the packaging SSH call starts.
+    LZ_CMD_TIMEOUT=620 ssh_lz_script "$lz_ip" \
+        "ARTIFACT_TIMESTAMP=${TIMESTAMP} timeout -k 5 600" <<'REMOTE' \
+        || warn "Could not collect UpdateService diagnostics"
+set -euo pipefail
+
+export KUBECONFIG=/home/cloud-user/sessions/1/ocp-cluster/auth/kubeconfig
+export PATH=/home/cloud-user/sessions/1/bin:$PATH
+oc() { command oc --request-timeout=30s "$@"; }
+
+out="/tmp/updateservice-diagnostics-${ARTIFACT_TIMESTAMP}"
+trust_dir="${out}/trust"
+mkdir -p "${trust_dir}"
+
+updateservice_available=false
+updateservice_raw="${out}/updateservice.raw.json"
+if oc get updateservice service -n openshift-update-service -o json \
+    > "${updateservice_raw}" 2> "${out}/updateservice-error.txt"; then
+    jq '{metadata: {name: .metadata.name, namespace: .metadata.namespace},
+         spec: {graphDataImage: .spec.graphDataImage, releases: .spec.releases,
+                replicas: .spec.replicas}, status: .status}' \
+        "${updateservice_raw}" > "${out}/updateservice.json"
+    updateservice_available=true
+else
+    printf '%s\n' '{"error":"UpdateService object unavailable; see updateservice-error.txt"}' \
+        > "${out}/updateservice.json"
+fi
+rm -f "${updateservice_raw}"
+
+pods_raw="${out}/pods.raw.json"
+if oc get pods -n openshift-update-service -o json \
+    > "${pods_raw}" 2> "${out}/pods-error.txt"; then
+    jq '[.items[] | {name: .metadata.name, phase: .status.phase,
+          conditions: .status.conditions,
+          containers: [(.status.containerStatuses // [])[] |
+            {name, image, ready, restartCount, state}]}]' \
+        "${pods_raw}" > "${out}/pods.json"
+
+    # Capture graph-builder logs even when Kubernetes reports the pod as Running;
+    # the generic problem-pod collector only selects non-running or restarting pods.
+    while IFS= read -r pod_name; do
+        [ -n "${pod_name}" ] || continue
+        pod_dir="${out}/pods/${pod_name}"
+        mkdir -p "${pod_dir}"
+        oc describe pod -n openshift-update-service "${pod_name}" \
+            > "${pod_dir}/describe.txt" 2>&1 || true
+        oc logs -n openshift-update-service "${pod_name}" -c graph-builder \
+            --tail=3000 > "${pod_dir}/graph-builder.log" 2>&1 || true
+        oc logs -n openshift-update-service "${pod_name}" -c graph-builder \
+            --previous --tail=3000 > "${pod_dir}/graph-builder_previous.log" 2>&1 || true
+
+        # These are the exact system trust bundles named by graph-builder's
+        # diagnostics. Preserve their bytes so malformed PEM content is visible.
+        for ca_file in tls-ca-bundle.pem ca-bundle.trust.crt; do
+            oc exec -n openshift-update-service "${pod_name}" -c graph-builder -- \
+                cat "/etc/pki/ca-trust/extracted/${ca_file}" \
+                > "${pod_dir}/${ca_file}" \
+                2> "${pod_dir}/${ca_file}.error.txt" || true
+        done
+        oc exec -n openshift-update-service "${pod_name}" -c graph-builder -- \
+            ls -l /etc/pki/ca-trust/extracted/tls-ca-bundle.pem \
+                /etc/pki/ca-trust/extracted/ca-bundle.trust.crt \
+            > "${pod_dir}/runtime-ca-files.txt" 2>&1 || true
+    done < <(jq -r '.items[].metadata.name' "${pods_raw}")
+else
+    printf '%s\n' 'UpdateService pods unavailable; see pods-error.txt' \
+        > "${out}/pods.json"
+fi
+rm -f "${pods_raw}"
+
+oc get deployment service -n openshift-update-service -o json \
+    2> "${out}/deployment-error.txt" \
+    | jq '{replicas: .spec.replicas,
+          images: [.spec.template.spec.containers[] | {name, image}],
+          status: .status}' > "${out}/deployment.json" || true
+
+oc get pdb -n openshift-update-service -o json 2> "${out}/pdb-error.txt" \
+    | jq '[.items[] | {name: .metadata.name, spec: .spec, status: .status}]' \
+    > "${out}/pdb.json" || true
+
+oc get events -n openshift-update-service --sort-by=.lastTimestamp \
+    > "${out}/events.txt" 2>&1 || true
+
+image_config_raw="${out}/image-config.raw.json"
+ca_configmap_name=""
+if oc get image.config.openshift.io/cluster -o json \
+    > "${image_config_raw}" 2> "${out}/image-config-error.txt"; then
+    jq '{additionalTrustedCA: .spec.additionalTrustedCA,
+         registrySources: .spec.registrySources}' \
+        "${image_config_raw}" > "${out}/image-config.json"
+    ca_configmap_name="$(jq -r '.spec.additionalTrustedCA.name // empty' "${image_config_raw}")"
+else
+    printf '%s\n' '{}' > "${out}/image-config.json"
+fi
+rm -f "${image_config_raw}"
+
+printf 'Image config additionalTrustedCA ConfigMap: %s\n' \
+    "${ca_configmap_name:-<unset>}" > "${trust_dir}/ca-map-summary.txt"
+
+if [ -n "${ca_configmap_name}" ]; then
+    ca_configmap_raw="${out}/ca-configmap.raw.json"
+    if oc get configmap "${ca_configmap_name}" -n openshift-config -o json \
+        > "${ca_configmap_raw}" 2> "${trust_dir}/ca-configmap-error.txt"; then
+        jq -j '.data["updateservice-registry"] // empty' "${ca_configmap_raw}" \
+            > "${trust_dir}/updateservice-registry.pem"
+        route_ca_key="$(oc get route registry-quay -n quay-enterprise \
+            -o jsonpath='{.spec.host}' 2>"${trust_dir}/quay-route-error.txt")" || route_ca_key=""
+        if [ -n "${route_ca_key}" ] && jq -e --arg ca_key "${route_ca_key}" \
+            '(.data // {}) | has($ca_key)' "${ca_configmap_raw}" >/dev/null; then
+            printf 'In-cluster route CA key: %s\n' "${route_ca_key}" \
+                >> "${trust_dir}/ca-map-summary.txt"
+            jq -j --arg ca_key "${route_ca_key}" '.data[$ca_key] // empty' \
+                "${ca_configmap_raw}" > "${trust_dir}/openshift-route-ca.pem"
+        else
+            printf 'Quay route CA key unavailable: %s\n' "${route_ca_key:-<unknown host>}" \
+                >> "${trust_dir}/ca-map-summary.txt"
+        fi
+        printf 'Data keys: %s\n' \
+            "$(jq -r '(.data // {}) | keys | join(", ")' "${ca_configmap_raw}")" \
+            >> "${trust_dir}/ca-map-summary.txt"
+    else
+        printf '%s\n' 'Could not read additionalTrustedCA ConfigMap' \
+            >> "${trust_dir}/ca-map-summary.txt"
+    fi
+    rm -f "${ca_configmap_raw}"
+fi
+
+# The CI-generated global config sets workingDir to /home/cloud-user/sessions/1;
+# quayCAPath defaults to data/quay-rootCA/rootCA.pem under that directory.
+source_ca="/home/cloud-user/sessions/1/data/quay-rootCA/rootCA.pem"
+if [ -r "${source_ca}" ]; then
+    if grep -Eq -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "${source_ca}"; then
+        printf '%s\n' 'Source CA omitted: private-key marker detected.' \
+            > "${trust_dir}/source-ca-status.txt"
+    else
+        cp "${source_ca}" "${trust_dir}/quay-rootCA.pem"
+        printf 'Captured source CA: %s\n' "${source_ca}" \
+            > "${trust_dir}/source-ca-status.txt"
+    fi
+else
+    printf 'Source CA not found: %s\n' "${source_ca}" \
+        > "${trust_dir}/source-ca-status.txt"
+fi
+
+updateservice_ref="$(jq -r '.spec.releases // .spec.graphDataImage // empty' \
+    "${out}/updateservice.json" 2>/dev/null || true)"
+registry_endpoint="${updateservice_ref%%/*}"
+if [ "${updateservice_available}" = false ]; then
+    printf '%s\n' 'Registry endpoint check skipped: UpdateService object unavailable.' \
+        > "${trust_dir}/registry-endpoint.txt"
+elif [ -n "${registry_endpoint}" ] && [ "${registry_endpoint}" != "${updateservice_ref}" ]; then
+    registry_host="${registry_endpoint%:*}"
+    registry_port="${registry_endpoint##*:}"
+    if [ "${registry_host}" = "${registry_port}" ]; then
+        registry_host="${registry_endpoint}"
+        registry_port=443
+    fi
+    printf 'Registry endpoint: %s\n' "${registry_endpoint}" \
+        > "${trust_dir}/registry-endpoint.txt"
+    timeout 30 openssl s_client -connect "${registry_host}:${registry_port}" \
+        -servername "${registry_host}" -showcerts </dev/null \
+        > "${trust_dir}/mirror-registry-s_client.txt" 2>&1 || true
+    sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' \
+        "${trust_dir}/mirror-registry-s_client.txt" \
+        > "${trust_dir}/mirror-registry-chain.pem"
+    if [ -s "${trust_dir}/updateservice-registry.pem" ]; then
+        timeout 30 openssl s_client -connect "${registry_host}:${registry_port}" \
+            -servername "${registry_host}" -showcerts -verify 5 \
+            -verify_return_error -verify_hostname "${registry_host}" \
+            -CAfile "${trust_dir}/updateservice-registry.pem" </dev/null \
+            > "${trust_dir}/certificate-verification.txt" 2>&1 || true
+    else
+        printf '%s\n' 'Configured updateservice-registry bundle is missing or empty.' \
+            > "${trust_dir}/certificate-verification.txt"
+    fi
+else
+    printf '%s\n' 'No registry endpoint found in UpdateService spec.' \
+        > "${trust_dir}/registry-endpoint.txt"
+fi
+
+REMOTE
+
+    if ! ssh_lz_script "$lz_ip" "ARTIFACT_TIMESTAMP=${TIMESTAMP}" <<'REMOTE'
+set -euo pipefail
+
+out="/tmp/updateservice-diagnostics-${ARTIFACT_TIMESTAMP}"
+trust_dir="${out}/trust"
+validation_report="${trust_dir}/certificate-validation.txt"
+[ -d "${trust_dir}" ] || exit 1
+
+# Never upload a key if a CA path, ConfigMap value, or pod bundle is unexpectedly
+# malformed. Certificate and trust bundles are the only PEM/CRT data collected.
+while IFS= read -r -d '' ca_file; do
+    if grep -Eq -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "${ca_file}"; then
+        printf 'Omitted: private-key marker detected in %s\n' "$(basename "${ca_file}")" \
+            > "${ca_file}"
+    fi
+done < <(find "${out}" -type f \( -name '*.pem' -o -name '*.crt' \) -print0)
+
+validate_pem() {
+    local pem_file="$1" label="$2" block_dir block_count cert_file
+    printf '\n=== %s ===\n' "${label}" >> "${validation_report}"
+    if [ ! -s "${pem_file}" ]; then
+        printf '%s\n' 'No PEM content captured.' >> "${validation_report}"
+        return
+    fi
+    if grep -q '^Omitted: private-key marker detected in ' "${pem_file}"; then
+        printf '%s\n' 'Full bundle parse: skipped (private-key marker detected).' \
+            >> "${validation_report}"
+        return
+    fi
+    if ! grep -Eq -- '-----BEGIN (TRUSTED )?CERTIFICATE-----' "${pem_file}"; then
+        printf '%s\n' 'Full bundle parse: skipped (no certificates found).' \
+            >> "${validation_report}"
+        return
+    fi
+    printf 'Full bundle parse: ' >> "${validation_report}"
+    if openssl crl2pkcs7 -nocrl -certfile "${pem_file}" -out /dev/null \
+        >> "${validation_report}" 2>&1; then
+        printf '%s\n' 'OK' >> "${validation_report}"
+    else
+        printf '%s\n' 'FAILED (see OpenSSL output above)' >> "${validation_report}"
+    fi
+    block_dir="${trust_dir}/certificate-blocks/${label}"
+    mkdir -p "${block_dir}"
+    awk -v prefix="${block_dir}/cert" '
+        /-----BEGIN CERTIFICATE-----/ {
+            count++
+            file=sprintf("%s-%03d.pem", prefix, count)
+            inside=1
+        }
+        inside { print > file }
+        /-----END CERTIFICATE-----/ && inside { close(file); inside=0 }
+    ' "${pem_file}"
+    block_count="$(find "${block_dir}" -type f -name 'cert-*.pem' | wc -l)"
+    printf 'Certificate blocks: %s\n' "${block_count}" >> "${validation_report}"
+    for cert_file in "${block_dir}"/cert-*.pem; do
+        [ -f "${cert_file}" ] || continue
+        printf '\n--- %s ---\n' "$(basename "${cert_file}")" \
+            >> "${validation_report}"
+        openssl x509 -in "${cert_file}" -noout -subject -issuer -dates \
+            -fingerprint -sha256 >> "${validation_report}" 2>&1 \
+            || printf '%s\n' 'OpenSSL certificate parse failed.' >> "${validation_report}"
+    done
+}
+
+while IFS= read -r -d '' pem_file; do
+    pem_label="${pem_file#${trust_dir}/}"
+    pem_label="${pem_label//\//_}"
+    pem_label="${pem_label//./_}"
+    validate_pem "${pem_file}" "${pem_label}"
+done < <(find "${trust_dir}" -type f \( -name '*.pem' -o -name '*.crt' \) \
+    ! -path "${trust_dir}/certificate-blocks/*" -print0)
+
+cd /tmp
+# Collection may have stopped before it redacted and removed an API response.
+tar --exclude='*.raw.json' -czf "updateservice-diagnostics-${ARTIFACT_TIMESTAMP}.tar.gz" \
+    "updateservice-diagnostics-${ARTIFACT_TIMESTAMP}"
+REMOTE
+    then
+        warn "Could not package UpdateService diagnostics on LZ"
+        return 0
+    fi
+
+    if scp_lz cloud-user@"$lz_ip":/tmp/updateservice-diagnostics-${TIMESTAMP}.tar.gz \
+        "${OUTPUT_DIR}/cluster/" 2>/dev/null; then
+        if (cd "${OUTPUT_DIR}/cluster" \
+            && tar xzf "updateservice-diagnostics-${TIMESTAMP}.tar.gz"); then
+            ssh_lz "$lz_ip" \
+                "rm -rf /tmp/updateservice-diagnostics-${TIMESTAMP} /tmp/updateservice-diagnostics-${TIMESTAMP}.tar.gz" \
+                >/dev/null 2>&1 || true
+            rm -f "${OUTPUT_DIR}/cluster/updateservice-diagnostics-${TIMESTAMP}.tar.gz"
+        else
+            warn "Could not extract UpdateService diagnostics archive"
+        fi
+    else
+        warn "Could not transfer UpdateService diagnostics archive from LZ"
+    fi
+}
+
 # Read top-level netboxNamespace from a collected plugin YAML. Prints nothing
 # when the file or key is missing so callers can keep the default. Line-based
 # parse (not a full YAML load) so hosts without PyYAML still work.
@@ -1405,6 +1689,7 @@ collect_full() {
     collect_cluster_events "$lz_ip"
     collect_cluster_pods "$lz_ip"
     collect_cluster_problem_pod_logs "$lz_ip"
+    collect_cluster_updateservice_diagnostics "$lz_ip"
     collect_cluster_quay_diagnostics "$lz_ip"
     collect_cluster_plugin_diagnostics "$lz_ip"
 

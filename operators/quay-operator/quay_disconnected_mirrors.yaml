@@ -118,11 +118,6 @@
     - quay_itms_src_stat.stat.exists
     - not (quay_mirror_skip_apply | default(false) | bool)
 
-- name: Trust Quay registry CA in image.config for image pulls
-  ansible.builtin.include_tasks: ../../playbooks/tasks/trust_quay_registry_ca_for_image_config.yaml
-  vars:
-    quay_ca_defer_updateservice_restart: true
-
 # Applied mirrors trigger a MachineConfig rollout; wait for it before the next phases,
 # and for one an interrupted earlier run left unfinished: a non-paused pool still Updating
 # or not yet Updated (wait_mcp.yaml's "busy" rule; a pool without spec.paused counts as not
