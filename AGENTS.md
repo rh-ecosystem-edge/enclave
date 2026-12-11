@@ -220,7 +220,7 @@ sudo apt install gh          # Debian/Ubuntu
 **Common operations**:
 ```bash
 gh auth login  # Initial authentication
-gh pr create --title "OSAC-123: Add feature" --body "..."
+gh pr create --title "Add feature" --body "Refs: OSAC-123"
 gh pr view 432
 gh pr comment 432 --body "✨ **<Agent name>**: Fixed in abc1234"
 ```
@@ -232,7 +232,8 @@ The CLI enables automation and improves AI agent integration with PR workflows.
 All work in this repository is tracked in the **OSAC** Jira board with the **Enclave** component:
 - Create tickets for features, bugs, and documentation updates
 - Use component: `Enclave`
-- Reference the Jira ticket in commits and PRs (e.g., `OSAC-123: Add feature X`)
+- Reference the Jira ticket in the commit body and PR description (e.g.,
+  `Refs: OSAC-123`). Keep it out of commit subjects and PR titles.
 - Update Jira tickets with PR links for traceability (a ticket may have multiple PRs if work is split across incremental changes)
 - Maintain ticket status throughout the workflow:
   - **In Progress** — when work begins or a PR is created
@@ -249,6 +250,9 @@ When creating issues, use component `Enclave` and project `OSAC`.
 
 - If AI assisted the commit, include an `Assisted-by: <tool>` trailer.
 - Recommended format: `Assisted-by: <Agent name> <agent contact email>`
+- Limit the subject and each body line to 72 characters.
+- Put the Jira issue key in the body, not the subject.
+- Briefly explain what changed and why. Avoid restating the diff.
 
 ## PR review responses
 
