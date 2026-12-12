@@ -1,0 +1,7 @@
+{# An empty map lets Helm reuse the installed release's values on a rerun. #}
+{% if __trust_manager_use_operator_crd | default(false) | bool %}
+crds:
+  enabled: false
+{% else %}
+{}
+{% endif %}

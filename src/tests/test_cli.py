@@ -317,7 +317,7 @@ def test_mgmt_cluster_version_use_defaults(
     )
     assert result.exit_code == 0, result.output
     mock_reconcile.assert_called_once_with(
-        "4.21.32", dry_run, 180, 60, allow_not_recommended
+        "4.22.22", dry_run, 180, 60, allow_not_recommended
     )
 
 
@@ -514,7 +514,7 @@ def test_mgmt_cluster_version_latest(mocker: MockerFixture, tmp_path: Path) -> N
     )
     assert result.exit_code == 0, result.output
     mock_reconcile.assert_called_once_with(
-        "4.21.32", dry_run, 180, 60, allow_not_recommended
+        "4.22.22", dry_run, 180, 60, allow_not_recommended
     )
 
 

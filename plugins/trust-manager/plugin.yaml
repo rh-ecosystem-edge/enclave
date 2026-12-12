@@ -9,4 +9,5 @@ helm:
     chart: trust-manager
     version: v0.20.0
     namespace: cert-manager
+    valuesTemplate: templates/values.yaml.j2
     createNamespace: false
