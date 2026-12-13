@@ -36,7 +36,11 @@
     {
       "customType": "regex",
       "description": "Update OLM operator versions in operators.yaml",
-      "managerFilePatterns": ["defaults/operators.yaml", "plugins/lvms/plugin.yaml"],
+      "managerFilePatterns": [
+        "defaults/operators.yaml",
+        "plugins/lvms/plugin.yaml",
+        "plugins/odf/plugin.yaml"
+      ],
       "matchStrings": [
         "- name: (?<packageName>[a-zA-Z0-9-]+)\\n\\s+version: (?<currentValue>[^\\s]+)\\n\\s+channel: (?<packageChannel>[a-zA-Z0-9.-]+)"
       ],
@@ -72,6 +76,12 @@
       },
       "automerge": true,
       "automergeType": "pr"
+    },
+    {
+      "description": "ODF operator versions use a fixed -rhodf suffix",
+      "matchDatasources": ["custom.redhat-operator-catalog"],
+      "matchPackageNames": ["odf-operator"],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-rhodf$"
     },
     {
       "description": "Exclude metallb-operator (non-semver version)",
