@@ -146,7 +146,6 @@ URLs are stripped — but treat them as best-effort: do not add raw secret dumps
 | Update service patch missing on the SNO | `managed_sno/state/hub/policy-compliance.txt`, `managed_sno/state/sno/clusterversion.yaml` (`spec.upstream`; its `managedFields` entries name the field managers that own it), `managed_sno/failure/sno/configurationpolicies.yaml` |
 | OpenShift AI not ready on the SNO (`verify-sno-openshift-ai`) | `managed_sno/logs/verify_sno_openshift_ai_*.log` (which policies, CSVs or DSC condition failed), `managed_sno/logs/parallel_openshift_ai.log` (the plugin deploy), `managed_sno/failure/sno/openshift-ai/` (Subscriptions, CSVs, InstallPlans, DataScienceCluster, IDMS/ITMS: no `plugin-mirrors-openshift-ai` IDMS means the mirrors policy hasn't reached the SNO), and the config-policy-controller log under `managed_sno/failure/sno/open-cluster-management-agent-addon/` |
 | Plugin deploys wrong values / misconfiguration (e.g. a service enabled/disabled unexpectedly, bad hostname) | `landing-zone/config/` (input config, incl. `config/plugins/<plugin>.yaml`), `landing-zone/helm-values/` (what was actually rendered and applied) |
-| NetBox deploy / readiness failure | `cluster/plugin-diagnostics/<netboxNamespace>.txt` (default `netbox`), `landing-zone/config/plugins/netbox.yaml`, `landing-zone/helm-values/` |
 
 Worked example: an LVMS Quay rollout hang (OSAC-4957) showed only
 `ProgressDeadlineExceeded` in the step log. `cluster/events.txt` had
