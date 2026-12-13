@@ -90,13 +90,13 @@ operators:
     global: true
 
   - name: openshift-external-secrets-operator
-    version: 1.0.1
-    channel: stable-v1.0
+    version: 1.3.0
+    channel: stable-v1
     init_version: 1.0.0
     namespace: external-secrets-operator
     global: true
     csvNames:
-      - external-secrets-operator
+      - openshift-external-secrets-operator
 
   - name: compliance-operator
     version: 1.10.1
