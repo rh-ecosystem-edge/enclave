@@ -448,11 +448,6 @@ jobs:
         id: deploy_amq_streams
         run: make -f Makefile.ci deploy-plugin PLUGIN=amq-streams
 
-      - name: Deploy netbox plugin
-        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',netbox,')
-        id: deploy_netbox
-        run: make -f Makefile.ci deploy-plugin PLUGIN=netbox
-
       - name: Deploy osac plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',osac,')
         id: deploy_osac
@@ -699,7 +694,6 @@ jobs:
             ["deploy_aap"]="Deploy aap plugin"
             ["deploy_cnv"]="Deploy cnv plugin"
             ["deploy_amq_streams"]="Deploy amq-streams plugin"
-            ["deploy_netbox"]="Deploy netbox plugin"
             ["deploy_osac"]="Deploy osac plugin"
             ["osac_smoke"]="Run OSAC CLI smoke test"
           )
@@ -730,7 +724,6 @@ jobs:
             deploy_aap
             deploy_cnv
             deploy_amq_streams
-            deploy_netbox
             deploy_osac
             osac_smoke
           )

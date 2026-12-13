@@ -1,6 +1,0 @@
----
-netboxNamespace: inventory
-netboxCreateRoute: false
-netboxChartValues:
-  persistence:
-    size: 10Gi

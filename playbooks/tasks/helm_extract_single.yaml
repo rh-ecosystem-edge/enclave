@@ -110,20 +110,12 @@
     - _extract_chart.extractPlaceholders is defined
     - item.key not in vars
 
-- name: "HelmExtract | Copy static values file: {{ _extract_chart.release }}"
-  ansible.builtin.copy:
-    src: "{{ plugin_dir }}/{{ _extract_chart.valuesFile }}"
-    dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ _extract_chart.release }}-file.yaml"
-    mode: "0600"
-  diff: false
-  when: _extract_chart.valuesFile is defined
-
 - name: "HelmExtract | Render values template: {{ _extract_chart.release }}"
   block:
     - name: "HelmExtract | Template values: {{ _extract_chart.release }}"
       ansible.builtin.template:
         src: "{{ plugin_dir }}/{{ _extract_chart.valuesTemplate }}"
-        dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ _extract_chart.release }}-template.yaml"
+        dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ _extract_chart.release }}.yaml"
         mode: "0600"  # may hold credentials
       diff: false
   rescue:
@@ -137,19 +129,20 @@
           extractPlaceholders in the helm entry of plugin.yaml.
   when: _extract_chart.valuesTemplate is defined
 
-- name: "HelmExtract | Build values -f args: {{ _extract_chart.release }}"
+- name: "HelmExtract | Copy static values file: {{ _extract_chart.release }}"
+  ansible.builtin.copy:
+    src: "{{ plugin_dir }}/{{ _extract_chart.valuesFile }}"
+    dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ _extract_chart.release }}.yaml"
+    mode: "0600"
+  diff: false
+  when:
+    - _extract_chart.valuesFile is defined
+    - _extract_chart.valuesTemplate is not defined
+
+- name: "HelmExtract | Build values path: {{ _extract_chart.release }}"
   ansible.builtin.set_fact:
-    _extract_values_args: >-
-      {{
-        (
-          ['-f', workingDir ~ '/helm-values-' ~ plugin_name ~ '-' ~ _extract_chart.release ~ '-file.yaml']
-          if _extract_chart.valuesFile is defined else []
-        )
-        + (
-          ['-f', workingDir ~ '/helm-values-' ~ plugin_name ~ '-' ~ _extract_chart.release ~ '-template.yaml']
-          if _extract_chart.valuesTemplate is defined else []
-        )
-      }}
+    _extract_values_path: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ _extract_chart.release }}.yaml"
+  when: _extract_chart.valuesTemplate is defined or _extract_chart.valuesFile is defined
 
 # --- Run helm template ---
 
@@ -159,7 +152,7 @@
       {{ [workingDir ~ '/bin/helm', 'template', 'extract', _extract_chart_src,
           '--namespace', _extract_chart.namespace]
          + (['--version', _extract_chart.version] if (_extract_is_oci | bool) and _extract_chart.version is defined else [])
-         + (_extract_values_args | default([])) }}
+         + (['-f', _extract_values_path] if (_extract_chart.valuesTemplate is defined or _extract_chart.valuesFile is defined) else []) }}
 
 - name: "HelmExtract | Run helm template: {{ _extract_chart.release }}"
   ansible.builtin.command:
