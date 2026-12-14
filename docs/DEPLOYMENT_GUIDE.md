@@ -645,9 +645,9 @@ Certificates are stored in `config/certificates.yaml` and must be provided in PE
    cp config/global.example.yaml config/global.yaml
    cp config/certificates.example.yaml config/certificates.yaml
    cp config/cloud_infra.example.yaml config/cloud_infra.yaml
-   vim config/global.yaml       # Edit cluster, network, hardware and registry settings
-   vim config/certificates.yaml # Add SSL certificates
-   vim config/cloud_infra.yaml  # Add discovery hosts (leave discovery_hosts: [] if none)
+   vi config/global.yaml       # Edit cluster, network, hardware and registry settings
+   vi config/certificates.yaml # Add SSL certificates
+   vi config/cloud_infra.yaml  # Add discovery hosts (leave discovery_hosts: [] if none)
    ```
 
 3. **Run bootstrap**:
@@ -930,7 +930,7 @@ Each node in `discovery_hosts` requires:
 
 1. **Edit the configuration** in `config/cloud_infra.yaml`:
    ```bash
-   vim config/cloud_infra.yaml
+   vi config/cloud_infra.yaml
    # Add or update the discovery_hosts section
    ```
 
