@@ -63,6 +63,8 @@ runs:
             - 'defaults/**'
             - 'rpm/landing-zone/**'
             - 'scripts/deploy/install_landing_zone_rpms.sh'
+            - 'scripts/deploy/read-lock.awk'
+            - 'scripts/deploy/read-packages.awk'
             - 'schemas/**'
             - 'templates/**'
             - 'operators/**'

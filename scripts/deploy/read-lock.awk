@@ -1,4 +1,4 @@
-# Read the generated v1 lockfile for RHEL 10 x86_64.
+# Read RPM records from the generated v1 lockfile for RHEL 10 x86_64.
 function fail(message) {
     print FILENAME ":" FNR ": " message > "/dev/stderr"
     failed = 1

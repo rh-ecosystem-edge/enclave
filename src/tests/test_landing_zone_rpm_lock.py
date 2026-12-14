@@ -19,7 +19,9 @@ from urllib.parse import urlsplit
 import pytest
 import yaml
 
-RPM_DIR = Path(__file__).resolve().parents[2] / "rpm" / "landing-zone" / "rhel10"
+ROOT = Path(__file__).resolve().parents[2]
+RPM_DIR = ROOT / "rpm" / "landing-zone" / "rhel10"
+DEPLOY_DIR = ROOT / "scripts" / "deploy"
 
 
 def test_read_lock_matches_yaml() -> None:
@@ -48,7 +50,7 @@ def test_read_lock_matches_yaml() -> None:
             ))
         )
     result = subprocess.run(
-        ["awk", "-f", str(RPM_DIR / "read-lock.awk"), str(lock)],
+        ["awk", "-f", str(DEPLOY_DIR / "read-lock.awk"), str(lock)],
         check=True,
         capture_output=True,
         text=True,
@@ -61,7 +63,7 @@ def test_read_packages_matches_yaml() -> None:
     rpm_input = RPM_DIR / "rpms.in.yaml"
     expected = yaml.safe_load(rpm_input.read_text(encoding="utf-8"))["packages"]
     result = subprocess.run(
-        ["awk", "-f", str(RPM_DIR / "read-packages.awk"), str(rpm_input)],
+        ["awk", "-f", str(DEPLOY_DIR / "read-packages.awk"), str(rpm_input)],
         check=True,
         capture_output=True,
         text=True,
@@ -87,7 +89,7 @@ def test_read_lock_rejects_unsupported_data(
     """Fail rather than partially accepting a malformed lockfile."""
     lock = (RPM_DIR / "rpms.lock.yaml").read_text(encoding="utf-8")
     result = subprocess.run(
-        ["awk", "-f", str(RPM_DIR / "read-lock.awk")],
+        ["awk", "-f", str(DEPLOY_DIR / "read-lock.awk")],
         input=re.sub(pattern, substitution, lock, count=1),
         check=False,
         capture_output=True,

@@ -1,4 +1,4 @@
-# Read the plain package list from the Landing Zone resolver input.
+# Read the direct package requirements from the Landing Zone resolver input.
 /^packages:$/ { in_packages = 1; sections++; next }
 /^[^[:space:]#]/ { in_packages = 0 }
 !in_packages || /^[[:blank:]]*(#.*)?$/ { next }

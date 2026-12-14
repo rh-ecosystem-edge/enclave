@@ -263,20 +263,6 @@ arches:
     name: skopeo
     evr: 3:1.24.1-1.el10_3
     sourcerpm: skopeo-1.24.1-1.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/v/vim-common-9.1.083-26.el10_3.x86_64.rpm
-    repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 8110054
-    checksum: sha256:b0824f171c75cbecaf7bcc6b6964eea95a5c990225e6d22ad5b9d8fe9d59152b
-    name: vim-common
-    evr: 2:9.1.083-26.el10_3
-    sourcerpm: vim-9.1.083-26.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/v/vim-enhanced-9.1.083-26.el10_3.x86_64.rpm
-    repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 1968726
-    checksum: sha256:fc99067e9bcc2b05702c03b2deb816d561110b8ac1b36567b998300fdb35f275
-    name: vim-enhanced
-    evr: 2:9.1.083-26.el10_3
-    sourcerpm: vim-9.1.083-26.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/x/xkeyboard-config-2.41-3.el10.noarch.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 1028145
@@ -284,13 +270,6 @@ arches:
     name: xkeyboard-config
     evr: 2.41-3.el10
     sourcerpm: xkeyboard-config-2.41-3.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/x/xxd-9.1.083-26.el10_3.x86_64.rpm
-    repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 39892
-    checksum: sha256:f278abb8dd2a0f8b52549baa08f6a35d2574347a6c366ed7c28782227fe8f393
-    name: xxd
-    evr: 2:9.1.083-26.el10_3
-    sourcerpm: vim-9.1.083-26.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/a/alternatives-1.30-2.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 45867
@@ -459,13 +438,13 @@ arches:
     name: elfutils-libs
     evr: 0.195-1.el10
     sourcerpm: elfutils-0.195-1.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/e/expat-2.7.3-2.el10_3.8.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/e/expat-2.7.3-2.el10_3.11.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 134235
-    checksum: sha256:6986a1d442981bb2ab7c17478dc5ecfba71ec3f484799e7e27f316c07a03b1ec
+    size: 134880
+    checksum: sha256:54cf706028d514ed1ecc0558dfd8d3fbafceee104139fdc0cb7dd20ecf24075b
     name: expat
-    evr: 2.7.3-2.el10_3.8
-    sourcerpm: expat-2.7.3-2.el10_3.8.src.rpm
+    evr: 2.7.3-2.el10_3.11
+    sourcerpm: expat-2.7.3-2.el10_3.11.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/f/filesystem-3.18-17.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 5009601
@@ -1278,20 +1257,13 @@ arches:
     name: vim-data
     evr: 2:9.1.083-26.el10_3
     sourcerpm: vim-9.1.083-26.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/v/vim-filesystem-9.1.083-26.el10_3.noarch.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/v/vim-minimal-9.1.083-26.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 25132
-    checksum: sha256:ff28328c4e19a349fa2582a0972e44de0b411dd5d2d117c3c07929bd67cd7518
-    name: vim-filesystem
+    size: 826635
+    checksum: sha256:6a84a47fe2a0d8d4f15767ee1376591a1855e7db6787113b6c4c3cdec125ece4
+    name: vim-minimal
     evr: 2:9.1.083-26.el10_3
     sourcerpm: vim-9.1.083-26.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/w/which-2.21-44.el10_0.x86_64.rpm
-    repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 43011
-    checksum: sha256:249eb3fb00ff0c87cd5de40ae84e868bd2b2acd17524892ea83d9ea501480355
-    name: which
-    evr: 2.21-44.el10_0
-    sourcerpm: which-2.21-44.el10_0.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/x/xz-libs-5.6.2-5.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 120133

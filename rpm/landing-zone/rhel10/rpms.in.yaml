@@ -27,4 +27,4 @@ packages:
   - skopeo
   - tar
   - unzip
-  - vim-enhanced
+  - vim-minimal
