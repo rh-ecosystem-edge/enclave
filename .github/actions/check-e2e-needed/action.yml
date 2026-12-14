@@ -61,6 +61,8 @@ runs:
             - 'Makefile.ci'
             - 'config/**'
             - 'defaults/**'
+            - 'rpm/landing-zone/**'
+            - 'scripts/deploy/install_landing_zone_rpms.sh'
             - 'schemas/**'
             - 'templates/**'
             - 'operators/**'

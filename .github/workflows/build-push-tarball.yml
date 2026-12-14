@@ -118,6 +118,7 @@ jobs:
             "playbooks"
             "operators"
             "configs"
+            "rpm/landing-zone/rhel10/rpms.lock.yaml"
           )
 
           # Check required files

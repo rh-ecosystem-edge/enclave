@@ -1,0 +1,20 @@
+[rhel-10-for-$basearch-baseos-rpms]
+name=Red Hat Enterprise Linux 10 BaseOS (RPMs)
+baseurl=https://cdn.redhat.com/content/dist/rhel10/10/$basearch/baseos/os
+enabled=1
+gpgcheck=1
+sslverify=1
+sslcacert=/etc/rhsm/ca/redhat-uep.pem
+sslclientkey=$SSL_CLIENT_KEY
+sslclientcert=$SSL_CLIENT_CERT
+
+[rhel-10-for-$basearch-appstream-rpms]
+name=Red Hat Enterprise Linux 10 AppStream (RPMs)
+baseurl=https://cdn.redhat.com/content/dist/rhel10/10/$basearch/appstream/os
+enabled=1
+gpgcheck=1
+sslverify=1
+sslcacert=/etc/rhsm/ca/redhat-uep.pem
+sslclientkey=$SSL_CLIENT_KEY
+sslclientcert=$SSL_CLIENT_CERT
+

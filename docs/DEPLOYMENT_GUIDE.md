@@ -132,6 +132,16 @@ The following dependencies are automatically installed by the setup scripts (`se
 
 - **SSH Keys**: Generated automatically if not present
 
+On RHEL 10, `setup_env.sh` uses the RPM versions shipped with the Enclave
+release. The host needs access to the RHEL BaseOS and AppStream repositories.
+If a required locked build is unavailable or installation would require a
+downgrade, setup stops without making package changes.
+
+To test a newer build from the subscribed repositories, run
+`sudo ./setup_env.sh --latest-rpm podman`. Repeat `--latest-rpm NAME` for each
+locked package that needs a different build. An override applies to that run
+only, and the resulting packages remain installed.
+
 **Note**: The `validations.sh` script (run during bootstrap) performs DNS validation using `dig` from `bind-utils`. It validates:
 - `api.{{ clusterName }}.{{ baseDomain }}` resolves to the configured `apiVIP`
 - `apps.{{ clusterName }}.{{ baseDomain }}` resolves to the configured `ingressVIP`
