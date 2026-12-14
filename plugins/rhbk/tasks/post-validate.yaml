@@ -1,0 +1,69 @@
+---
+# Post-deployment check: rhbk_oidc_idp_ca_pem reached the bundle Keycloak mounts.
+
+- name: Load trust-manager defaults
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../plugins/trust-manager/defaults.yaml"
+    name: _rhbk_trust_manager_defaults
+  when: rhbk_oidc_idp_ca_pem | default('') | length > 0
+
+- name: Resolve trust-manager bundle settings without overriding user configuration
+  ansible.builtin.set_fact:
+    trust_manager_ca_bundle_name: "{{ trust_manager_ca_bundle_name | default(_rhbk_trust_manager_defaults.trust_manager_ca_bundle_name) }}"
+    trust_manager_ca_bundle_key: "{{ trust_manager_ca_bundle_key | default(_rhbk_trust_manager_defaults.trust_manager_ca_bundle_key) }}"
+  when: rhbk_oidc_idp_ca_pem | default('') | length > 0
+
+- name: Compute configured CA DER bodies
+  ansible.builtin.set_fact:
+    __rhbk_idp_ca_ders: >-
+      {{ rhbk_oidc_idp_ca_pem
+         | regex_findall('-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----')
+         | map('regex_replace', '-----[A-Z ]+-----', '')
+         | map('regex_replace', '\s', '')
+         | list }}
+  when: rhbk_oidc_idp_ca_pem | default('') | length > 0
+
+- name: Wait for the tenant OIDC IdP CA to appear in the shared CA bundle
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: "{{ trust_manager_ca_bundle_name }}"
+    namespace: "{{ rhbk_ns }}"
+  register: __r_rhbk_idp_ca_bundle
+  retries: 30
+  delay: 10
+  until: >-
+    __r_rhbk_idp_ca_bundle.resources | length > 0 and
+    (__rhbk_idp_ca_ders | difference(
+        (__r_rhbk_idp_ca_bundle.resources[0].data[trust_manager_ca_bundle_key] | default(''))
+        | regex_findall('-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----')
+        | map('regex_replace', '-----[A-Z ]+-----', '')
+        | map('regex_replace', '\s', '')
+        | list) | length == 0)
+  failed_when: false
+  when: rhbk_oidc_idp_ca_pem | default('') | length > 0
+
+- name: Compute shared bundle DER bodies
+  ansible.builtin.set_fact:
+    __rhbk_bundle_ders: >-
+      {{ (__r_rhbk_idp_ca_bundle.resources[0].data[trust_manager_ca_bundle_key] | default(''))
+         | regex_findall('-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----')
+         | map('regex_replace', '-----[A-Z ]+-----', '')
+         | map('regex_replace', '\s', '')
+         | list }}
+  when: rhbk_oidc_idp_ca_pem | default('') | length > 0
+
+- name: Fail if the tenant OIDC IdP CA did not reach the shared CA bundle
+  ansible.builtin.fail:
+    msg: >-
+      rhbk_oidc_idp_ca_pem is set but its CA certificate was not found in the
+      {{ trust_manager_ca_bundle_name }} ConfigMap (key {{ trust_manager_ca_bundle_key }})
+      in namespace {{ rhbk_ns }} after waiting. Keycloak mounts that bundle as its
+      truststore, so the external tenant OIDC IdP will fail TLS verification until
+      it appears. Check that the keycloak-oidc-idp-ca Secret exists in the
+      cert-manager namespace with label osac.openshift.io/ca-bundle=additional,
+      and check the trust-manager controller logs.
+  when:
+    - rhbk_oidc_idp_ca_pem | default('') | length > 0
+    - __r_rhbk_idp_ca_bundle.resources | default([]) | length == 0 or
+      (__rhbk_idp_ca_ders | difference(__rhbk_bundle_ders) | length) > 0

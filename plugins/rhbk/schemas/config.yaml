@@ -13,3 +13,13 @@ properties:
   rhbk_db_size:
     "$ref": "#/definitions/k8sQuantity"
     description: PVC size for the PostgreSQL data volume.
+  rhbk_oidc_idp_ca_pem:
+    type: string
+    minLength: 1
+    description: >-
+      Optional inline PEM CA bundle for external tenant OIDC IdPs
+      (YAML block scalar, same format as the certificates.yaml
+      fields). Every block must be an unexpired CA certificate;
+      validated before RHBK deploys. Merged into the shared
+      trust-manager bundle; removed when unset. The RHBK operator
+      rolls Keycloak when the bundle rotates.

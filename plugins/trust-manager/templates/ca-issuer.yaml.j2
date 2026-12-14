@@ -49,6 +49,13 @@ spec:
     - secret:
         name: {{ trust_manager_cluster_issuer }}-secret
         key: ca.crt
+    # Optional customer CAs are labeled by consumers, and trust-manager
+    # merges them into the shared bundle.
+    - secret:
+        selector:
+          matchLabels:
+            osac.openshift.io/ca-bundle: additional
+        key: ca.crt
   target:
     configMap:
       key: {{ trust_manager_ca_bundle_key }}
