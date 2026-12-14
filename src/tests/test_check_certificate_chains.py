@@ -747,3 +747,68 @@ def test_ironic_cert_san_mismatch_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(CertificateValidationError, match="SAN does not cover"):
         check_certificate_chains(str(path), "ironic", hostnames=["bmc.example.com"])
+
+
+def test_unknown_cert_type_raises(tmp_path: Path) -> None:
+    """Raise for an unrecognised certificate type."""
+    path = tmp_path / "certificates.yaml"
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(CertificateValidationError, match="unknown certificate type"):
+        check_certificate_chains(str(path), "bogus", [])
+
+
+def test_non_string_cert_field_raises(tmp_path: Path) -> None:
+    """Raise when the cert field is present but not a string."""
+    path = tmp_path / "certificates.yaml"
+    path.write_text("sslAPICertificateFullChain: [foo]\n", encoding="utf-8")
+    with pytest.raises(CertificateValidationError, match="expected a string"):
+        check_certificate_chains(str(path), "api", ["api.example.com"])
+
+
+def test_non_string_key_field_raises(
+    mocker: MockerFixture, tmp_path: Path, leaf_pem: str
+) -> None:
+    """Raise when a PEM field in the boundary check is not a string."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_self_signed", return_value=True
+    )
+    path = tmp_path / "certificates.yaml"
+    path.write_text(
+        f"sslAPICertificateFullChain: |\n  {leaf_pem.replace(chr(10), chr(10) + '  ')}\n"
+        "sslAPICertificateKey: [foo]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CertificateValidationError, match="expected a string"):
+        check_certificate_chains(str(path), "api", ["api.example.com"])
+
+
+def test_system_ca_lookup_error_is_treated_as_missing(
+    mocker: MockerFixture, tmp_path: Path, leaf_pem: str
+) -> None:
+    """Raise when the system trust store lookup fails."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_self_signed", return_value=False
+    )
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.find_system_ca_for_chain",
+        side_effect=RuntimeError("boom"),
+    )
+    path = _write_certs(
+        tmp_path, sslAPICertificateFullChain=leaf_pem, sslAPICertificateKey="fake-key"
+    )
+    with pytest.raises(CertificateValidationError, match="no matching CA"):
+        check_certificate_chains(path, "api", ["api.example.com"])
+
+
+def test_missing_key_field_raises(
+    mocker: MockerFixture, tmp_path: Path, leaf_pem: str
+) -> None:
+    """Raise when a cert is configured without its private key."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_self_signed", return_value=True
+    )
+    path = _write_certs(tmp_path, sslAPICertificateFullChain=leaf_pem)
+    with pytest.raises(
+        CertificateValidationError, match="sslAPICertificateKey is required"
+    ):
+        check_certificate_chains(path, "api", ["api.example.com"])

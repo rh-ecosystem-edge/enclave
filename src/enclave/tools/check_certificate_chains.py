@@ -19,14 +19,14 @@ from enclave.tools.system_ca import find_system_ca_for_chain
 
 logger = logging.getLogger(__name__)
 
-# Maps cert_type argument to its config field name in certificates.yaml.
+# Maps cert_type to its config field name (certificates.yaml).
 CERT_TYPE_TO_FIELD: dict[str, str] = {
     "api": "sslAPICertificateFullChain",
     "ingress": "sslIngressCertificateFullChain",
     "ironic": "ironicHTTPSCertificate",
 }
 
-# Maps cert_type to the private key field that accompanies the cert in certificates.yaml.
+# Maps cert_type to its private key field.
 CERT_TYPE_TO_KEY_FIELD: dict[str, str] = {
     "api": "sslAPICertificateKey",
     "ingress": "sslIngressCertificateKey",
@@ -168,58 +168,15 @@ def _check_leaf(
     return issues
 
 
-def check_certificate_chains(
-    config_path: str,
+def _check_leaf_and_chain(
     cert_type: str,
+    raw: dict[str, Any],
+    field: str,
+    cert_pem: str,
     hostnames: list[str],
-) -> None:
-    """Check that a certificate is valid, complete, and consistent.
-
-    cert_type selects which config field to validate:
-      "api"     → sslAPICertificateFullChain    (full chain + leaf checks)
-      "ingress" → sslIngressCertificateFullChain (full chain + leaf checks)
-      "ironic"  → ironicHTTPSCertificate        (leaf checks only)
-
-    For api/ingress: chain completeness is verified against sslCACertificate or the
-    system trust store.
-    For ironic: no chain check.
-
-    The private key is always read from the config (sslAPICertificateKey,
-    sslIngressCertificateKey, or ironicHTTPSKey) and is required whenever the
-    corresponding cert field is set.
-
-    Leaf cert expiry is always checked when the cert field is present and non-empty.
-    Each hostname in hostnames is checked against the cert's SANs.
-
-    Raises CertificateValidationError on any validation failure.
-    """
-    try:
-        field = CERT_TYPE_TO_FIELD[cert_type]
-        key_field = CERT_TYPE_TO_KEY_FIELD[cert_type]
-    except KeyError as exc:
-        msg = f"unknown certificate type: {cert_type!r}"
-        raise CertificateValidationError(msg) from exc
-
-    raw = _load_config(config_path)
-
-    cert_pem: str = _get_config_str(raw, field)
-    if not cert_pem:
-        logger.debug("%s: no certificate configured; skipping", cert_type)
-        return
-
-    if not hostnames:
-        msg = f"{cert_type}: at least one hostname is required"
-        raise CertificateValidationError(msg)
-
-    pem_boundary_issues = _check_pem_boundaries(raw, PEM_FIELDS_BY_CERT_TYPE[cert_type])
-    if pem_boundary_issues:
-        raise CertificateValidationError("\n".join(pem_boundary_issues))
-
-    key_pem: str = _get_config_str(raw, key_field)
-    if not key_pem:
-        msg = f"{key_field} is required when {field} is configured"
-        raise CertificateValidationError(msg)
-
+    key_pem: str,
+) -> list[str]:
+    """Return issue strings for the chain completeness and leaf checks."""
     issues: list[str] = []
 
     if cert_type in CHAIN_CERT_TYPES:
@@ -234,6 +191,55 @@ def check_certificate_chains(
     else:
         issues.extend(_check_leaf(field, cert_pem, hostnames, key_pem))
 
+    return issues
+
+
+def check_certificate_chains(
+    config_path: str,
+    cert_type: str,
+    hostnames: list[str],
+) -> None:
+    """Check that a certificate is valid, complete, and consistent.
+
+    cert_type selects which config field to validate:
+      "api"     → sslAPICertificateFullChain    (full chain + leaf checks)
+      "ingress" → sslIngressCertificateFullChain (full chain + leaf checks)
+      "ironic"  → ironicHTTPSCertificate        (leaf checks only)
+
+    api/ingress verify chain completeness against sslCACertificate or the system
+    trust store; ironic does no chain check.
+
+    Raises CertificateValidationError on any validation failure.
+    """
+    try:
+        field = CERT_TYPE_TO_FIELD[cert_type]
+    except KeyError as exc:
+        msg = f"unknown certificate type: {cert_type!r}"
+        raise CertificateValidationError(msg) from exc
+
+    raw = _load_config(config_path)
+
+    cert_pem: str = _get_config_str(raw, field)
+    if not cert_pem:
+        logger.debug("%s: no certificate configured; skipping", cert_type)
+        return
+
+    key_field = CERT_TYPE_TO_KEY_FIELD[cert_type]
+
+    if not hostnames:
+        msg = f"{cert_type}: at least one hostname is required"
+        raise CertificateValidationError(msg)
+
+    pem_boundary_issues = _check_pem_boundaries(raw, PEM_FIELDS_BY_CERT_TYPE[cert_type])
+    if pem_boundary_issues:
+        raise CertificateValidationError("\n".join(pem_boundary_issues))
+
+    key_pem: str = _get_config_str(raw, key_field)
+    if not key_pem:
+        msg = f"{key_field} is required when {field} is configured"
+        raise CertificateValidationError(msg)
+
+    issues = _check_leaf_and_chain(cert_type, raw, field, cert_pem, hostnames, key_pem)
     if issues:
         raise CertificateValidationError("\n".join(issues))
 

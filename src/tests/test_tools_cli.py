@@ -1,11 +1,13 @@
-"""Tests for the enclave tools CLI: resolve-quay-registry-ca, check-certificate-chains, collect-node-image-digests."""
+"""Tests for the enclave tools CLI: resolve-quay-registry-ca, check-certificate-chains, check-certificate-authority, collect-node-image-digests."""
 
+import logging
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 from pytest_mock import MockerFixture
 
+from enclave.tools.check_certificate_authority import CertificateAuthorityError
 from enclave.tools.check_certificate_chains import CertificateValidationError
 from enclave.tools.cli import cli
 
@@ -363,19 +365,185 @@ def test_check_certificate_chains_ironic_type(
     )
 
 
-@pytest.mark.parametrize("cert_type", ["api", "ingress", "ironic"])
+@pytest.mark.parametrize(
+    ("cert_type", "cert_field"),
+    [
+        ("api", "sslAPICertificateFullChain"),
+        ("ingress", "sslIngressCertificateFullChain"),
+        ("ironic", "ironicHTTPSCertificate"),
+    ],
+)
 def test_check_certificate_chains_requires_hostname(
-    tmp_path: Path, cert_type: str
+    tmp_path: Path, cert_type: str, cert_field: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Reject any cert_type when --hostname is omitted."""
+    """Reject any cert_type when --hostname is omitted and a cert is set."""
     config_file = tmp_path / "certificates.yaml"
+    config_file.write_text(f"{cert_field}: dummy\n", encoding="utf-8")
+    with caplog.at_level(logging.ERROR, logger="enclave.tools.cli"):
+        result = CliRunner().invoke(
+            cli,
+            ["check-certificate-chains", cert_type, "--config", str(config_file)],
+        )
+    assert result.exit_code != 0
+    assert "hostname" in caplog.text
+
+
+def test_check_certificate_authority_help() -> None:
+    """Show --ca-pem, --file, and --key options in help."""
+    result = CliRunner().invoke(cli, ["check-certificate-authority", "--help"])
+    assert result.exit_code == 0
+    assert "--ca-pem" in result.output
+    assert "--file" in result.output
+    assert "--key" in result.output
+
+
+def test_check_certificate_authority_forwards_ca_pem(
+    mocker: MockerFixture,
+) -> None:
+    """Forward the inline PEM to check_certificate_authority_helper."""
+    mock_main = mocker.patch("enclave.tools.cli.check_certificate_authority_helper")
+    result = CliRunner().invoke(
+        cli,
+        ["check-certificate-authority", "--ca-pem", "dummy-pem"],
+    )
+    assert result.exit_code == 0
+    mock_main.assert_called_once_with("ca-pem", "dummy-pem")
+
+
+def test_check_certificate_authority_rejects_combined_sources(
+    tmp_path: Path,
+) -> None:
+    """Reject --ca-pem combined with --file or --key."""
+    config_file = tmp_path / "rhbk.yaml"
     config_file.write_text("", encoding="utf-8")
     result = CliRunner().invoke(
         cli,
-        ["check-certificate-chains", cert_type, "--config", str(config_file)],
+        [
+            "check-certificate-authority",
+            "--ca-pem",
+            "dummy-pem",
+            "--file",
+            str(config_file),
+            "--key",
+            "rhbk_oidc_idp_ca_pem",
+        ],
     )
     assert result.exit_code != 0
-    assert "--hostname" in result.output
+    assert "cannot be combined" in result.output
+
+
+def test_check_certificate_authority_rejects_empty_ca_pem() -> None:
+    """Reject an empty --ca-pem value."""
+    result = CliRunner().invoke(cli, ["check-certificate-authority", "--ca-pem", "   "])
+    assert result.exit_code != 0
+
+
+def test_check_certificate_authority_requires_a_source() -> None:
+    """Reject invocation without --ca-pem or --file/--key."""
+    result = CliRunner().invoke(cli, ["check-certificate-authority"])
+    assert result.exit_code != 0
+    assert "either --ca-pem or both --file and --key are required" in result.output
+
+
+def test_check_certificate_authority_requires_key_with_file(
+    tmp_path: Path,
+) -> None:
+    """Reject --file without --key."""
+    config_file = tmp_path / "rhbk.yaml"
+    config_file.write_text("", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli, ["check-certificate-authority", "--file", str(config_file)]
+    )
+    assert result.exit_code != 0
+
+
+def test_check_certificate_authority_requires_file_with_key() -> None:
+    """Reject --key without --file."""
+    result = CliRunner().invoke(
+        cli, ["check-certificate-authority", "--key", "rhbk_oidc_idp_ca_pem"]
+    )
+    assert result.exit_code != 0
+
+
+def test_check_certificate_authority_forwards_file_and_key(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Read the PEM from the configured key and forward it to the helper."""
+    mock_main = mocker.patch("enclave.tools.cli.check_certificate_authority_helper")
+    config_file = tmp_path / "rhbk.yaml"
+    config_file.write_text("rhbk_oidc_idp_ca_pem: |\n  dummy-pem\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "check-certificate-authority",
+            "--file",
+            str(config_file),
+            "--key",
+            "rhbk_oidc_idp_ca_pem",
+        ],
+    )
+    assert result.exit_code == 0
+    mock_main.assert_called_once_with("rhbk_oidc_idp_ca_pem", "dummy-pem")
+
+
+def test_check_certificate_authority_skips_when_key_unset(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Exit 0 without calling the helper when the key is absent or empty."""
+    mock_main = mocker.patch("enclave.tools.cli.check_certificate_authority_helper")
+    config_file = tmp_path / "rhbk.yaml"
+    config_file.write_text("rhbk_oidc_idp_ca_pem: ''\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "check-certificate-authority",
+            "--file",
+            str(config_file),
+            "--key",
+            "rhbk_oidc_idp_ca_pem",
+        ],
+    )
+    assert result.exit_code == 0
+    mock_main.assert_not_called()
+
+
+def test_check_certificate_authority_rejects_non_string_value(
+    tmp_path: Path,
+) -> None:
+    """Reject a non-string value for the configured key."""
+    config_file = tmp_path / "rhbk.yaml"
+    config_file.write_text("rhbk_oidc_idp_ca_pem: [foo]\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "check-certificate-authority",
+            "--file",
+            str(config_file),
+            "--key",
+            "rhbk_oidc_idp_ca_pem",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "expected a string value" in result.output
+
+
+def test_check_certificate_authority_reports_validation_error(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Surface a CertificateAuthorityError as a logger.error call and exit code 1."""
+    mocker.patch(
+        "enclave.tools.cli.check_certificate_authority_helper",
+        side_effect=CertificateAuthorityError(
+            "rhbk_oidc_idp_ca_pem: certificate #1 is not a CA"
+        ),
+    )
+    with caplog.at_level(logging.ERROR, logger="enclave.tools.cli"):
+        result = CliRunner().invoke(
+            cli,
+            ["check-certificate-authority", "--ca-pem", "dummy-pem"],
+        )
+    assert result.exit_code == 1
+    assert "not a CA" in caplog.text
 
 
 def test_collect_node_image_digests_help() -> None:

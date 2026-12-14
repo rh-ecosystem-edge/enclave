@@ -29,6 +29,8 @@ def generate_ca(tmp_path: Path, cn: str) -> tuple[str, Path, Path]:
             "-nodes",
             "-subj",
             f"/CN={cn}",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
         ],
         check=True,
         capture_output=True,

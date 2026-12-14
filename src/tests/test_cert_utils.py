@@ -7,6 +7,7 @@ temp-file handling), mocked tests cannot catch it. All tests use real openssl
 binaries via module-scoped fixtures that generate certificates once per run.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from enclave.tools.cert_utils import (
     cert_covers_hostname,
     cert_key_pair_matches,
     cert_validity_window_ok,
+    is_ca_cert,
     is_self_signed,
     openssl_verify,
     pem_blocks,
@@ -246,3 +248,188 @@ def test_pem_glued_boundary_issue_detects_cert_to_key_glue() -> None:
     )
     issue = pem_glued_boundary_issue("sslIngressCertificateFullChain", pem)
     assert issue is not None
+
+
+def test_is_ca_cert_returns_true_for_ca(module_ca_pem: str) -> None:
+    """Return True for a certificate carrying basicConstraints CA:TRUE."""
+    assert is_ca_cert(module_ca_pem) is True
+
+
+def test_is_ca_cert_returns_false_for_leaf(module_leaf_pem: str) -> None:
+    """Return False for a non-CA certificate."""
+    assert is_ca_cert(module_leaf_pem) is False
+
+
+def test_is_ca_cert_returns_false_on_invalid_input() -> None:
+    """Return False for unparseable input."""
+    assert is_ca_cert("not a pem") is False
+
+
+def test_is_ca_cert_ignores_ca_true_subject_with_non_ca_constraints(
+    tmp_path: Path,
+) -> None:
+    """Read the CA flag only from basicConstraints, not the subject CN."""
+    key_path = tmp_path / "cn_ca_true.key"
+    cert_path = tmp_path / "cn_ca_true.crt"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "1",
+            "-nodes",
+            "-subj",
+            "/CN=CA:TRUE",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    pem = cert_path.read_text(encoding="utf-8").strip()
+    assert is_ca_cert(pem) is False
+
+
+def test_is_ca_cert_ignores_basic_constraints_text_in_subject(
+    tmp_path: Path,
+) -> None:
+    """Read the CA flag only from the extensions section, not the subject."""
+    key_path = tmp_path / "bc_in_cn.key"
+    cert_path = tmp_path / "bc_in_cn.crt"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "1",
+            "-nodes",
+            "-subj",
+            "/CN=Basic Constraints: CA:TRUE",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    pem = cert_path.read_text(encoding="utf-8").strip()
+    assert is_ca_cert(pem) is False
+
+
+def test_is_ca_cert_ignores_extensions_marker_in_subject(
+    tmp_path: Path,
+) -> None:
+    """Match the extensions header only as a standalone line."""
+    key_path = tmp_path / "marker_in_cn.key"
+    cert_path = tmp_path / "marker_in_cn.crt"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "1",
+            "-nodes",
+            "-subj",
+            "/CN=X509v3 extensions: Basic Constraints: CA:TRUE",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    pem = cert_path.read_text(encoding="utf-8").strip()
+    assert is_ca_cert(pem) is False
+
+
+def test_is_ca_cert_returns_false_when_openssl_missing(
+    monkeypatch: pytest.MonkeyPatch, module_ca_pem: str
+) -> None:
+    """Return False when openssl is not found in PATH."""
+    monkeypatch.setenv("PATH", "")
+    assert is_ca_cert(module_ca_pem) is False
+
+
+def test_cert_key_pair_matches_returns_false_when_openssl_missing(
+    monkeypatch: pytest.MonkeyPatch, module_ca_pem: str
+) -> None:
+    """Return False when openssl is not found in PATH."""
+    monkeypatch.setenv("PATH", "")
+    assert cert_key_pair_matches(module_ca_pem, "fake-key") is False
+
+
+def test_cert_validity_window_ok_returns_false_when_openssl_missing(
+    monkeypatch: pytest.MonkeyPatch, module_ca_pem: str
+) -> None:
+    """Return False when openssl is not found in PATH."""
+    monkeypatch.setenv("PATH", "")
+    assert cert_validity_window_ok(module_ca_pem) is False
+
+
+def test_cert_covers_hostname_returns_false_when_openssl_missing(
+    monkeypatch: pytest.MonkeyPatch, module_ca_pem: str
+) -> None:
+    """Return False when openssl is not found in PATH."""
+    monkeypatch.setenv("PATH", "")
+    assert cert_covers_hostname(module_ca_pem, "example.com") is False
+
+
+def test_is_ca_cert_returns_false_when_no_basic_constraints_extension(
+    tmp_path: Path,
+) -> None:
+    """Return False when the certificate has no basicConstraints extension."""
+    key_path = tmp_path / "plain.key"
+    cert_path = tmp_path / "plain.crt"
+    config_path = tmp_path / "minimal.cnf"
+    config_path.write_text("[req]\ndistinguished_name = dn\n[dn]\n", encoding="utf-8")
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "1",
+            "-nodes",
+            "-config",
+            str(config_path),
+            "-subj",
+            "/CN=No Extensions",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    pem = cert_path.read_text(encoding="utf-8").strip()
+    assert is_ca_cert(pem) is False
