@@ -1,10 +1,13 @@
 #!/bin/bash
 #
-# Install the RPM prerequisites for the Landing Zone. Pin each direct
-# requirement on RHEL 10 x86_64 and let DNF resolve dependencies against
-# the installed system. Stage signed RPMs, verify the checksums of pinned
-# builds, then install with live repositories disabled. Reject downgrades
-# and unrelated package removals before applying the transaction.
+# Install the RPM prerequisites for the Landing Zone. On RHEL 10 x86_64,
+# request exact versions from rpms.lock.yaml only for the packages listed
+# in rpms.in.yaml. DNF resolves transitive dependencies against the
+# installed system and subscribed repositories.
+#
+# Stage signed RPMs, verify the checksums of pinned builds, then install
+# with live repositories disabled. Reject downgrades and unrelated package
+# removals before applying the transaction.
 #
 # Bootstrap cannot assume Python dependencies or a YAML library are installed.
 # The awk readers accept the supported layout of the generated YAML and reject
