@@ -56,6 +56,12 @@ definitions:
     type: string
     enum: [trace, debug, info, error]
     description: "Log level for oc-mirror. Default: info."
+  ocMirrorAsyncTimeout:
+    type: integer
+    minimum: 1
+    description: >-
+      Timeout in seconds for the async oc-mirror Quay mirror task.
+      Default: 28800 (8 hours).
   quayBackendRGWIsSecure:
     type: boolean
     description: Whether to use HTTPS for backend storage

@@ -79,6 +79,8 @@ properties:
     "$ref": "#/definitions/cidr"
   ocMirrorLogLevel:
     "$ref": "#/definitions/ocMirrorLogLevel"
+  ocMirrorAsyncTimeout:
+    "$ref": "#/definitions/ocMirrorAsyncTimeout"
   quayPinnedImageSetEnabled:
     type: boolean
     default: false

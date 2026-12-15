@@ -79,7 +79,7 @@
     done
   register: r_oc_mirror_quay
   # Async run
-  async: 14400 # 4 hours timeout
+  async: "{{ ocMirrorAsyncTimeout | int }}"
   poll: 0      # Start immediately, don't wait
 
 - name: Save ansible job id for quay mirror
