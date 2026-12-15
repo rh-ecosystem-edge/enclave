@@ -23,7 +23,12 @@ from jinja2 import (
 )
 from jinja2.sandbox import SandboxedEnvironment
 
-from enclave_ci.oc_mirror import filtered_catalog, resolve_oc_mirror
+from enclave_ci.oc_mirror import (
+    RegistryAuth,
+    filtered_catalog,
+    registry_auth,
+    resolve_oc_mirror,
+)
 from enclave_ci.verify.common import Report
 
 CORE = "defaults/operators.yaml"
@@ -286,7 +291,7 @@ def _changed_catalogs(
 def _check_catalogs(
     selections: list[CatalogSelection],
     binary: Path,
-    authfile: Path,
+    auth: RegistryAuth,
     work: Path,
     report: Report,
 ) -> bool:
@@ -299,7 +304,7 @@ def _check_catalogs(
         report.line(f"\n**{selection.source}**")
         try:
             catalog = filtered_catalog(
-                binary, imageset, authfile, scoped_work, work / "registry-cache"
+                binary, imageset, auth, scoped_work, work / "registry-cache"
             )
             results = {
                 package: _check_pin(
@@ -357,9 +362,6 @@ def _run_check(
     )
     with TemporaryDirectory(prefix="enclave-operator-upgrade-") as temp:
         work = Path(temp).absolute()
-        if authfile is None:
-            authfile = work / "auth.json"
-            authfile.write_text(pull_secret, encoding="utf-8")
         binary = resolve_oc_mirror(
             pin["url"],
             pin["checksum"],
@@ -368,7 +370,8 @@ def _run_check(
             work,
             report.log,
         )
-        return _check_catalogs(selections, binary, authfile.resolve(), work, report)
+        with registry_auth(authfile, pull_secret) as auth:
+            return _check_catalogs(selections, binary, auth, work, report)
 
 
 @click.command()
@@ -383,7 +386,7 @@ def _run_check(
 @click.option(
     "--authfile",
     type=click.Path(exists=True, dir_okay=False, readable=True, path_type=Path),
-    help="Registry authentication file. Defaults to the JSON in PULL_SECRET.",
+    help="Registry authentication file. On Linux, defaults to the JSON in PULL_SECRET.",
 )
 def cli(base_sha: str, oc_mirror: Path | None, authfile: Path | None) -> None:
     """Check core and plugin operator paths from the checkout's old pins to its new pins."""

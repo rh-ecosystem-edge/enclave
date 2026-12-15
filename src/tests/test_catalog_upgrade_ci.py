@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -202,17 +203,18 @@ def test_checks_lvms_core_and_certified_catalogs(
     )
     if not reuse:
         pinned_binary.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
-    result = CliRunner().invoke(
-        cli,
-        [
-            "operator-upgrade-check",
-            "--base-sha",
-            "HEAD",
-            "--oc-mirror",
-            str(pinned_binary),
-        ],
-        env={"PULL_SECRET": '{"auths": {}}'},
-    )
+    args = [
+        "operator-upgrade-check",
+        "--base-sha",
+        "HEAD",
+        "--oc-mirror",
+        str(pinned_binary),
+    ]
+    if not hasattr(os, "memfd_create"):
+        authfile = checkout / "auth.json"
+        authfile.write_text('{"auths": {}}', encoding="utf-8")
+        args.extend(["--authfile", str(authfile)])
+    result = CliRunner().invoke(cli, args, env={"PULL_SECRET": '{"auths": {}}'})
     assert result.exit_code == exit_code, result.output
     assert f"lvms-operator (4.21.2 → {target}, stable-4.22): {finding}" in result.output
     assert (

@@ -6,12 +6,37 @@ import re
 import shutil
 import subprocess
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import cast
 
 import requests
+
+
+@dataclass(frozen=True)
+class RegistryAuth:
+    """An authentication path and any descriptor needed to read it."""
+
+    path: Path
+    pass_fds: tuple[int, ...] = ()
+
+
+@contextmanager
+def registry_auth(authfile: Path | None, pull_secret: str) -> Generator[RegistryAuth]:
+    """Expose inline credentials to oc-mirror without writing them to disk."""
+    if authfile is not None:
+        yield RegistryAuth(authfile.resolve())
+        return
+    if not hasattr(os, "memfd_create"):
+        raise OSError("Inline registry credentials require Linux; use --authfile")
+    fd = os.memfd_create("oc-mirror-auth")
+    with os.fdopen(fd, "w+", encoding="utf-8") as auth:
+        auth.write(pull_secret)
+        auth.seek(0)
+        yield RegistryAuth(Path(f"/proc/self/fd/{fd}"), (fd,))
 
 
 def _sha256(path: Path) -> str:
@@ -92,7 +117,7 @@ def resolve_oc_mirror(
 
 
 def filtered_catalog(
-    binary: Path, imageset: Path, authfile: Path, work: Path, cache: Path
+    binary: Path, imageset: Path, auth: RegistryAuth, work: Path, cache: Path
 ) -> Path:
     """Run a catalog-only dry run and return its filtered FBC directory."""
     mirror = work / "mirror"
@@ -104,7 +129,7 @@ def filtered_catalog(
             "--v2",
             "--dry-run",
             "--authfile",
-            str(authfile),
+            str(auth.path),
             "--cache-dir",
             str(cache),
             "-c",
@@ -113,6 +138,7 @@ def filtered_catalog(
         ],
         cwd=work,
         env=env,
+        pass_fds=auth.pass_fds,
         check=True,
     )
     catalogs = list(
