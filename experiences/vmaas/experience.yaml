@@ -7,6 +7,6 @@ plugins:
   - name: trust-manager
   - name: rhbk
   - name: aap
-  - name: gpu-passthrough
+  - name: cnv
   - name: amq-streams
   - name: osac
