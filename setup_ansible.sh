@@ -13,9 +13,16 @@ curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" -o "$UV_INSTALLER"
 UV_UNMANAGED_INSTALL="$UV_PREFIX/bin" sh "$UV_INSTALLER"
 rm -f "$UV_INSTALLER"
 
+# Constrain the tool environment to the dependency versions recorded in uv.lock
+UV_CONSTRAINTS=$(mktemp)
+trap 'rm -f "$UV_CONSTRAINTS"' EXIT
+"$UV_PREFIX/bin/uv" export --frozen --no-hashes --no-emit-project \
+    --no-emit-workspace --no-default-groups -o "$UV_CONSTRAINTS" >/dev/null
+
 "$UV_PREFIX/bin/uv" tool install . \
     --with-executables-from ansible-core \
-    --reinstall-package enclave
+    --reinstall-package enclave \
+    --constraints "$UV_CONSTRAINTS"
 
 # Download Ansible Collections to check the checksum
 # Check if the 'collections' directory exists and has files in it
