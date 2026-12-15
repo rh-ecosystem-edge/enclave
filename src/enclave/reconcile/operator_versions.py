@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import time
-from typing import Any
+from typing import Any, Literal
 
 from enclave.utils import (
     log_subprocess_output,
@@ -14,6 +14,16 @@ from enclave.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def csv_version_map(version: str, csv_names: list[str]) -> dict[str, str]:
+    """Map each managed CSV base name to its target version in OLM format."""
+    return dict.fromkeys(csv_names, version.replace("+", "-"))
+
+
+def target_csv_names(versions: dict[str, str]) -> set[str]:
+    """Build the full CSV resource names for a target version map."""
+    return {f"{name}.v{version}" for name, version in versions.items()}
 
 
 def _update_subscription_channel(
@@ -111,51 +121,57 @@ def _update_subscription_channel(
     return True, current_csv
 
 
-def _plan_version_ok(
-    install_plan_name: str,
+def check_plan_versions(
     csv_names: list[str],
     approved_op_version_map: dict[str, str],
-) -> tuple[bool, str, str]:
-    """Check whether every CSV in an InstallPlan is within the approved version range.
-
-    Each CSV name is split on '.v' to extract the operator name and version.
-    A plan is rejected if any CSV belongs to an operator not in
-    approved_op_version_map (unmanaged) or if its version exceeds the
-    approved one (would install a newer release than desired).
-
-    Returns a (ok, csv_op_name, csv_version) triple where ok is False on
-    the first rejected CSV, with the name and version of that CSV for logging.
-    """
+) -> tuple[Literal["malformed_csv", "unmanaged_csv", "newer_csv"] | None, str, str]:
+    """Return the first rejection reason and CSV, or the last accepted CSV."""
     csv_op_name = ""
     csv_version = ""
     for csv in csv_names:
         try:
             csv_op_name, csv_version = csv.rsplit(".v", 1)
         except ValueError:
-            logger.info(
-                "Install plan %s has malformed CSV name %s. Skipping.",
-                install_plan_name,
-                csv,
-            )
-            return False, "", ""
+            return "malformed_csv", csv, ""
         desired_op_version = approved_op_version_map.get(csv_op_name)
         if desired_op_version is None:
-            logger.info(
-                "Install plan %s includes unmanaged CSV %s. Skipping.",
-                install_plan_name,
-                csv_op_name,
-            )
-            return False, csv_op_name, csv_version
+            return "unmanaged_csv", csv_op_name, csv_version
         if semver_key(csv_version) > semver_key(desired_op_version):
-            logger.info(
-                "Install plan %s for %s %s is not at desired version %s. Skipping.",
-                install_plan_name,
-                csv_op_name,
-                csv_version,
-                desired_op_version,
-            )
-            return False, csv_op_name, csv_version
-    return True, csv_op_name, csv_version
+            return "newer_csv", csv_op_name, csv_version
+    return None, csv_op_name, csv_version
+
+
+def _plan_version_ok(
+    install_plan_name: str,
+    csv_names: list[str],
+    approved_op_version_map: dict[str, str],
+) -> tuple[bool, str, str]:
+    """Log the first version rejection for an InstallPlan."""
+    reason, csv_op_name, csv_version = check_plan_versions(
+        csv_names, approved_op_version_map
+    )
+    if reason == "malformed_csv":
+        logger.info(
+            "Install plan %s has malformed CSV name %s. Skipping.",
+            install_plan_name,
+            csv_op_name,
+        )
+        return False, "", ""
+    if reason == "unmanaged_csv":
+        logger.info(
+            "Install plan %s includes unmanaged CSV %s. Skipping.",
+            install_plan_name,
+            csv_op_name,
+        )
+    if reason == "newer_csv":
+        logger.info(
+            "Install plan %s for %s %s is not at desired version %s. Skipping.",
+            install_plan_name,
+            csv_op_name,
+            csv_version,
+            approved_op_version_map[csv_op_name],
+        )
+    return reason is None, csv_op_name, csv_version
 
 
 def _approve_plan(
@@ -408,7 +424,7 @@ def reconcile(
     waits up to 30 minutes (polling every 10 s) for its phase to become
     Succeeded. The writes and CSV wait are skipped in dry-run mode.
     """
-    op_version_map = {csv: version.replace("+", "-") for csv in csv_names}
+    op_version_map = csv_version_map(version, csv_names)
     upgrade_path_targets: set[str] | None = None
     if channel is not None:
         name = subscription_name or (csv_names[0] if csv_names else "")
@@ -420,10 +436,7 @@ def reconcile(
             name,
             channel,
         )
-        target_csvs = {
-            f"{csv_name}.v{csv_version}"
-            for csv_name, csv_version in op_version_map.items()
-        }
+        target_csvs = target_csv_names(op_version_map)
         if not dry_run and current_csv not in target_csvs:
             upgrade_path_targets = target_csvs
     if upgrade_path_targets is None:

@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import cast
 
 import click
 import yaml
@@ -12,6 +12,11 @@ from enclave.reconcile.cluster_upgrade import (
     InvalidVersionError,
     parse_version,
     reconcile as cluster_upgrade_reconcile,
+)
+from enclave.reconcile.operator_config import (
+    OperatorEntry,
+    read_operator_config,
+    validate_operator_entries,
 )
 from enclave.reconcile.operator_versions import reconcile as operator_versions_reconcile
 from enclave.reconcile.release_signatures import (
@@ -31,16 +36,6 @@ from enclave.utils import (
 )
 
 OPENSHIFT_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?")
-
-
-class OperatorEntry(NamedTuple):
-    """Validated operator definition passed to the operator reconciler."""
-
-    name: str
-    version: str
-    namespace: str
-    csv_names: list[str]
-    channel: str | None
 
 
 def defaults_path(filename: str) -> Path:
@@ -146,52 +141,6 @@ def load_openshift_versions(
     return openshift_versions
 
 
-def _validate_operator_entries(operators: object, source: str) -> list[OperatorEntry]:
-    """Validate every operator entry before any of them is reconciled."""
-    if not isinstance(operators, list) or not operators:
-        raise click.ClickException(f"{source} defines no operators")
-
-    validated: list[OperatorEntry] = []
-    for idx, op in enumerate(operators):
-        if not isinstance(op, dict):
-            raise click.ClickException(
-                f"{source}: operator entry {idx} is not a mapping"
-            )
-        for field in ("name", "version", "namespace"):
-            value = op.get(field)
-            if not isinstance(value, str) or not value.strip():
-                raise click.ClickException(
-                    f"{source}: operator entry {idx} has invalid or missing "
-                    f"'{field}': {value!r}"
-                )
-        channel = op.get("channel")
-        if channel is not None and (
-            not isinstance(channel, str) or not channel.strip()
-        ):
-            raise click.ClickException(
-                f"{source}: operator entry {idx} has invalid 'channel': {channel!r}"
-            )
-        csv_names = op.get("csvNames")
-        if csv_names is not None and (
-            not isinstance(csv_names, list)
-            or not all(isinstance(n, str) and n.strip() for n in csv_names)
-        ):
-            raise click.ClickException(
-                f"{source}: operator entry {idx} has invalid 'csvNames': must be "
-                "a list of non-blank strings"
-            )
-        validated.append(
-            OperatorEntry(
-                op["name"],
-                op["version"],
-                op["namespace"],
-                csv_names or [op["name"]],
-                channel,
-            )
-        )
-    return validated
-
-
 def _reconcile_operator_entries(entries: list[OperatorEntry], dry_run: bool) -> None:
     """Reconcile each operator entry in order."""
     for entry in entries:
@@ -209,21 +158,16 @@ def _load_plugin_operators(plugin_name: str) -> list[OperatorEntry]:
     """Load and validate the operators of plugins/<plugin_name>/plugin.yaml."""
     plugin_file = find_plugin_descriptor(package_data_path("plugins"), plugin_name)
     try:
-        with plugin_file.open(encoding="utf-8") as fh:
-            descriptor = yaml.safe_load(fh)
+        descriptor = read_operator_config(plugin_file)
     except FileNotFoundError as exc:
         raise click.ClickException(f"Plugin {plugin_name!r} not found") from exc
-    except yaml.YAMLError as exc:
-        raise click.ClickException(f"Failed to parse {plugin_file}") from exc
 
-    if not isinstance(descriptor, dict):
-        raise click.ClickException(f"{plugin_file} must be a mapping")
     if descriptor.get("installOperators") is False:
         raise click.ClickException(
             f"Plugin {plugin_name!r} has installOperators set to false"
         )
 
-    return _validate_operator_entries(
+    return validate_operator_entries(
         descriptor.get("operators"), f"Plugin {plugin_name!r}"
     )
 
@@ -304,17 +248,14 @@ def operator_versions(
     defaults_file = defaults_path("operators.yaml")
 
     try:
-        with defaults_file.open(encoding="utf-8") as fh:
-            operators = yaml.safe_load(fh)["operators"]
+        operators = read_operator_config(defaults_file).get("operators")
     except FileNotFoundError as exc:
         raise click.ClickException(
             f"{defaults_file} not found; run from the repo root"
         ) from exc
-    except (yaml.YAMLError, KeyError) as exc:
-        raise click.ClickException(f"Failed to parse {defaults_file}: {exc}") from exc
 
     _reconcile_operator_entries(
-        _validate_operator_entries(operators, str(defaults_file)), dry_run
+        validate_operator_entries(operators, str(defaults_file)), dry_run
     )
 
 

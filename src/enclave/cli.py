@@ -2,6 +2,7 @@
 
 import click
 
+from enclave.debug.operator_upgrade import operator_upgrade
 from enclave.reconcile.cli import cli as reconcile_cli
 from enclave.tools.cli import cli as tools_cli
 from enclave.utils import LOG_FORMATS, LOG_LEVELS, configure_logging
@@ -28,6 +29,14 @@ from enclave.utils import LOG_FORMATS, LOG_LEVELS, configure_logging
 def cli(log_level: str, log_format: str) -> None:
     """Enclave CLI."""
     configure_logging(log_level, log_format)
+
+
+@cli.group()
+def debug() -> None:
+    """Inspect Enclave deployments."""
+
+
+debug.add_command(operator_upgrade)
 
 
 # Add existing command groups as subcommands

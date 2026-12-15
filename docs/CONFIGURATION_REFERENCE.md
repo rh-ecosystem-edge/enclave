@@ -1471,6 +1471,9 @@ control_binaries:
   oc_mirror:
     url: "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/4.19.17/oc-mirror.tar.gz"
     checksum: "sha256:83a9e2a99a0600e50d0ee49a10758609a1d6e4acb0d00745098745e71516a2e9"
+  opm:
+    url: "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/4.21.32/opm-linux-rhel9.tar.gz"
+    checksum: "sha256:097314ddec805962535c6b1bf3f3064e1a2447e2c7c26ad977a469d22ade6afd"
 ```
 
 **Available binaries**:
@@ -1478,6 +1481,7 @@ control_binaries:
 - `helm`: Helm CLI
 - `mirror_registry`: Mirror registry installer
 - `oc_mirror`: oc-mirror tool for image mirroring
+- `opm`: catalog inspection for `enclave debug operator-upgrade --catalog-graph`
 
 **Notes**:
 - Checksums are verified after download
