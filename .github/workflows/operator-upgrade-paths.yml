@@ -31,7 +31,7 @@ jobs:
       run:
         working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
     steps:
-      - name: Check out PR and base commit
+      - name: Check out PR merge commit and its parents
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -40,6 +40,5 @@ jobs:
 
       - name: Check upgrade paths
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PULL_SECRET: ${{ secrets.PULL_SECRET }}
-        run: uv run --locked --no-dev --package enclave-ci enclave-ci operator-upgrade-check --base-sha "$BASE_SHA"
+        run: uv run --locked --no-dev --package enclave-ci enclave-ci operator-upgrade-check --base-sha 'HEAD^1'
