@@ -3,9 +3,15 @@ name: Operator Upgrade Paths
 on:
   pull_request:
     paths:
+      - '.github/workflows/operator-upgrade-paths.yml'
+      - 'defaults/catalogs.yaml'
+      - 'defaults/control_binaries.yaml'
       - 'defaults/operators.yaml'
       - 'plugins/**/plugin.yaml'
+      - 'pyproject.toml'
       - 'src/**'
+      - 'templates/**'
+      - 'uv.lock'
 
 permissions:
   contents: read
