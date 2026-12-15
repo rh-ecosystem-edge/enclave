@@ -16,7 +16,7 @@ osacDeploymentId: "osac/osac"
 # be paired with a compute backend (vmaas or bmaas), and bmaas needs no cluster
 # add-on, whereas vmaas requires OpenShift Virtualization/KubeVirt. With no
 # bare-metal inventory backend configured, the values template scales BMF to
-# zero replicas (mirrors upstream osac-installer caas-ci). Enable vmaas
+# zero replicas. Enable vmaas
 # explicitly (with the cnv plugin) or a bmaas backend for functional compute.
 osacProfilesList:
   - caas

@@ -80,7 +80,7 @@ properties:
     type: object
     description: >-
       Networking profile passed through to Helm global.networking.
-      Mirrors osac-installer values.schema.json $defs/globalNetworking
+      Mirrors the chart's values schema for global.networking
       (network manager contract). Fixed at installation.
     additionalProperties: false
     properties:
@@ -356,11 +356,11 @@ allOf:
           const: false
   # A bare-metal inventory backend (BCM, Metal3, or NetBox) requires bmaas in
   # osacProfilesList. This is an enclave-level constraint on enclave config vars
-  # only (no coupling to the upstream chart schema, which enforces neither):
+  # only (the chart schema enforces neither):
   #   - a backend without bmaas => BMF is not deployed and the backend config is
   #     silently ignored.
   # The reverse is NOT required: bmaas may be enabled without a backend. In that
-  # case the template scales BMF to zero replicas (mirroring upstream caas-ci),
+  # case the template scales BMF to zero replicas,
   # so it registers its API without crash-looping against absent BM infra. This
   # lets caas be satisfied via the chart's caas -> (vmaas|bmaas) requirement
   # without provisioning real Metal3/BCM/NetBox infrastructure.
@@ -389,7 +389,7 @@ allOf:
           contains:
             const: bmaas
 definitions:
-  # Mirrors osac-installer $defs/securityRule.
+  # Matches the chart's securityRule definition.
   securityRule:
     type: object
     additionalProperties: false

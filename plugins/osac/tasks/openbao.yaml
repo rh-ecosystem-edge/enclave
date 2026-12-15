@@ -2,10 +2,9 @@
 # Deploy a single-node OpenBao (Vault-compatible) secret store for OSAC.
 #
 # The OSAC fulfillment-service requires a Vault-compatible backend.
-# Upstream osac-installer ships a bundled dev OpenBao in its osac-infra chart;
-# enclave does not deploy osac-infra, so this task ports that bundled instance
-# as an enclave-managed deployment, and service.vault.* in the Helm
-# values (templates/values.yaml.j2) points the chart at it.
+# This task provides an enclave-managed OpenBao instance for the OSAC
+# fulfillment-service, and service.vault.* in the Helm values
+# (templates/values.yaml.j2) points the chart at it.
 #
 # This is a dev/test instance: single raft node, Shamir 1-of-1, unseal key and
 # root token persisted on the PVC so it recovers across restarts. A bootstrap
