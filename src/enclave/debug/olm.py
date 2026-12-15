@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from enclave.debug.catalog_graph import find_channel
 from enclave.utils import run_oc_command
 
 JsonObject = dict[str, Any]
@@ -228,22 +229,10 @@ def _render_channel(
             result.stderr.strip() or f"opm exited {result.returncode}"
         )
 
-    decoder = json.JSONDecoder()
-    next_record = re.compile(r"\S")
-    offset = 0
-    while match := next_record.search(result.stdout, offset):
-        try:
-            record, offset = decoder.raw_decode(result.stdout, match.start())
-        except json.JSONDecodeError as exc:
-            raise CatalogGraphError(f"invalid JSON from opm: {exc}") from exc
-        if (
-            isinstance(record, dict)
-            and record.get("schema") == "olm.channel"
-            and record.get("package") == package
-            and record.get("name") == channel
-        ):
-            return record
-    return None
+    try:
+        return find_channel(result.stdout, package, channel)
+    except json.JSONDecodeError as exc:
+        raise CatalogGraphError(f"invalid JSON from opm: {exc}") from exc
 
 
 def read_catalog_graph(

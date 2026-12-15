@@ -398,7 +398,7 @@ def _write_registry_files(
     ca = work / "data/quay-rootCA/rootCA.pem"
     ca.parent.mkdir(parents=True)
     ca.touch()
-    auth = work / "config/pull-secret.json"
+    auth = work / "config/pull-secret.internal.json"
     auth.parent.mkdir()
     auth.write_text(json.dumps({"auths": credentials}), encoding="utf-8")
     return ca, auth
@@ -461,6 +461,71 @@ print(json.dumps({{
     assert result.exit_code == 0, result.output
     assert "Collection errors" in result.stdout
     assert "catalog_graph: invalid JSON from opm" in result.stdout
+
+
+@pytest.mark.parametrize("edge", ["missing", "intermediate", "skip_range"])
+def test_catalog_graph_reports_a_missing_upgrade_path(
+    graph_api: tuple[Path, str, str],
+    mirror_credentials: dict[str, dict[str, str]],
+    edge: str,
+) -> None:
+    """Distinguish an unreachable target from bundles with a possible path."""
+    api, installed, _ = graph_api
+    checkout = api.parent
+    work = checkout / "work"
+    _write_graph_config(checkout / "config/global.yaml", work)
+    _write_registry_files(work, mirror_credentials)
+    plugin = checkout / "plugins/lvms/plugin.yaml"
+    plugin.write_text(
+        """
+operators:
+  - name: lvms-operator
+    version: 4.22.0
+    namespace: openshift-storage
+    channel: stable-4.22
+""",
+        encoding="utf-8",
+    )
+    snapshot = json.loads(api.read_text(encoding="utf-8"))
+    snapshot["subscriptions"][0]["spec"]["channel"] = "stable-4.22"
+    snapshot["subscriptions"][0]["status"] = {"installedCSV": installed}
+    api.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    target = "lvms-operator.v4.22.0"
+    intermediate = "lvms-operator.v4.22.0-rc.1"
+    entries: list[dict[str, str | list[str]]] = [{"name": target}]
+    if edge == "intermediate":
+        entries = [
+            {"name": target, "replaces": intermediate},
+            {"name": intermediate, "skips": [installed]},
+        ]
+    if edge == "skip_range":
+        entries = [{"name": target, "skipRange": ">=4.21.0 <4.22.0"}]
+    channel = {
+        "schema": "olm.channel",
+        "package": "lvms-operator",
+        "name": "stable-4.22",
+        "entries": entries,
+    }
+    opm = checkout / "bin/opm"
+    opm.write_text(
+        f"#!{sys.executable}\nprint({json.dumps(channel)!r})\n", encoding="utf-8"
+    )
+    opm.chmod(0o700)
+
+    result = _run("lvms-operator", "--output", "json", "--catalog-graph")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    findings = {item["code"]: item["message"] for item in report["findings"]}
+    assert report["errors"] == {}
+    assert "target_plan_missing" in findings
+    if edge == "missing":
+        assert findings["catalog_upgrade_path_missing"] == (
+            f"Target {target} is in the catalog, but channel stable-4.22 "
+            f"has no upgrade path from installed CSV {installed}."
+        )
+    else:
+        assert "catalog_upgrade_path_missing" not in findings
 
 
 @pytest.mark.parametrize(
@@ -535,7 +600,7 @@ print(json.dumps({{
         ("wrong_host", "does not match the Enclave mirror"),
         ("wrong_port", "does not match the Enclave mirror"),
         ("no_ca", "Mirror CA not found"),
-        ("no_auth_file", "Cannot read"),
+        ("no_internal_auth_file", "pull-secret.internal.json"),
         ("no_mirror_auth", "No mirror credentials for mirror.example.test:8443"),
     ],
 )
@@ -556,8 +621,8 @@ def test_catalog_graph_does_not_pull_without_trusted_registry_access(
     ca, auth = _write_registry_files(work, mirror_credentials)
     if case == "no_ca":
         ca.unlink()
-    if case == "no_auth_file":
-        auth.unlink()
+    if case == "no_internal_auth_file":
+        auth.rename(auth.with_name("pull-secret.json"))
     if case in {"wrong_host", "wrong_port"}:
         host = (
             "external.example.test:8443"

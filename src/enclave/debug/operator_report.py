@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 
+from enclave.debug.catalog_graph import has_possible_upgrade_path
 from enclave.debug.olm import JsonObject
 
 
@@ -88,6 +89,22 @@ def _plan_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
         )
 
 
+def _graph_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
+    graph = report["catalog_graph"]
+    installed = (report["subscription"] or {}).get("installed_csv")
+    if graph is None or not installed:
+        return
+    for target in graph["target_csvs_in_channel"]:
+        if not has_possible_upgrade_path(graph["entries"], installed, target):
+            yield (
+                "catalog_upgrade_path_missing",
+                (
+                    f"Target {target} is in the catalog, but channel {graph['channel']} "
+                    f"has no upgrade path from installed CSV {installed}."
+                ),
+            )
+
+
 def _findings(report: JsonObject) -> Iterator[tuple[str, str]]:
     desired = report["desired_state"]
     subscription = report["subscription"]
@@ -119,6 +136,7 @@ def _findings(report: JsonObject) -> Iterator[tuple[str, str]]:
         )
 
     yield from _catalog_findings(report)
+    yield from _graph_findings(report)
     for condition in (subscription or {}).get("conditions", []):
         if (
             condition.get("type") == "ResolutionFailed"
