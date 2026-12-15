@@ -31,6 +31,15 @@ osacNetworking:
   provisioningEnabled: false
   fabricManager: "netris"
 
+# OSAC metering: outside systems that read every tenant's heartbeat topics
+# (osac.metering.heartbeat.<tenant>) with their own credentials. Each entry
+# renders one KafkaUser with a read ACL on the topic prefix and on a
+# same-named consumer group. lagThreshold is the MeteringConsumerLag alert
+# threshold (default 15). m360Adapter enables the Monetize360 adapter.
+# Empty by default.
+osacMetering:
+  readers: []
+
 # BCM inventory backend
 osacBcmEnabled: false
 

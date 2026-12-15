@@ -11,8 +11,9 @@ This guide describes how to deploy the Open Sovereign AI Cloud (OSAC) stack as d
 5. [Verification](#verification)
 6. [BYO Database](#byo-database)
 7. [Profiles](#profiles)
-8. [Post-Install Steps](#post-install-steps)
-9. [Troubleshooting](#troubleshooting)
+8. [Metering readers and lag monitoring](#metering-readers-and-lag-monitoring)
+9. [Post-Install Steps](#post-install-steps)
+10. [Troubleshooting](#troubleshooting)
 
 ## Overview
 
@@ -44,7 +45,9 @@ The `osac-kafka` namespace contains:
   listener (SCRAM-SHA-512), used by the fulfillment service to publish per-tenant events.
   The listener certificate is issued by the `default-ca` ClusterIssuer. The OSAC Helm chart
   creates the `fulfillment-service` `KafkaUser` here and copies its credentials into the
-  `osac` namespace.
+  `osac` namespace. The cluster also runs Strimzi's Kafka Exporter, which reports
+  consumer-group lag; reader `KafkaUser`s configured via `osacMetering.readers` are created
+  here as well.
 
 The `osac-infra` namespace contains:
 
@@ -104,6 +107,9 @@ osacAapLicenseFile: "/home/<user>/aap-license.zip"
 | `osacDatabaseUrl` | string | No | — | Connection URL for external database (requires `osacBYODatabase: true`) |
 | `osac_aap_project_git_uri` | string | No | Chart default | Development-only override for the AAP config-as-code project Git URI |
 | `osac_aap_project_git_branch` | string | No | Chart-stamped revision | Development-only override for the AAP config-as-code project revision |
+| `osacMetering.readers` | list | No | `[]` | Readers (outside consumers) for the metering heartbeat topics; one `KafkaUser` per reader (see [Metering readers and lag monitoring](#metering-readers-and-lag-monitoring)) |
+| `osacMetering.m360Adapter` | object | No | disabled | Monetize360 adapter settings (`enabled`, `m360.apiUrl`, `m360.apiKeySecret`, `m360.apiVersion`, optional `image`) |
+| `osacMetering.lagThreshold` | integer | No | `15` | Heartbeat records a consumer may lag before the `MeteringConsumerLag` alert fires |
 
 The AAP config-as-code Git fields are development-only. Omit both to use the project source and revision packaged with the OSAC chart.
 
@@ -132,12 +138,12 @@ make deploy-plugin PLUGIN=osac
 
 The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
 
-1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists
+1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists, and that no configured metering reader takes the connected smoke reader's name
 2. **mirror** — mirrors images (disconnected environments only)
 3. **post-operators** — creates the OSAC Keycloak realm, the `osac-ui-backend` client and credentials, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
 4. **helm deploy** — installs the OSAC Helm chart
 5. **deploy** — waits for AAP, creates access token, patches the OSAC operator
-6. **post-validate** — verifies the OSAC UI, metering, and core components are healthy
+6. **post-validate** — verifies the OSAC UI, metering, and core components are healthy, and waits for any configured metering reader KafkaUsers
 
 > **Note:** AAP takes 30+ minutes to become fully available. The deploy step waits up to 45 minutes for the AAP gateway.
 
@@ -187,7 +193,8 @@ oc get pods -n osac
 oc get deployment osac-ui -n osac
 oc get route osac-ui -n osac
 oc get deployment osac-metering -n osac
-oc get kafkauser osac-metering -n osac-kafka
+# KafkaUsers: the metering service's user plus one per configured reader
+oc get kafkausers -n osac-kafka
 
 # Check the Kafka cluster (Ready) and its pods
 oc get kafka osac-kafka -n osac-kafka
@@ -214,7 +221,7 @@ The checks above and the plugin’s `post-validate` confirm resource health. In
 connected deployments, `post-validate` also registers the OSAC UI route on the
 Landing Zone before checking its health endpoint. For an end-to-end check that
 the fulfillment API is reachable through its route, that OAuth works, and that
-the chart-managed metering reader can reach Kafka, run the OSAC CLI smoke test:
+the metering readers can reach Kafka, run the OSAC CLI smoke test:
 
 ```bash
 make -f Makefile.ci osac-smoke
@@ -256,6 +263,12 @@ runs the following checks in order:
    reader’s Kafka access instead of consuming messages. This creates
    and deletes cluster-scoped resources, so it is meant for the ephemeral e2e
    cluster, not a shared one.
+6. **Configured metering readers** — probes every metering reader configured
+   for the install (the `KafkaUser`s the chart creates for
+   `osacMetering.readers`, discovered by the `metering-reader` component
+   label) with the same authorization check, skipping the chart-managed
+   `enclave-smoke-reader` probed in step 5. This runs after the tenant test;
+   an empty reader list logs a skip.
 
 Credentials (controller and UI backend client secrets, KafkaUser credentials,
 AAP/Keycloak admin passwords) are read and used with shell tracing disabled so
@@ -438,6 +451,92 @@ Other Netris settings (SSH keys, AWS keys, hosted-cluster domains) are not
 part of `osacNetworking`, and Enclave does not set them; see
 [network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md)
 for the chart keys.
+
+## Metering readers and lag monitoring
+
+OSAC metering publishes per-tenant CloudEvents to `osac.metering.heartbeat.<tenant>` topics
+on the `osac-kafka` cluster. External consumers (for example a billing system) are
+registered as readers: Enclave renders one Strimzi `KafkaUser` per configured reader with
+SCRAM-SHA-512 credentials and a read ACL on the `osac.metering.heartbeat.` topic prefix,
+plus a read ACL on a consumer group named after the reader. The reader name is also its
+KafkaUser name and its consumer group. A reader can read current and future tenants'
+heartbeat topics, but never the `system` and `shared` tenants' topics, and gets no write
+ACLs and no access to the raw event-log or dead-letter topics.
+
+Configure readers in `config/plugins/osac.yaml`:
+
+```yaml
+osacMetering:
+  readers:
+    - name: acme-billing
+    - name: globex.billing
+```
+
+- Reader names must be lowercase DNS names (`a-z`, `0-9`, `-`, `.`), at most 253 characters,
+  unique, and must not start with `osac-` or `osac.` (reserved for OSAC-managed identities) or
+  be `fulfillment-service` (the fulfillment service's `KafkaUser`). `enclave-smoke-reader` is
+  reserved in connected installs for the smoke check.
+- The OSAC Helm chart creates one `KafkaUser` per reader in the `osac-kafka` namespace;
+  Strimzi creates a same-named Secret there with `password` and `sasl.jaas.config` keys once
+  the user reconciles. `post-validate` waits for each configured reader `KafkaUser` to be
+  Ready. A reader spec that Strimzi rejects stays `NotReady`, so the deploy fails. `Ready`
+  does not prove that the ACLs grant the intended topics or consumer group. The connected
+  smoke test also probes each configured reader with the heartbeat-topic authorization
+  check after the tenant test (see [CLI smoke test](#cli-smoke-test)).
+- Grant or revoke a reader by editing the list and re-deploying. Metering and the
+  fulfillment service do not restart; the identity change is just a `KafkaUser` apply.
+
+The Kafka cluster runs Strimzi's Kafka Exporter, which reports `kafka_consumergroup_lag`
+per group and topic. The lag alert only fires if a Prometheus instance both scrapes the
+exporter and evaluates the rule — creating the objects is not enough. Enclave does not
+install or enable a monitoring stack; make sure one of these holds before relying on the
+alert:
+
+- OpenShift user-workload monitoring is enabled (`cluster-monitoring-config` with
+  `enableUserWorkload: true`) — it scrapes user namespaces and evaluates rules placed
+  in them, so the `osac-kafka` namespace is covered; or
+- a Prometheus Operator instance is configured to select the `osac-kafka` namespace
+  (or all namespaces) for both the `PodMonitor` and the `PrometheusRule`.
+
+When the cluster has the `monitoring.coreos.com/v1` PodMonitor and PrometheusRule CRDs, the
+deploy also creates, in the `osac-kafka` namespace:
+
+- `PodMonitor` `osac-kafka-exporter` — scrapes the exporter on its `tcp-prometheus` port
+  every 60 seconds.
+- `PrometheusRule` `osac-kafka-exporter` — alert `MeteringConsumerLag`: fires when a
+  consumer group is more than `osacMetering.lagThreshold` (default `15`) heartbeat records
+  behind on a heartbeat topic for 15 minutes and its lag has not fallen in that window. A
+  consumer that has never consumed has no lag series, so the alert only fires for live but
+  stalled consumers.
+
+If no running user-workload Prometheus pods are found in `openshift-user-workload-monitoring`
+(or the pods cannot be listed), the deploy logs a warning: the resources are still created,
+but nothing may be scraping or evaluating them yet. On a cluster running its own monitoring
+instead of user-workload monitoring the warning may be spurious — verify your stack selects
+the `osac-kafka` namespace. Without the CRDs the
+PodMonitor and rule are skipped (the deploy logs the skip and succeeds); the exporter stays
+enabled and the resources are created on a later deploy once a monitoring stack is
+installed.
+
+### Monetize360 (m360) adapter
+
+To forward usage to a Monetize360 Usage API, enable the m360 adapter:
+
+```yaml
+osacMetering:
+  m360Adapter:
+    enabled: true
+    m360:
+      apiUrl: "https://m360.example.com/usage"
+      apiKeySecret: m360-api-key
+      # apiVersion: v1   # default
+```
+
+- `apiKeySecret` is the name of a Secret in the `osac` namespace holding the Monetize360
+  API key; create it **before** deploying. The adapter mounts it as a required volume, so
+  enabling the adapter without the Secret wedges the install.
+- `image.repository`, `image.tag` and `image.pullPolicy` optionally override the adapter
+  image.
 
 ## Post-Install Steps
 

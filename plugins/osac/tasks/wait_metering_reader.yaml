@@ -1,0 +1,22 @@
+---
+# Wait for one configured metering reader KafkaUser to report Ready.
+# The KafkaUser is created by the chart when osacMetering.readers is set; this
+# runs after the Helm release, so only the reconciliation needs waiting on.
+# Included from post-validate.yaml with _metering_reader_name set.
+
+- name: Check OSAC metering reader {{ _metering_reader_name }} KafkaUser is ready
+  kubernetes.core.k8s_info:
+    api_version: kafka.strimzi.io/v1
+    kind: KafkaUser
+    name: "{{ _metering_reader_name }}"
+    namespace: "{{ osac_kafka_ns }}"
+  register: __r_metering_reader
+  retries: 30
+  delay: 10
+  until:
+    - __r_metering_reader.resources | length > 0
+    - >-
+      __r_metering_reader.resources[0].status.conditions | default([])
+      | selectattr('type', 'equalto', 'Ready')
+      | selectattr('status', 'equalto', 'True')
+      | list | length > 0
