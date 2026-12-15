@@ -1,0 +1,41 @@
+name: Operator Upgrade Paths
+
+on:
+  pull_request:
+    paths:
+      - 'defaults/operators.yaml'
+      - 'plugins/**/plugin.yaml'
+      - 'src/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: operator-upgrade-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  catalog-upgrade:
+    name: Check filtered operator catalogs
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, pr-validation-aws]
+    container:
+      image: quay.io/edge-infrastructure/enclave-lab-ci:latest
+      options: --user root
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    steps:
+      - name: Check out PR and base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+      - name: Check upgrade paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PULL_SECRET: ${{ secrets.PULL_SECRET }}
+        run: uv run --locked --no-dev --package enclave-ci enclave-ci operator-upgrade-check --base-sha "$BASE_SHA"

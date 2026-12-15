@@ -1,0 +1,238 @@
+"""Regression coverage for the PR operator catalog check."""
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from textwrap import dedent
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from enclave_ci.catalog_upgrade import Pin, _check_pin
+from enclave_ci.cli import cli
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+
+
+def _write_yaml(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create a checkout with the LVMS base pin and an unchanged core CSV alias."""
+    repo = tmp_path / "enclave"
+    shutil.copytree(REPO / "templates", repo / "templates")
+    _write_yaml(
+        repo / "defaults/operators.yaml",
+        {
+            "operators": [
+                {
+                    "name": "cincinnati-operator",
+                    "version": "5.0.3",
+                    "channel": "v1",
+                    "csvNames": ["update-service-operator"],
+                }
+            ]
+        },
+    )
+    shutil.copyfile(REPO / "defaults/catalogs.yaml", repo / "defaults/catalogs.yaml")
+    _write_yaml(
+        repo / "plugins/lvms/plugin.yaml",
+        {
+            "name": "lvms",
+            "operators": [
+                {"name": "lvms-operator", "version": "4.21.2", "channel": "stable-4.21"}
+            ],
+        },
+    )
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "Base operator pins",
+    )
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    return repo
+
+
+@pytest.fixture
+def pinned_binary(tmp_path: Path, checkout: Path) -> Path:
+    """Stage an executable that emits representative oc-mirror dry-run artifacts."""
+    binary = tmp_path / "bin/oc-mirror"
+    binary.parent.mkdir()
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        + dedent("""\
+            import json
+            import os
+            import sys
+            from pathlib import Path
+
+            import yaml
+
+            assert "--v2" in sys.argv and "--dry-run" in sys.argv
+            assert "PULL_SECRET" not in os.environ
+            assert json.loads(Path(sys.argv[sys.argv.index("--authfile") + 1]).read_text()) == {"auths": {}}
+            mirror = yaml.safe_load(Path(sys.argv[sys.argv.index("-c") + 1]).read_text())["mirror"]
+            assert set(mirror) == {"operators"}
+            selection, = mirror["operators"]
+            output = Path(sys.argv[-1].removeprefix("file://")) / (
+                "working-dir/operator-catalogs/index/digest/filtered-catalogs/filter/catalog-config"
+            )
+            for package in selection["packages"]:
+                name = package["name"]
+                channel, = package["channels"]
+                version = channel["maxVersion"]
+                csv_name = "update-service-operator" if name == "cincinnati-operator" else name
+                entries = [{"name": f"{csv_name}.v{version}"}]
+                if name == "lvms-operator":
+                    assert channel["name"] == "stable-4.22"
+                    assert channel["minVersion"] == "4.22.0"
+                    if version == "4.22.1":
+                        entries.insert(0, {"name": "lvms-operator.v4.22.0"})
+                        entries[1].update({
+                            "replaces": "lvms-operator.v4.21.2",
+                            "skips": ["lvms-operator.v4.21.0", "lvms-operator.v4.21.1", "lvms-operator.v4.22.0"],
+                            "skipRange": ">=4.2.0 <4.22.1",
+                        })
+                if name.startswith("certified-"):
+                    assert "/certified-operator-index:" in selection["catalog"]
+                catalog = output / name / "catalog.json"
+                catalog.parent.mkdir(parents=True)
+                catalog.write_text(
+                    json.dumps({"schema": "olm.package", "name": name}) + "\\n" +
+                    json.dumps({
+                        "schema": "olm.channel", "package": name,
+                        "name": channel["name"], "entries": entries,
+                    }, indent=4)
+                )
+            """),
+        encoding="utf-8",
+    )
+    binary.chmod(0o700)
+    archive = tmp_path / "dist/oc-mirror.tar.gz"
+    archive.parent.mkdir()
+    with tarfile.open(archive, "w:gz") as distribution:
+        distribution.add(binary, arcname="oc-mirror")
+    _write_yaml(
+        checkout / "defaults/control_binaries.yaml",
+        {
+            "control_binaries": {
+                "oc_mirror": {
+                    "url": "https://unused.example.test/oc-mirror.tar.gz",
+                    "checksum": f"sha256:{hashlib.sha256(archive.read_bytes()).hexdigest()}",
+                }
+            }
+        },
+    )
+    return binary
+
+
+@pytest.mark.parametrize(
+    ("target", "exit_code", "finding", "reuse"),
+    [
+        ("4.22.0", 1, "no upgrade path", True),
+        ("4.22.1", 0, "upgrade path via replaces or skips", False),
+    ],
+)
+def test_checks_lvms_core_and_certified_catalogs(
+    checkout: Path,
+    pinned_binary: Path,
+    target: str,
+    exit_code: int,
+    finding: str,
+    reuse: bool,
+) -> None:
+    """Detect the missing LVMS edge while checking the rest of the inventory."""
+    _write_yaml(
+        checkout / "plugins/lvms/plugin.yaml",
+        {
+            "name": "lvms",
+            "operators": [
+                {
+                    "name": "lvms-operator",
+                    "version": target,
+                    "init_version": "4.22.0",
+                    "channel": "stable-4.22",
+                }
+            ],
+        },
+    )
+    _write_yaml(
+        checkout / "plugins/certified/plugin.yaml",
+        {
+            "name": "certified",
+            "catalog": "certified",
+            "installOperators": False,
+            "operators": [
+                {
+                    "name": "certified-operator",
+                    "version": "1.0.0",
+                    "channel": "stable",
+                    "csvMirror": True,
+                    "csvNames": ["certified-operator", "certified-secondary"],
+                }
+            ],
+        },
+    )
+    if not reuse:
+        pinned_binary.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "operator-upgrade-check",
+            "--base-sha",
+            "HEAD",
+            "--oc-mirror",
+            str(pinned_binary),
+        ],
+        env={"PULL_SECRET": '{"auths": {}}'},
+    )
+    assert result.exit_code == exit_code, result.output
+    assert f"lvms-operator (4.21.2 → {target}, stable-4.22): {finding}" in result.output
+    assert "PASS: cincinnati-operator (5.0.3 → 5.0.3, v1)" in result.output
+    assert (
+        "PASS: certified-secondary (1.0.0, stable): new pin; target CSV present"
+        in result.output
+    )
+    assert ("matches the pinned oc-mirror archive" in result.output) is reuse
+
+
+def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> None:
+    """Do not report an explicit upgrade path based on a skipRange alone."""
+    package = tmp_path / "lvms-operator"
+    package.mkdir()
+    (package / "catalog.json").write_text(
+        json.dumps({
+            "schema": "olm.channel",
+            "package": "lvms-operator",
+            "name": "stable-4.22",
+            "entries": [
+                {"name": "lvms-operator.v4.22.1", "skipRange": ">=4.2.0 <4.22.1"}
+            ],
+        }),
+        encoding="utf-8",
+    )
+    old = Pin("stable-4.21", "4.21.2", ("lvms-operator",))
+    new = Pin("stable-4.22", "4.22.1", ("lvms-operator",))
+    assert _check_pin(tmp_path, "lvms-operator", old, new)[0] == "WARNING"
