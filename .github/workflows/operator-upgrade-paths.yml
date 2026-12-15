@@ -54,7 +54,8 @@ jobs:
             echo "::error::The catalog check requires an unprivileged runner user"
             exit 1
           fi
-          docker run --rm \
+          podman run --rm \
+            --userns=keep-id \
             --user "$runner_uid:$(id -g)" \
             --env HOME=/tmp \
             --env PULL_SECRET \
