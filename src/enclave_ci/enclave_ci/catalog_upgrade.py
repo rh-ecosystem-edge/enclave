@@ -46,28 +46,26 @@ class Pin:
 
     channel: str
     version: str
-    csv_names: tuple[str, ...]
+    csv_name: str
 
     @property
-    def csvs(self) -> set[str]:
-        """Return the possible CSV names for the pinned version."""
-        return {f"{name}.v{self.version.replace('+', '-')}" for name in self.csv_names}
+    def csv(self) -> str:
+        """Return the configured starting CSV for the pinned version."""
+        return f"{self.csv_name}.v{self.version.replace('+', '-')}"
 
 
 def _pins(descriptor: Document) -> dict[str, Pin]:
     pins: dict[str, Pin] = {}
     for operator in descriptor.get("operators", []):
         package = operator["name"]
-        names = tuple(operator.get("csvNames", [package]))
-        packages = (
-            {name: (name,) for name in (package, *names)}
-            if operator.get("csvMirror", False)
-            else {package: names}
-        )
-        for name, csv_names in packages.items():
+        names = operator.get("csvNames") or [package]
+        packages = {package: names[0]}
+        if operator.get("csvMirror", False):
+            packages.update({name: name for name in names if name != package})
+        for name, csv_name in packages.items():
             if name in pins:
                 raise ValueError(f"Multiple pins for package {name}")
-            pins[name] = Pin(operator["channel"], operator["version"], csv_names)
+            pins[name] = Pin(operator["channel"], operator["version"], csv_name)
     return pins
 
 
@@ -176,27 +174,8 @@ class PackageGraph:
         return cls(entries, csvs_by_version)
 
 
-def _installed_csvs(
-    graph: PackageGraph, base: Pin, target: Pin, target_csvs: set[str]
-) -> set[str]:
-    known = graph.csvs_by_version.get(base.version)
-    if known is not None:
-        return known
-
-    # A cross-channel edge can name a predecessor that the filter didn't retain.
-    # Preserve the package's observed naming convention for that predecessor.
-    installed = base.csvs
-    version = target.version.replace("+", "-")
-    for name in target_csvs:
-        if name.endswith((f".{version}", f".v{version}")):
-            installed.add(
-                f"{name.removesuffix(version)}{base.version.replace('+', '-')}"
-            )
-    return installed
-
-
 def _has_path(
-    entries: dict[str, Document], installed: set[str], targets: set[str]
+    entries: dict[str, Document], installed: str, targets: set[str]
 ) -> bool | None:
     """Return None when a path may exist only via an unevaluated skipRange."""
     pending = list(targets)
@@ -204,7 +183,7 @@ def _has_path(
     has_range = False
     while pending:
         csv = pending.pop()
-        if csv in installed:
+        if csv == installed:
             return True
         if csv not in entries or csv in visited:
             continue
@@ -231,10 +210,9 @@ def _check_pin(
         )
     if base is None:
         return "PASS", "new pin; target CSV present"
-    installed = _installed_csvs(graph, base, target, target_csvs)
-    if installed & target_csvs:
+    if base.csv in target_csvs:
         return "PASS", "already at target; target CSV present"
-    path = _has_path(graph.entries, installed, target_csvs)
+    path = _has_path(graph.entries, base.csv, target_csvs)
     if path is True:
         return "PASS", "upgrade path via replaces or skips"
     if path is None:

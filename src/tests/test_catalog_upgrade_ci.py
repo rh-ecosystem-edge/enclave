@@ -278,8 +278,8 @@ def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> Non
         }),
         encoding="utf-8",
     )
-    old = Pin("stable-4.21", "4.21.2", ("lvms-operator",))
-    new = Pin("stable-4.22", "4.22.1", ("lvms-operator",))
+    old = Pin("stable-4.21", "4.21.2", "lvms-operator")
+    new = Pin("stable-4.22", "4.22.1", "lvms-operator")
     assert _check_pin(tmp_path, "lvms-operator", old, new)[0] == "WARNING"
 
 
@@ -307,7 +307,7 @@ def test_bundle_metadata_identifies_nonstandard_csv_names(
             "package": package,
             "name": "stable",
             "entries": [
-                {"name": f"{csv_prefix}{version}", "replaces": f"{csv_prefix}1.2.3"}
+                {"name": f"{csv_prefix}{version}", "replaces": f"{package}.v1.2.3"}
             ],
         })
         + "\n"
@@ -319,9 +319,46 @@ def test_bundle_metadata_identifies_nonstandard_csv_names(
         }),
         encoding="utf-8",
     )
-    old = Pin("stable", "1.2.3", (package,))
-    new = Pin("stable", version, (package,))
+    old = Pin("stable", "1.2.3", package)
+    new = Pin("stable", version, package)
     assert _check_pin(tmp_path, package, old, new) == (
         "PASS",
         "upgrade path via replaces or skips",
     )
+
+
+@pytest.mark.parametrize("retained_predecessor", [False, True])
+def test_catalog_prefix_change_requires_an_edge_from_the_baseline_csv(
+    tmp_path: Path, retained_predecessor: bool
+) -> None:
+    """The target catalog cannot override the configured installed CSV."""
+    directory = tmp_path / "operator"
+    directory.mkdir()
+    entries = [{"name": "modern.v2.0.0", "replaces": "modern.v1.0.0"}]
+    bundles = {"modern.v2.0.0": "2.0.0"}
+    if retained_predecessor:
+        entries.append({"name": "modern.v1.0.0"})
+        bundles["modern.v1.0.0"] = "1.0.0"
+    records = [
+        {
+            "schema": "olm.channel",
+            "package": "operator",
+            "name": "stable",
+            "entries": entries,
+        },
+        *(
+            {
+                "schema": "olm.bundle",
+                "package": "operator",
+                "name": name,
+                "properties": [{"type": "olm.package", "value": {"version": version}}],
+            }
+            for name, version in bundles.items()
+        ),
+    ]
+    (directory / "catalog.json").write_text(
+        "\n".join(map(json.dumps, records)), encoding="utf-8"
+    )
+    base = Pin("stable", "1.0.0", "legacy")
+    target = Pin("stable", "2.0.0", "modern")
+    assert _check_pin(tmp_path, "operator", base, target) == ("FAIL", "no upgrade path")
