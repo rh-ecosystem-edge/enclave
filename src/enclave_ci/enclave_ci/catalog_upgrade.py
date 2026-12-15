@@ -116,24 +116,61 @@ def _imageset(
     return imageset
 
 
-def _channel_entries(catalog: Path, package: str, channel: str) -> dict[str, Document]:
+def _catalog_records(catalog: Path, package: str) -> Iterator[Document]:
     catalog_file = catalog / package / "catalog.json"
     if not catalog_file.is_file():
-        return {}
+        return
     records = catalog_file.read_text(encoding="utf-8")
     decoder = json.JSONDecoder()
     next_record = re.compile(r"\S")
     offset = 0
     while match := next_record.search(records, offset):
         record, offset = decoder.raw_decode(records, match.start())
-        if (
-            isinstance(record, dict)
-            and record.get("schema") == "olm.channel"
-            and record.get("package") == package
-            and record.get("name") == channel
-        ):
-            return {entry["name"]: entry for entry in record["entries"]}
-    return {}
+        if isinstance(record, dict) and record.get("package") == package:
+            yield record
+
+
+@dataclass
+class PackageGraph:
+    """Channel entries and CSV names indexed by actual bundle version."""
+
+    entries: dict[str, Document]
+    csvs_by_version: dict[str, set[str]]
+
+    @classmethod
+    def load(cls, catalog: Path, package: str, channel: str) -> "PackageGraph":
+        """Read one channel and its package's bundle records."""
+        entries: dict[str, Document] = {}
+        csvs_by_version: dict[str, set[str]] = {}
+        for record in _catalog_records(catalog, package):
+            if record["schema"] == "olm.channel" and record["name"] == channel:
+                entries = {entry["name"]: entry for entry in record["entries"]}
+            elif record["schema"] == "olm.bundle":
+                for prop in record["properties"]:
+                    if prop["type"] == "olm.package":
+                        csvs_by_version.setdefault(prop["value"]["version"], set()).add(
+                            record["name"]
+                        )
+        return cls(entries, csvs_by_version)
+
+
+def _installed_csvs(
+    graph: PackageGraph, base: Pin, target: Pin, target_csvs: set[str]
+) -> set[str]:
+    known = graph.csvs_by_version.get(base.version)
+    if known is not None:
+        return known
+
+    # A cross-channel edge can name a predecessor that the filter didn't retain.
+    # Preserve the package's observed naming convention for that predecessor.
+    installed = base.csvs
+    version = target.version.replace("+", "-")
+    for name in target_csvs:
+        if name.endswith((f".{version}", f".v{version}")):
+            installed.add(
+                f"{name.removesuffix(version)}{base.version.replace('+', '-')}"
+            )
+    return installed
 
 
 def _has_path(
@@ -161,15 +198,21 @@ def _has_path(
 def _check_pin(
     catalog: Path, package: str, base: Pin | None, target: Pin
 ) -> tuple[Outcome, str]:
-    entries = _channel_entries(catalog, package, target.channel)
-    target_csvs = target.csvs & entries.keys()
+    graph = PackageGraph.load(catalog, package, target.channel)
+    target_csvs = (
+        graph.csvs_by_version.get(target.version, set()) & graph.entries.keys()
+    )
     if not target_csvs:
-        return "FAIL", f"missing target CSV ({', '.join(sorted(target.csvs))})"
+        return (
+            "FAIL",
+            f"no CSV for bundle version {target.version} in channel {target.channel}",
+        )
     if base is None:
         return "PASS", "new pin; target CSV present"
-    if base.csvs & target_csvs:
+    installed = _installed_csvs(graph, base, target, target_csvs)
+    if installed & target_csvs:
         return "PASS", "already at target; target CSV present"
-    path = _has_path(entries, base.csvs, target_csvs)
+    path = _has_path(graph.entries, installed, target_csvs)
     if path is True:
         return "PASS", "upgrade path via replaces or skips"
     if path is None:

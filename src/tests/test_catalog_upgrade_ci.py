@@ -124,7 +124,11 @@ def pinned_binary(tmp_path: Path, checkout: Path) -> Path:
                     json.dumps({
                         "schema": "olm.channel", "package": name,
                         "name": channel["name"], "entries": entries,
-                    }, indent=4)
+                    }, indent=4) + "\\n" +
+                    json.dumps({
+                        "schema": "olm.bundle", "package": name, "name": f"{csv_name}.v{version}",
+                        "properties": [{"type": "olm.package", "value": {"version": version}}],
+                    })
                 )
             """),
         encoding="utf-8",
@@ -230,9 +234,60 @@ def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> Non
             "entries": [
                 {"name": "lvms-operator.v4.22.1", "skipRange": ">=4.2.0 <4.22.1"}
             ],
+        })
+        + "\n"
+        + json.dumps({
+            "schema": "olm.bundle",
+            "package": "lvms-operator",
+            "name": "lvms-operator.v4.22.1",
+            "properties": [{"type": "olm.package", "value": {"version": "4.22.1"}}],
         }),
         encoding="utf-8",
     )
     old = Pin("stable-4.21", "4.21.2", ("lvms-operator",))
     new = Pin("stable-4.22", "4.22.1", ("lvms-operator",))
     assert _check_pin(tmp_path, "lvms-operator", old, new)[0] == "WARNING"
+
+
+@pytest.mark.parametrize(
+    ("package", "csv_prefix", "version"),
+    [
+        ("nfd", "nfd.", "4.21.0-202610241344"),
+        ("rhods-operator", "rhods-operator.", "3.5.0"),
+        (
+            "openshift-custom-metrics-autoscaler-operator",
+            "custom-metrics-autoscaler.v",
+            "2.19.0-4",
+        ),
+    ],
+)
+def test_bundle_metadata_identifies_nonstandard_csv_names(
+    tmp_path: Path, package: str, csv_prefix: str, version: str
+) -> None:
+    """Use catalog version metadata when the CSV name differs from the package pin."""
+    directory = tmp_path / package
+    directory.mkdir()
+    (directory / "catalog.json").write_text(
+        json.dumps({
+            "schema": "olm.channel",
+            "package": package,
+            "name": "stable",
+            "entries": [
+                {"name": f"{csv_prefix}{version}", "replaces": f"{csv_prefix}1.2.3"}
+            ],
+        })
+        + "\n"
+        + json.dumps({
+            "schema": "olm.bundle",
+            "package": package,
+            "name": f"{csv_prefix}{version}",
+            "properties": [{"type": "olm.package", "value": {"version": version}}],
+        }),
+        encoding="utf-8",
+    )
+    old = Pin("stable", "1.2.3", (package,))
+    new = Pin("stable", version, (package,))
+    assert _check_pin(tmp_path, package, old, new) == (
+        "PASS",
+        "upgrade path via replaces or skips",
+    )
