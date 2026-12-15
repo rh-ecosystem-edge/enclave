@@ -123,6 +123,20 @@ python-format` (auto-format).
 - Use descriptive `name:` fields on all tasks
 - Explicit `become: yes` for privilege escalation
 
+**Secret logging on `ansible-core` 2.21.5 and 2.21.7.** Keep `no_log: true` on
+tasks that handle credentials.
+[CVE-2026-115622](https://www.cve.org/CVERecord?id=CVE-2026-115622)
+can expose secrets in warnings and deprecations even when the task result is
+censored. When changing a credential-bearing task, check its module and any
+upstream diagnostics it forwards, including Kubernetes admission warnings.
+Keep VAST HTTP debug disabled for runs with real credentials.
+
+Until a supported 2.21 backport is available or Enclave can move to a fixed
+release, keep raw deployment logs from runs with real credentials out of shared
+consoles and artifacts. If those runs must publish logs, suppress warnings and
+deprecations from `no_log` tasks before output is captured. Disabling deprecation
+warnings alone leaves ordinary module warnings visible.
+
 ### Shell (`ci/`, `scripts/`)
 - `set -euo pipefail` at the top of every script
 - Source shared utilities from `ci/lib/` (logging, env checks, etc.)
