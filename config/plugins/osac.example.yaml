@@ -162,3 +162,33 @@
 #   -----END CERTIFICATE-----
 # osacNetboxCaSecret: "osac-netbox-ca"             # chart default name (key ca.crt)
 # osacNetboxAllowInsecureHTTP: false               # passthrough to bmf.netbox.allowInsecureHTTP
+
+# --- Metering readers and lag monitoring ---
+# Outside systems (for example a billing system) that read every tenant's
+# heartbeat topics with their own credentials. One KafkaUser per reader is
+# created in the osac-kafka namespace; the reader name is also its KafkaUser
+# name and consumer group. See docs/OSAC_DEPLOYMENT.md.
+# osacMetering:
+#   readers:
+#     - name: acme-billing
+#     - name: globex.billing
+#   # Enable the Kafka Exporter (off by default). Creates the PodMonitor when
+#   # the PodMonitor CRD exists; disabling removes the exporter spec and both
+#   # monitoring resources.
+#   kafkaExporter:
+#     enabled: true
+#     # Additionally create the MeteringConsumerLag rule (off by default).
+#     # Needs the PrometheusRule CRD and a Prometheus instance; disabling
+#     # removes only the rule.
+#     lagAlert:
+#       enabled: true
+#   # Alert threshold for MeteringConsumerLag (default 15; lagAlert only).
+#   lagThreshold: 15
+#   # Optional Monetize360 adapter (create the API-key Secret in the osac
+#   # namespace first; the adapter mounts it as a required volume).
+#   m360Adapter:
+#     enabled: true
+#     m360:
+#       apiUrl: "https://m360.example.com/usage"
+#       apiKeySecret: m360-api-key
+#       # apiVersion: v1   # default

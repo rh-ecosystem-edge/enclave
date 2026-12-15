@@ -17,6 +17,8 @@
 #   5. Tenant provisioning — create a Tenant CR, wait for the operator to mark it
 #      Ready, verify the chart-managed metering reader's Kafka access, then tear
 #      it down (creates/deletes cluster resources; for the ephemeral e2e cluster).
+#   6. Configured metering readers — probe each configured reader (found by
+#      label) with the same authorization check.
 #
 # Must run on the Landing Zone, where oc is on PATH and KUBECONFIG points at the
 # managed cluster. No external network access is required: the CLI comes from the
@@ -35,7 +37,8 @@
 #   OSAC_KEYCLOAK_REALM  OSAC Keycloak realm name (default: osac)
 #   OSAC_KAFKA_NAMESPACE Namespace of the OSAC Kafka cluster (default: osac-kafka)
 #   OSAC_METERING_READER_NAME  Name of the chart-managed metering reader
-#                        KafkaUser/Secret (default: enclave-smoke-reader)
+#                        KafkaUser/Secret (default: enclave-smoke-reader);
+#                        other configured readers are probed too (step 6)
 #   OSAC_CONTROLLER_IDENTITY  Expected controller identity reported by whoami
 #                        (default: service-account-osac-controller)
 
@@ -67,7 +70,6 @@ HOSTS_ENTRY=""
 TENANT_NAME=""
 TENANT_SC=""
 TENANT_SC_ORIG=""
-METERING_READER_NAME=""
 cleanup() {
     rm -rf "${WORK}"
     if [ -n "${HOSTS_ENTRY}" ]; then
@@ -415,20 +417,10 @@ check_controller_token_contract() {
     return 0
 }
 
-# Prove the connected chart's metering reader can reach Kafka over SASL/SSL and
-# is authorized on heartbeat topics — the permission an outside billing reader
-# needs. The KafkaUser is the connected chart's metering reader, not the
-# producer-only osac-metering user, so this exercises the same SCRAM/TLS path
-# an outside billing reader would use. A bare smoke tenant produces no
-# heartbeat messages (heartbeats are usage deltas for tenants with events, and
-# the per-tenant topic is only created once metering sees the tenant's
-# fulfillment event topic), so there is nothing to consume here. Instead,
-# probe a guaranteed-absent heartbeat topic: with the chart's prefix Describe
-# ACL the request is authorized and the broker reports
-# UNKNOWN_TOPIC_OR_PARTITION; without it the broker reports
-# TOPIC_AUTHORIZATION_FAILED. Credentials and the CA are copied into a broker
-# pod; neither is printed or traced.
-check_metering_reader() {
+# Prove a metering reader can reach Kafka over SASL/SSL and is authorized on
+# heartbeat topics — the access an outside billing reader needs.
+probe_metering_reader() {
+    local reader_name="$1"
     local kafka_ns broker_pod probe_topic output xtrace="" user pass secret_err
     kafka_ns="${OSAC_KAFKA_NAMESPACE:-osac-kafka}"
     broker_pod="$(oc -n "${kafka_ns}" get pods -l strimzi.io/name=osac-kafka-kafka \
@@ -438,24 +430,19 @@ check_metering_reader() {
         return 1
     fi
 
-    # Use the connected chart's metering reader instead of the producer-only
-    # osac-metering KafkaUser. The chart owns this reader's ACLs and Secret.
-    # Strimzi creates the Secret named after the KafkaUser once the user is
-    # reconciled; it holds only `password` and `sasl.jaas.config` (the SCRAM
-    # username is the KafkaUser name, there is no `username` key).
-    METERING_READER_NAME="${OSAC_METERING_READER_NAME:-enclave-smoke-reader}"
-    user="${METERING_READER_NAME}"
+    # Use the reader's chart-managed Secret/ACLs, not the producer KafkaUser.
+    user="${reader_name}"
     case $- in *x*) xtrace=1; set +x ;; esac
     secret_err="${WORK}/reader-secret.err"
     for _ in $(seq 1 60); do
-        pass="$(oc -n "${kafka_ns}" get secret "${METERING_READER_NAME}" \
+        pass="$(oc -n "${kafka_ns}" get secret "${reader_name}" \
             -o jsonpath='{.data.password}' 2>"${secret_err}" | base64 -d)"
         [ -n "${pass}" ] && break
         sleep 2
     done
     if [ -z "${pass}" ]; then
         [ -n "${xtrace}" ] && set -x
-        error "chart-managed metering reader Secret ${METERING_READER_NAME} was not readable in namespace ${kafka_ns} after 2 minutes"
+        error "metering reader Secret ${reader_name} was not readable in namespace ${kafka_ns} after 2 minutes"
         if [ -s "${secret_err}" ]; then
             sed 's/^/  /' "${secret_err}" >&2
         fi
@@ -475,17 +462,17 @@ EOF
     oc cp "${WORK}/kafka-ca.pem" "${kafka_ns}/${broker_pod}:/tmp/kafka-ca.pem" >/dev/null
     [ -n "${xtrace}" ] && set -x
 
-    # Probe a guaranteed-absent heartbeat topic. allow.auto.create.topics=false
-    # stops the consumer trying to auto-create the topic (the reader has no
-    # Create ACL by design); the broker then reports UNKNOWN_TOPIC_OR_PARTITION
-    # for an authorized reader.
-    probe_topic="osac.metering.heartbeat.acl-probe-$$"
-    info "Probing metering reader access to ${probe_topic}"
+    # Probe a guaranteed-absent heartbeat topic: the prefix Describe ACL makes
+    # the broker answer UNKNOWN_TOPIC_OR_PARTITION for an authorized reader
+    # (TOPIC_AUTHORIZATION_FAILED otherwise). The reader has no Create ACL, so
+    # allow.auto.create.topics=false stops the consumer auto-creating it.
+    probe_topic="osac.metering.heartbeat.acl-probe-$$-${RANDOM}"
+    info "Probing metering reader ${reader_name} access to ${probe_topic}"
     output="$(oc -n "${kafka_ns}" exec "${broker_pod}" -- \
         /opt/kafka/bin/kafka-console-consumer.sh \
         --bootstrap-server "osac-kafka-kafka-bootstrap.${kafka_ns}.svc:9093" \
         --topic "${probe_topic}" \
-        --group "${METERING_READER_NAME}" \
+        --group "${reader_name}" \
         --from-beginning \
         --max-messages 1 \
         --timeout-ms 15000 \
@@ -495,16 +482,55 @@ EOF
         rm -f /tmp/consumer.properties /tmp/kafka-ca.pem >/dev/null 2>&1 || true
 
     if printf '%s\n' "${output}" | grep -q 'TOPIC_AUTHORIZATION_FAILED'; then
-        error "metering reader is not authorized on heartbeat topics (TOPIC_AUTHORIZATION_FAILED)"
+        error "metering reader ${reader_name} is not authorized on heartbeat topics (TOPIC_AUTHORIZATION_FAILED)"
         printf '%s\n' "${output}" >&2
         return 1
     fi
     if ! printf '%s\n' "${output}" | grep -q 'UNKNOWN_TOPIC_OR_PARTITION'; then
-        error "metering reader broker probe failed:"
+        error "metering reader ${reader_name} broker probe failed:"
         printf '%s\n' "${output}" >&2
         return 1
     fi
-    info "metering reader can query heartbeat topics over SCRAM/TLS"
+    info "metering reader ${reader_name} can query heartbeat topics over SCRAM/TLS"
+    return 0
+}
+
+# Probe the chart-managed reader used by the tenant provisioning test.
+check_metering_reader() {
+    local name="${OSAC_METERING_READER_NAME:-enclave-smoke-reader}"
+    probe_metering_reader "${name}"
+}
+
+# Probe every configured reader (label app.kubernetes.io/component=metering-reader).
+# The chart-managed reader is skipped: the tenant test already probes it.
+check_configured_metering_readers() {
+    local kafka_ns smoke_reader names name probed=0
+    kafka_ns="${OSAC_KAFKA_NAMESPACE:-osac-kafka}"
+    smoke_reader="${OSAC_METERING_READER_NAME:-enclave-smoke-reader}"
+    if ! names="$(oc -n "${kafka_ns}" get kafkausers \
+        -l app.kubernetes.io/component=metering-reader \
+        -o jsonpath='{.items[*].metadata.name}' 2>"${WORK}/kafkausers.err")"; then
+        error "could not list metering reader KafkaUsers in namespace ${kafka_ns}"
+        if [ -s "${WORK}/kafkausers.err" ]; then
+            sed 's/^/  /' "${WORK}/kafkausers.err" >&2
+        fi
+        return 1
+    fi
+    if [ -z "${names}" ]; then
+        info "No configured metering readers found; skipping (only the chart-managed reader exists)"
+        return 0
+    fi
+    for name in ${names}; do
+        if [ "${name}" = "${smoke_reader}" ]; then
+            info "Skipping ${name}: already probed in the tenant test"
+            continue
+        fi
+        if ! probe_metering_reader "${name}"; then
+            return 1
+        fi
+        probed=$((probed + 1))
+    done
+    info "Configured metering readers probed: ${probed}"
     return 0
 }
 
@@ -861,6 +887,12 @@ done
 info "===== 5. Tenant provisioning (create/teardown) ====="
 if ! run_tenant_test; then
     error "Tenant provisioning test failed."
+    exit 1
+fi
+
+info "===== 6. Configured metering readers ====="
+if ! check_configured_metering_readers; then
+    error "A configured metering reader failed the Kafka authorization probe."
     exit 1
 fi
 

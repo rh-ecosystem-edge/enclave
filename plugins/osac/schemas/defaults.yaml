@@ -137,6 +137,87 @@ properties:
   osacBcmEnabled:
     type: boolean
     description: Enable BCM inventory backend for bare metal fulfillment.
+  osacMetering:
+    type: object
+    description: >-
+      Metering identities for the OSAC metering service
+      (rendered into Helm metering.*).
+    additionalProperties: false
+    properties:
+      readers:
+        type: array
+        uniqueItems: true
+        items:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name:
+              type: string
+              pattern: "^(?!osac[-.])[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+              maxLength: 253
+              allOf:
+                - not:
+                    enum:
+                      - fulfillment-service
+      m360Adapter:
+        type: object
+        additionalProperties: false
+        properties:
+          enabled:
+            type: boolean
+          image:
+            type: object
+            additionalProperties: false
+            required: [repository, tag]
+            properties:
+              repository:
+                type: string
+                minLength: 1
+              tag:
+                type: string
+                minLength: 1
+              pullPolicy:
+                type: string
+                enum: [Always, IfNotPresent, Never]
+          m360:
+            type: object
+            additionalProperties: false
+            required: [apiUrl, apiKeySecret]
+            properties:
+              apiUrl:
+                type: string
+                minLength: 1
+              apiKeySecret:
+                type: string
+                minLength: 1
+              apiVersion:
+                type: string
+                minLength: 1
+        allOf:
+          - if:
+              required: [enabled]
+              properties:
+                enabled:
+                  const: true
+            then:
+              required: [m360]
+      kafkaExporter:
+        type: object
+        additionalProperties: false
+        properties:
+          enabled:
+            type: boolean
+          lagAlert:
+            type: object
+            additionalProperties: false
+            properties:
+              enabled:
+                type: boolean
+      lagThreshold:
+        type: integer
+        minimum: 1
+        description: Heartbeat records behind before the MeteringConsumerLag alert fires. Used only when kafkaExporter.lagAlert.enabled is true.
   osacMetal3Enabled:
     type: boolean
     description: Enable Metal3 inventory backend for bare metal fulfillment.

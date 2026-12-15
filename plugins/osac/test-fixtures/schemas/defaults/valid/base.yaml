@@ -27,6 +27,13 @@ osacBcmEnabled: false
 osacMetal3Enabled: false
 osacNetboxEnabled: false
 
+osacMetering:
+  readers: []
+  kafkaExporter:
+    enabled: false
+    lagAlert:
+      enabled: false
+
 osacBYODatabase: false
 osac_db_name: postgres
 osac_db_image: "registry.redhat.io/rhel10/postgresql-18:fixture"

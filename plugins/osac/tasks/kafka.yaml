@@ -100,6 +100,15 @@
     - __r_kafka_listener_secret.resources[0].data['tls.crt'] | length > 0
 
 # =====================================================================
+# kafkaExporter is opt-in; the MeteringConsumerLag rule is a separate
+# opt-in (section 6).
+- name: Resolve whether the Kafka Exporter is enabled
+  ansible.builtin.set_fact:
+    _osac_kafka_exporter_enabled: >-
+      {{ (((osacMetering | default({})).get('kafkaExporter', {})).get('enabled', false)) | bool }}
+    _osac_lag_alert_enabled: >-
+      {{ (((osacMetering | default({})).get('kafkaExporter', {})).get('lagAlert', {})).get('enabled', false) | bool }}
+
 # 4. Create the Kafka node pool and cluster (KRaft, dual-role nodes,
 #    SCRAM-SHA-512 internal TLS listener, entity/user operator).
 # =====================================================================
@@ -134,6 +143,43 @@
     # restart takes the only broker down, so acks=all producers pause/fail until
     # it returns regardless of this value (which can only be 1 for 1 replica).
     _kafka_min_isr: "{{ [[(osac_kafka_replicas | int) - 1, 1] | max, 2] | min }}"
+    _kafka_base_spec:
+      kafka:
+        version: "{{ osac_kafka_version }}"
+        metadataVersion: "{{ osac_kafka_metadata_version }}"
+        listeners:
+          - name: tls
+            port: 9093
+            type: internal
+            tls: true
+            authentication:
+              type: scram-sha-512
+            configuration:
+              brokerCertChainAndKey:
+                secretName: osac-kafka-listener-tls
+                certificate: tls.crt
+                key: tls.key
+        config:
+          offsets.topic.replication.factor: "{{ osac_kafka_replicas | int }}"
+          transaction.state.log.replication.factor: "{{ osac_kafka_replicas | int }}"
+          transaction.state.log.min.isr: "{{ _kafka_min_isr | int }}"
+          default.replication.factor: "{{ osac_kafka_replicas | int }}"
+          min.insync.replicas: "{{ _kafka_min_isr | int }}"
+        authorization:
+          type: simple
+      entityOperator:
+        topicOperator: {}
+        userOperator: {}
+    # Accepted exception: this Streams release cannot disable ServiceAccount
+    # token automounting on the exporter pod; it makes no Kubernetes API calls.
+    _kafka_exporter_spec: >-
+      {{ {'kafkaExporter': {'resources': {'requests': {'cpu': '50m', 'memory': '64Mi'},
+                                          'limits': {'cpu': '200m', 'memory': '128Mi'}},
+                             'template': {'container': {'securityContext': {'runAsNonRoot': true,
+                                                                        'readOnlyRootFilesystem': true,
+                                                                        'allowPrivilegeEscalation': false,
+                                                                        'capabilities': {'drop': ['ALL']}}}}}}
+         if (_osac_kafka_exporter_enabled | bool) else {} }}
   kubernetes.core.k8s:
     state: present
     definition:
@@ -145,33 +191,32 @@
         annotations:
           strimzi.io/kraft: enabled
           strimzi.io/node-pools: enabled
-      spec:
-        kafka:
-          version: "{{ osac_kafka_version }}"
-          metadataVersion: "{{ osac_kafka_metadata_version }}"
-          listeners:
-            - name: tls
-              port: 9093
-              type: internal
-              tls: true
-              authentication:
-                type: scram-sha-512
-              configuration:
-                brokerCertChainAndKey:
-                  secretName: osac-kafka-listener-tls
-                  certificate: tls.crt
-                  key: tls.key
-          config:
-            offsets.topic.replication.factor: "{{ osac_kafka_replicas | int }}"
-            transaction.state.log.replication.factor: "{{ osac_kafka_replicas | int }}"
-            transaction.state.log.min.isr: "{{ _kafka_min_isr | int }}"
-            default.replication.factor: "{{ osac_kafka_replicas | int }}"
-            min.insync.replicas: "{{ _kafka_min_isr | int }}"
-          authorization:
-            type: simple
-        entityOperator:
-          topicOperator: {}
-          userOperator: {}
+      spec: "{{ _kafka_base_spec | combine(_kafka_exporter_spec) }}"
+
+# spec.kafkaExporter survives the merge above; remove it so Strimzi
+# reconciles the exporter away before the readiness wait below.
+- name: Check whether the Kafka cluster has a leftover exporter spec
+  kubernetes.core.k8s_info:
+    api_version: kafka.strimzi.io/v1
+    kind: Kafka
+    name: "{{ osac_kafka_cluster_name }}"
+    namespace: "{{ osac_kafka_ns }}"
+  register: __r_kafka_exporter_leftover
+  when: not (_osac_kafka_exporter_enabled | bool)
+
+- name: Remove the leftover Kafka Exporter from the Kafka cluster
+  kubernetes.core.k8s_json_patch:
+    api_version: kafka.strimzi.io/v1
+    kind: Kafka
+    name: "{{ osac_kafka_cluster_name }}"
+    namespace: "{{ osac_kafka_ns }}"
+    patch:
+      - op: remove
+        path: /spec/kafkaExporter
+  when:
+    - not (_osac_kafka_exporter_enabled | bool)
+    - __r_kafka_exporter_leftover.resources | length > 0
+    - (__r_kafka_exporter_leftover.resources[0].spec | default({})).kafkaExporter is defined
 
 # =====================================================================
 # 5. Wait for the Kafka cluster to report Ready
@@ -225,3 +270,263 @@
           Conditions:
           {{ (__r_kafka_ready.resources | default([]) | first | default({}))
              .get('status', {}).get('conditions', 'none reported') }}
+
+# =====================================================================
+# 6. Consumer-lag monitoring for the metering heartbeat topics
+#    (only when the Kafka Exporter is enabled)
+# =====================================================================
+# Creates the PodMonitor that scrapes the exporter. The MeteringConsumerLag
+# rule is a separate opt-in (osacMetering.kafkaExporter.lagAlert.enabled).
+# Disabling the exporter removes the PodMonitor and rule; disabling only the
+# lag alert removes the rule. See docs/OSAC_DEPLOYMENT.md,
+# "Metering readers and lag monitoring".
+
+- name: Log that the Kafka Exporter is disabled
+  ansible.builtin.debug:
+    msg: >-
+      osacMetering.kafkaExporter.enabled is not set; the exporter is
+      absent. An osac-kafka-exporter PodMonitor or rule from an earlier
+      enable is removed. Set osacMetering.kafkaExporter.enabled to true to
+      enable the exporter and PodMonitor.
+  when: not (_osac_kafka_exporter_enabled | bool)
+
+- name: Log that the lag alert is disabled
+  ansible.builtin.debug:
+    msg: >-
+      osacMetering.kafkaExporter.lagAlert.enabled is not set; an earlier
+      MeteringConsumerLag rule is removed. Set it to true to create the
+      alert rule.
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - not (_osac_lag_alert_enabled | bool)
+
+- name: Check for the PodMonitor and PrometheusRule CRDs to clean up leftovers
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: "{{ item }}"
+  loop:
+    - podmonitors.monitoring.coreos.com
+    - prometheusrules.monitoring.coreos.com
+  register: __r_monitoring_crds_cleanup
+  when:
+    - (not (_osac_kafka_exporter_enabled | bool) or not (_osac_lag_alert_enabled | bool))
+
+- name: Remove leftover osac-kafka-exporter PodMonitor
+  kubernetes.core.k8s:
+    state: absent
+    definition:
+      apiVersion: monitoring.coreos.com/v1
+      kind: PodMonitor
+      metadata:
+        name: osac-kafka-exporter
+        namespace: "{{ osac_kafka_ns }}"
+  when:
+    - not (_osac_kafka_exporter_enabled | bool)
+    - (__r_monitoring_crds_cleanup.results
+       | selectattr('item', 'equalto', 'podmonitors.monitoring.coreos.com')
+       | map(attribute='resources')
+       | first
+       | default([])
+       | length) > 0
+
+- name: Remove leftover osac-kafka-exporter PrometheusRule
+  kubernetes.core.k8s:
+    state: absent
+    definition:
+      apiVersion: monitoring.coreos.com/v1
+      kind: PrometheusRule
+      metadata:
+        name: osac-kafka-exporter
+        namespace: "{{ osac_kafka_ns }}"
+  when:
+    - (not (_osac_kafka_exporter_enabled | bool) or not (_osac_lag_alert_enabled | bool))
+    - (__r_monitoring_crds_cleanup.results
+       | selectattr('item', 'equalto', 'prometheusrules.monitoring.coreos.com')
+       | map(attribute='resources')
+       | first
+       | default([])
+       | length) > 0
+
+- name: Check for the PodMonitor and PrometheusRule CRDs
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: "{{ item }}"
+  loop:
+    - podmonitors.monitoring.coreos.com
+    - prometheusrules.monitoring.coreos.com
+  register: __r_monitoring_crds
+  when: _osac_kafka_exporter_enabled | bool
+
+# Namespace presence alone does not prove UWM is on; check for ready
+# user-workload Prometheus pods instead.
+- name: Check for the OpenShift user-workload monitoring namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Namespace
+    name: openshift-user-workload-monitoring
+  register: __r_uwm_namespace
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_lag_alert_enabled | bool
+
+- name: Check for ready user-workload Prometheus pods
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: openshift-user-workload-monitoring
+  register: __r_uwm_pods
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_lag_alert_enabled | bool
+    - (__r_uwm_namespace.resources | default([]) | length) > 0
+  ignore_errors: true
+
+- name: Resolve which monitoring resources can be created
+  when: _osac_kafka_exporter_enabled | bool
+  ansible.builtin.set_fact:
+    _osac_podmonitor_available: >-
+      {{ ((__r_monitoring_crds.results
+            | selectattr('item', 'equalto', 'podmonitors.monitoring.coreos.com')
+            | map(attribute='resources')
+            | first
+            | default([])
+            | length) > 0) }}
+    _osac_rule_available: >-
+      {{ ((__r_monitoring_crds.results
+            | selectattr('item', 'equalto', 'prometheusrules.monitoring.coreos.com')
+            | map(attribute='resources')
+            | first
+            | default([])
+            | length) > 0) }}
+    _osac_metering_lag_threshold: >-
+      {{ (osacMetering | default({})).get('lagThreshold', 15) | int }}
+
+- name: Resolve whether user-workload monitoring is active
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_lag_alert_enabled | bool
+  ansible.builtin.set_fact:
+    _osac_uwm_namespace: "{{ (__r_uwm_namespace.resources | default([]) | length) > 0 }}"
+    _osac_uwm_active: >-
+      {{ ((__r_uwm_pods is succeeded)
+          and (((__r_uwm_pods.resources | default([]))
+                 | selectattr('metadata.name', 'match', '^prometheus-user-workload')
+                 | selectattr('status', 'defined')
+                 | selectattr('status.conditions', 'defined')
+                 | map(attribute='status.conditions')
+                 | map('selectattr', 'type', 'equalto', 'Ready')
+                 | map('selectattr', 'status', 'equalto', 'True')
+                 | map('list')
+                 | map('length')
+                 | sum) > 0)) }}
+
+- name: Log that lag monitoring resources are unavailable
+  ansible.builtin.debug:
+    msg: >-
+      monitoring.coreos.com PodMonitor/PrometheusRule CRDs not found;
+      skipping the resources that need them. Re-run the deploy after
+      installing a monitoring stack.
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - (not (_osac_podmonitor_available | bool))
+      or ((_osac_lag_alert_enabled | bool) and not (_osac_rule_available | bool))
+
+# Resources existing is not proof they are scraped or evaluated; warn,
+# don't fail — a cluster running its own monitoring stack may be fine.
+- name: Log that OpenShift user-workload monitoring is not enabled
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: openshift-user-workload-monitoring namespace not found. The
+      rule will be created, but nothing may evaluate it — MeteringConsumerLag
+      never fires without user-workload monitoring (enableUserWorkload:
+      true) or a stack that selects the osac-kafka namespace. See
+      docs/OSAC_DEPLOYMENT.md ("Metering readers and lag monitoring").
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_lag_alert_enabled | bool
+    - _osac_rule_available | bool
+    - not (_osac_uwm_namespace | bool)
+
+- name: Log that user-workload monitoring could not be verified
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: no ready prometheus-user-workload pods found in
+      openshift-user-workload-monitoring. The rule will be created, but
+      nothing may evaluate it — MeteringConsumerLag never fires without
+      user-workload monitoring or a stack that selects the osac-kafka
+      namespace. See docs/OSAC_DEPLOYMENT.md
+      ("Metering readers and lag monitoring").
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_lag_alert_enabled | bool
+    - _osac_rule_available | bool
+    - _osac_uwm_namespace | bool
+    - not (_osac_uwm_active | bool)
+
+- name: Create osac-kafka-exporter PodMonitor
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_podmonitor_available | bool
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: monitoring.coreos.com/v1
+      kind: PodMonitor
+      metadata:
+        name: osac-kafka-exporter
+        namespace: "{{ osac_kafka_ns }}"
+        labels:
+          app.kubernetes.io/component: kafka-exporter
+      spec:
+        selector:
+          matchLabels:
+            strimzi.io/name: "{{ osac_kafka_cluster_name }}-kafka-exporter"
+        podMetricsEndpoints:
+          - port: tcp-prometheus
+            path: /metrics
+            interval: 60s
+  register: __r_kafka_exporter_podmonitor
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_kafka_exporter_podmonitor is success
+
+- name: Create osac-kafka-exporter PrometheusRule with the MeteringConsumerLag alert
+  when:
+    - _osac_kafka_exporter_enabled | bool
+    - _osac_lag_alert_enabled | bool
+    - _osac_rule_available | bool
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: monitoring.coreos.com/v1
+      kind: PrometheusRule
+      metadata:
+        name: osac-kafka-exporter
+        namespace: "{{ osac_kafka_ns }}"
+        labels:
+          app.kubernetes.io/component: kafka-exporter
+      spec:
+        groups:
+          - name: osac-metering-consumers
+            rules:
+              - alert: MeteringConsumerLag
+                # Falling lag is progress; only lag that stays high or
+                # grows should page.
+                expr: >-
+                  kafka_consumergroup_lag{topic=~"osac[.]metering[.]heartbeat[.].*"} > {{ _osac_metering_lag_threshold }} and
+                  delta(kafka_consumergroup_lag{topic=~"osac[.]metering[.]heartbeat[.].*"}[15m]) >= 0
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: Metering consumer {{ '{{' }} $labels.consumergroup {{ '}}' }} is behind
+                  description: >-
+                    Consumer group {{ '{{' }} $labels.consumergroup {{ '}}' }} is more than {{ _osac_metering_lag_threshold }} heartbeat
+                    records behind on {{ '{{' }} $labels.topic {{ '}}' }}, and its lag has not fallen in 15 minutes. Check that the
+                    consumer is running and that its credentials are still granted. A consumer that has never consumed has no lag series.
+  register: __r_kafka_exporter_rule
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_kafka_exporter_rule is success
