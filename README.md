@@ -20,9 +20,9 @@ Check [Topo.png](docs/Topo.png) for expected hardware setup and [ArchMap.png](do
 cp config/global.example.yaml config/global.yaml
 cp config/certificates.example.yaml config/certificates.yaml
 cp config/cloud_infra.example.yaml config/cloud_infra.yaml
-vim config/global.yaml        # Fill in your cluster, network, and hardware settings
-vim config/certificates.yaml  # Fill in your SSL certificates
-vim config/cloud_infra.yaml   # Fill in your discovery hosts (or leave discovery_hosts: [])
+vi config/global.yaml        # Fill in your cluster, network, and hardware settings
+vi config/certificates.yaml  # Fill in your SSL certificates
+vi config/cloud_infra.yaml   # Fill in your discovery hosts (or leave discovery_hosts: [])
 ```
 
 2. Run the bootstrap script:
@@ -58,7 +58,7 @@ GLOBAL_VARS=config/custom-global.yaml make deploy-cluster
 ```bash
 # Create custom vars for development environment
 cp config/global.yaml config/dev-global.yaml
-vim config/dev-global.yaml  # Modify as needed
+vi config/dev-global.yaml  # Modify as needed
 
 # Deploy with custom vars
 GLOBAL_VARS=config/dev-global.yaml make deploy-cluster

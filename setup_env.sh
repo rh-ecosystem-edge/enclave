@@ -22,7 +22,7 @@ dnf install -y \
     skopeo \
     tar \
     unzip \
-    vim
+    vim-minimal
 
 # RHEL 10's containers-common package ships its default policy under /usr/share,
 # while Podman looks for the system policy under /etc/containers. Link the
