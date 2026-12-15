@@ -13,8 +13,9 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
-from enclave_ci.catalog_upgrade import Pin, _check_pin
+from enclave_ci.catalog_upgrade import Pin, _changed_catalogs, _check_pin
 from enclave_ci.cli import cli
+from enclave_ci.verify.common import Report
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -214,12 +215,43 @@ def test_checks_lvms_core_and_certified_catalogs(
     )
     assert result.exit_code == exit_code, result.output
     assert f"lvms-operator (4.21.2 → {target}, stable-4.22): {finding}" in result.output
-    assert "PASS: cincinnati-operator (5.0.3 → 5.0.3, v1)" in result.output
+    assert (
+        "SKIP: defaults/operators.yaml: pins and catalog selection unchanged"
+        in result.output
+    )
     assert (
         "PASS: certified-secondary (1.0.0, stable): new pin; target CSV present"
         in result.output
     )
     assert ("matches the pinned oc-mirror archive" in result.output) is reuse
+
+
+@pytest.mark.usefixtures("checkout")
+def test_unchanged_catalogs_do_not_need_credentials() -> None:
+    """A source-only PR does not test the availability of unchanged upstream pins."""
+    result = CliRunner().invoke(
+        cli, ["operator-upgrade-check", "--base-sha", "HEAD"], env={"PULL_SECRET": None}
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        "SKIP: plugins/lvms/plugin.yaml: pins and catalog selection unchanged"
+        in result.output
+    )
+    assert "No operator catalog upgrades to check." in result.output
+
+
+def test_catalog_tag_change_checks_unchanged_pins(checkout: Path) -> None:
+    """A different catalog selection still requires validating the same version pins."""
+    path = checkout / "defaults/catalogs.yaml"
+    catalogs = yaml.safe_load(path.read_text(encoding="utf-8"))
+    catalogs["rh_operator_catalog_version"] = "v4.22"
+    _write_yaml(path, catalogs)
+    selections = list(_changed_catalogs(checkout, "HEAD", Report(None, lambda _: None)))
+    assert [selection.source for selection in selections] == [
+        "defaults/operators.yaml",
+        "plugins/lvms/plugin.yaml",
+    ]
+    assert all(selection.old_pins == selection.pins for selection in selections)
 
 
 def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> None:

@@ -14,7 +14,13 @@ from typing import Any, Literal
 import click
 import requests
 import yaml
-from jinja2 import FileSystemLoader, StrictUndefined, TemplateError
+from jinja2 import (
+    BaseLoader,
+    DictLoader,
+    FileSystemLoader,
+    StrictUndefined,
+    TemplateError,
+)
 from jinja2.sandbox import SandboxedEnvironment
 
 from enclave_ci.oc_mirror import filtered_catalog, resolve_oc_mirror
@@ -23,6 +29,8 @@ from enclave_ci.verify.common import Report
 CORE = "defaults/operators.yaml"
 CATALOGS = "defaults/catalogs.yaml"
 CONTROL_BINARIES = "defaults/control_binaries.yaml"
+CORE_IMAGESET = "imagesetconfiguration.yaml.j2"
+PLUGIN_IMAGESET = "plugin-imageset.yaml.j2"
 type Document = dict[str, Any]
 type Outcome = Literal["PASS", "FAIL", "WARNING"]
 
@@ -71,16 +79,25 @@ def _document(text: str, source: str) -> Document:
     return data
 
 
-def _base_pins(repo: Path, base: str) -> dict[str, dict[str, Pin]]:
+def _base_descriptors(repo: Path, base: str) -> dict[str, Document]:
     result = {}
     for source in _git(
         repo, "ls-tree", "-r", "-z", "--name-only", base, "--", CORE, "plugins"
     ).split("\0"):
         if source == CORE or source.endswith("/plugin.yaml"):
-            result[source] = _pins(
-                _document(_git(repo, "show", f"{base}:{source}"), source)
-            )
+            result[source] = _document(_git(repo, "show", f"{base}:{source}"), source)
     return result
+
+
+def _templates(loader: BaseLoader) -> SandboxedEnvironment:
+    templates = SandboxedEnvironment(
+        loader=loader,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        autoescape=False,
+    )
+    templates.filters["bool"] = bool
+    return templates
 
 
 def _imageset(
@@ -90,7 +107,7 @@ def _imageset(
     catalogs: Document,
 ) -> Document:
     if source == CORE:
-        rendered = templates.get_template("imagesetconfiguration.yaml.j2").render(
+        rendered = templates.get_template(CORE_IMAGESET).render(
             **catalogs,
             catalog_operators={"core": descriptor},
             openshift_versions=[],
@@ -104,7 +121,7 @@ def _imageset(
             if certified
             else "mirror_rh_operator_catalog"
         )
-        rendered = templates.get_template("plugin-imageset.yaml.j2").render(
+        rendered = templates.get_template(PLUGIN_IMAGESET).render(
             plugin=descriptor,
             catalog_image=catalogs[prefix],
             catalog_version=catalogs[f"{prefix}_version"],
@@ -226,39 +243,69 @@ def _inventory(repo: Path) -> Iterator[tuple[str, Document]]:
         yield source, _document(path.read_text(encoding="utf-8"), source)
 
 
-def _check_catalogs(
-    repo: Path, base: str, binary: Path, authfile: Path, work: Path, report: Report
-) -> bool:
-    baseline = _base_pins(repo, base)
+@dataclass(frozen=True)
+class CatalogSelection:
+    """A core or plugin catalog selection with its baseline and proposed pins."""
+
+    source: str
+    old_pins: dict[str, Pin]
+    pins: dict[str, Pin]
+    imageset: Document
+
+
+def _changed_catalogs(
+    repo: Path, base: str, report: Report
+) -> Iterator[CatalogSelection]:
+    baseline = _base_descriptors(repo, base)
     catalogs = _document((repo / CATALOGS).read_text(encoding="utf-8"), CATALOGS)
-    templates = SandboxedEnvironment(
-        loader=FileSystemLoader(repo / "templates"),
-        undefined=StrictUndefined,
-        trim_blocks=True,
-        autoescape=False,
+    old_catalogs = _document(_git(repo, "show", f"{base}:{CATALOGS}"), CATALOGS)
+    templates = _templates(FileSystemLoader(repo / "templates"))
+    old_templates = _templates(
+        DictLoader({
+            name: _git(repo, "show", f"{base}:templates/{name}")
+            for name in (CORE_IMAGESET, PLUGIN_IMAGESET)
+        })
     )
-    templates.filters["bool"] = bool
-    success = True
-    for index, (source, descriptor) in enumerate(_inventory(repo)):
+    for source, descriptor in _inventory(repo):
         pins = _pins(descriptor)
         if not pins:
             continue
+        imageset = _imageset(templates, source, descriptor, catalogs)
+        old = baseline.get(source)
+        old_pins = _pins(old) if old is not None else {}
+        if (
+            old is not None
+            and pins == old_pins
+            and imageset == _imageset(old_templates, source, old, old_catalogs)
+        ):
+            report.line(f"- SKIP: {source}: pins and catalog selection unchanged")
+            continue
+        yield CatalogSelection(source, old_pins, pins, imageset)
+
+
+def _check_catalogs(
+    selections: list[CatalogSelection],
+    binary: Path,
+    authfile: Path,
+    work: Path,
+    report: Report,
+) -> bool:
+    success = True
+    for index, selection in enumerate(selections):
         scoped_work = work / f"catalog-{index}"
         scoped_work.mkdir()
         imageset = scoped_work / "imageset.yaml"
-        imageset.write_text(
-            yaml.safe_dump(_imageset(templates, source, descriptor, catalogs)),
-            encoding="utf-8",
-        )
-        report.line(f"\n**{source}**")
-        old_pins = baseline.get(source, {})
+        imageset.write_text(yaml.safe_dump(selection.imageset), encoding="utf-8")
+        report.line(f"\n**{selection.source}**")
         try:
             catalog = filtered_catalog(
                 binary, imageset, authfile, scoped_work, work / "registry-cache"
             )
             results = {
-                package: _check_pin(catalog, package, old_pins.get(package), target)
-                for package, target in pins.items()
+                package: _check_pin(
+                    catalog, package, selection.old_pins.get(package), target
+                )
+                for package, target in selection.pins.items()
             }
         except (
             OSError,
@@ -271,9 +318,9 @@ def _check_catalogs(
             success = False
             continue
         for package, (status, message) in results.items():
-            old = old_pins.get(package)
+            old = selection.old_pins.get(package)
             start = f"{old.version} → " if old is not None else ""
-            target = pins[package]
+            target = selection.pins[package]
             report.line(
                 f"- {status}: {package} ({start}{target.version}, {target.channel}): {message}"
             )
@@ -292,6 +339,14 @@ def _run_check(
     base = _git(
         repo, "rev-parse", "--verify", "--end-of-options", f"{base_sha}^{{commit}}"
     ).strip()
+    report.line(f"Checking operator catalog upgrade paths from `{base}`")
+    selections = list(_changed_catalogs(repo, base, report))
+    if not selections:
+        report.line("No operator catalog upgrades to check.")
+        return True
+    if authfile is None and not pull_secret:
+        raise click.UsageError("Provide --authfile or set PULL_SECRET")
+
     pin = _document(
         (repo / CONTROL_BINARIES).read_text(encoding="utf-8"), CONTROL_BINARIES
     )["control_binaries"]["oc_mirror"]
@@ -313,8 +368,7 @@ def _run_check(
             work,
             report.log,
         )
-        report.line(f"Checking operator catalog upgrade paths from `{base}`")
-        return _check_catalogs(repo, base, binary, authfile.resolve(), work, report)
+        return _check_catalogs(selections, binary, authfile.resolve(), work, report)
 
 
 @click.command()
@@ -334,9 +388,6 @@ def _run_check(
 def cli(base_sha: str, oc_mirror: Path | None, authfile: Path | None) -> None:
     """Check core and plugin operator paths from the checkout's old pins to its new pins."""
     pull_secret = os.environ.pop("PULL_SECRET", "")
-    if authfile is None and not pull_secret:
-        raise click.UsageError("Provide --authfile or set PULL_SECRET")
-
     report = Report(os.environ.get("GITHUB_STEP_SUMMARY"), click.echo)
     try:
         success = _run_check(base_sha, oc_mirror, authfile, pull_secret, report)
