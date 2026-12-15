@@ -162,7 +162,7 @@ def _opm_environment(
     ca = working_dir / "data/quay-rootCA/rootCA.pem"
     if not ca.is_file():
         raise CatalogGraphError(f"Mirror CA not found: {ca}")
-    pull_secret = working_dir / "config/pull-secret.json"
+    pull_secret = working_dir / "config/pull-secret.internal.json"
     try:
         with pull_secret.open(encoding="utf-8") as stream:
             auth = json.load(stream)["auths"][registry]["auth"]
