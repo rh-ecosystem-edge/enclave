@@ -6,7 +6,8 @@
    unchanged.
 2. Run a dry run with the pinned oc-mirror executable for each changed
    selection. Read the target channel's entries and use bundle metadata to match
-   the target version to its CSV. A new pin only needs a matching target bundle.
+   the target version to its CSV. Hub-managed pins must also match the configured
+   CSV name. A new pin only needs a matching target bundle.
 3. For an existing pin, construct the starting CSV from the baseline's
    configured CSV name and version. Walk backward from the target CSVs toward
    that starting CSV. Follow `replaces` and `skips` by name, and use `skipRange`
@@ -69,6 +70,7 @@ class Pin:
     channel: str
     version: str
     csv_name: str
+    requires_configured_csv: bool = True
 
     @property
     def csv(self) -> str:
@@ -79,6 +81,7 @@ class Pin:
 def _pins(descriptor: Document) -> dict[str, Pin]:
     """Index operator pins by package, including explicitly mirrored CSV packages."""
     pins: dict[str, Pin] = {}
+    installs_on_hub = descriptor.get("installOperators") is not False
     for operator in descriptor.get("operators", []):
         package = operator["name"]
         names = operator.get("csvNames") or [package]
@@ -88,7 +91,12 @@ def _pins(descriptor: Document) -> dict[str, Pin]:
         for name, csv_name in packages.items():
             if name in pins:
                 raise ValueError(f"Multiple pins for package {name}")
-            pins[name] = Pin(operator["channel"], operator["version"], csv_name)
+            pins[name] = Pin(
+                operator["channel"],
+                operator["version"],
+                csv_name,
+                requires_configured_csv=installs_on_hub,
+            )
     return pins
 
 
@@ -311,12 +319,20 @@ def _check_pin(
     """Check target bundle availability and reachability from the baseline CSV."""
     graph = PackageGraph.load(catalog, package, target.channel)
     target_csvs = {
-        csv for csv in graph.entries if graph.versions.get(csv) == target.version
+        csv
+        for csv in graph.entries
+        if graph.versions.get(csv) == target.version
+        and (not target.requires_configured_csv or csv == target.csv)
     }
     if not target_csvs:
+        required = (
+            f"configured target CSV {target.csv} for bundle version {target.version}"
+            if target.requires_configured_csv
+            else f"target bundle version {target.version}"
+        )
         return (
             "FAIL",
-            f"no CSV for bundle version {target.version} in channel {target.channel}",
+            f"{required} is missing from channel {target.channel}",
         )
     if base is None:
         return "PASS", "new pin; target CSV present"

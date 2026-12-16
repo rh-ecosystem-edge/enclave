@@ -18,6 +18,7 @@ from enclave_ci.catalog_upgrade import (
     Pin,
     _changed_catalogs,
     _check_pin,
+    _pins,
     _range_matches,
 )
 from enclave_ci.cli import cli
@@ -440,7 +441,10 @@ def test_bundle_metadata_identifies_nonstandard_csv_names(
         encoding="utf-8",
     )
     old = Pin("stable", "1.2.3", package)
-    new = Pin("stable", version, package)
+    new = _pins({
+        "installOperators": False,
+        "operators": [{"name": package, "channel": "stable", "version": version}],
+    })[package]
     assert _check_pin(tmp_path, package, old, new) == (
         "PASS",
         "upgrade path via replaces or skips",
@@ -482,3 +486,43 @@ def test_catalog_prefix_change_requires_an_edge_from_the_baseline_csv(
     base = Pin("stable", "1.0.0", "legacy")
     target = Pin("stable", "2.0.0", "modern")
     assert _check_pin(tmp_path, "operator", base, target) == ("FAIL", "no upgrade path")
+
+
+@pytest.mark.parametrize("installed_version", [None, "1.0.0"])
+def test_hub_pin_rejects_reachable_bundle_with_wrong_csv(
+    tmp_path: Path, installed_version: str | None
+) -> None:
+    """A same-version bundle cannot stand in for the CSV requested on the hub."""
+    directory = tmp_path / "operator"
+    directory.mkdir()
+    (directory / "catalog.json").write_text(
+        json.dumps({
+            "schema": "olm.channel",
+            "package": "operator",
+            "name": "stable",
+            "entries": [{"name": "legacy.v2.0.0", "replaces": "legacy.v1.0.0"}],
+        })
+        + "\n"
+        + json.dumps({
+            "schema": "olm.bundle",
+            "package": "operator",
+            "name": "legacy.v2.0.0",
+            "properties": [{"type": "olm.package", "value": {"version": "2.0.0"}}],
+        }),
+        encoding="utf-8",
+    )
+    base = Pin("stable", installed_version, "legacy") if installed_version else None
+    target = _pins({
+        "operators": [
+            {
+                "name": "operator",
+                "channel": "stable",
+                "version": "2.0.0",
+                "csvNames": ["modern"],
+            }
+        ]
+    })["operator"]
+    assert _check_pin(tmp_path, "operator", base, target) == (
+        "FAIL",
+        "configured target CSV modern.v2.0.0 for bundle version 2.0.0 is missing from channel stable",
+    )
