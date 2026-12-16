@@ -58,6 +58,7 @@ class Pin:
 
 
 def _pins(descriptor: Document) -> dict[str, Pin]:
+    """Index operator pins by package, including explicitly mirrored CSV packages."""
     pins: dict[str, Pin] = {}
     for operator in descriptor.get("operators", []):
         package = operator["name"]
@@ -73,12 +74,14 @@ def _pins(descriptor: Document) -> dict[str, Pin]:
 
 
 def _git(repo: Path, *args: str) -> str:
+    """Run Git in the given checkout and return its standard output."""
     return subprocess.run(
         ["git", *args], cwd=repo, check=True, capture_output=True, text=True
     ).stdout
 
 
 def _document(text: str, source: str) -> Document:
+    """Parse a YAML mapping and identify its source if the type is wrong."""
     data = yaml.safe_load(text)
     if not isinstance(data, dict):
         raise TypeError(f"Expected a YAML mapping in {source}")
@@ -86,6 +89,7 @@ def _document(text: str, source: str) -> Document:
 
 
 def _base_descriptors(repo: Path, base: str) -> dict[str, Document]:
+    """Read core and plugin descriptors from the base commit, keyed by path."""
     result = {}
     for source in _git(
         repo, "ls-tree", "-r", "-z", "--name-only", base, "--", CORE, "plugins"
@@ -96,6 +100,7 @@ def _base_descriptors(repo: Path, base: str) -> dict[str, Document]:
 
 
 def _templates(loader: BaseLoader) -> SandboxedEnvironment:
+    """Create a sandboxed YAML template environment with strict variable lookup."""
     templates = SandboxedEnvironment(
         loader=loader,
         undefined=StrictUndefined,
@@ -112,6 +117,7 @@ def _imageset(
     descriptor: Document,
     catalogs: Document,
 ) -> Document:
+    """Render the operator-only imageset for a disconnected upgrade."""
     if source == CORE:
         rendered = templates.get_template(CORE_IMAGESET).render(
             **catalogs,
@@ -140,6 +146,7 @@ def _imageset(
 
 
 def _catalog_records(catalog: Path, package: str) -> Iterator[Document]:
+    """Yield a package's records from its filtered catalog JSON stream."""
     catalog_file = catalog / package / "catalog.json"
     if not catalog_file.is_file():
         return
@@ -282,6 +289,7 @@ def _assess_path(
 def _check_pin(
     catalog: Path, package: str, base: Pin | None, target: Pin
 ) -> tuple[Outcome, str]:
+    """Check target bundle availability and reachability from the baseline CSV."""
     graph = PackageGraph.load(catalog, package, target.channel)
     target_csvs = {
         csv for csv in graph.entries if graph.versions.get(csv) == target.version
@@ -299,6 +307,7 @@ def _check_pin(
 
 
 def _inventory(repo: Path) -> Iterator[tuple[str, Document]]:
+    """Yield core and plugin descriptors from the working tree with their paths."""
     for path in [repo / CORE, *sorted((repo / "plugins").rglob("plugin.yaml"))]:
         source = path.relative_to(repo).as_posix()
         yield source, _document(path.read_text(encoding="utf-8"), source)
@@ -317,6 +326,7 @@ class CatalogSelection:
 def _changed_catalogs(
     repo: Path, base: str, report: Report
 ) -> Iterator[CatalogSelection]:
+    """Yield selections whose pins or rendered catalog filters differ from the base."""
     baseline = _base_descriptors(repo, base)
     catalogs = _document((repo / CATALOGS).read_text(encoding="utf-8"), CATALOGS)
     old_catalogs = _document(_git(repo, "show", f"{base}:{CATALOGS}"), CATALOGS)
@@ -351,6 +361,7 @@ def _check_catalogs(
     work: Path,
     report: Report,
 ) -> bool:
+    """Filter selected catalogs and report whether any package checks failed."""
     success = True
     for index, selection in enumerate(selections):
         scoped_work = work / f"catalog-{index}"
@@ -396,6 +407,7 @@ def _run_check(
     pull_secret: str,
     report: Report,
 ) -> bool:
+    """Check changed catalog selections between the base commit and the checkout."""
     repo = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
     base = _git(
         repo, "rev-parse", "--verify", "--end-of-options", f"{base_sha}^{{commit}}"
