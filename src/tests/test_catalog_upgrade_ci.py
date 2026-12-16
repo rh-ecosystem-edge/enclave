@@ -270,7 +270,10 @@ def test_checks_lvms_core_and_certified_catalogs(
             "4.20.14",
             0,
             "PASS",
-            "catalog path via skipRange: 4.20.14 → 4.21.8 → 4.21.24",
+            (
+                "one feasible catalog route via skipRange: 4.20.14 → 4.21.8 → 4.21.24. "
+                "OLM may select different hops."
+            ),
         ),
     ],
 )
@@ -340,7 +343,16 @@ def test_catalog_tag_change_checks_unchanged_pins(checkout: Path) -> None:
 @pytest.mark.parametrize(
     ("skip_range", "expected"),
     [
-        (">=4.2.0 <4.22.1", ("PASS", "catalog path via skipRange: 4.21.2 → 4.22.1")),
+        (
+            ">=4.2.0 <4.22.1",
+            (
+                "PASS",
+                (
+                    "one feasible catalog route via skipRange: 4.21.2 → 4.22.1. "
+                    "OLM may select different hops."
+                ),
+            ),
+        ),
         (
             "4.21.x",
             (

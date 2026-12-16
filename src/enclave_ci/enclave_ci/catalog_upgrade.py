@@ -257,7 +257,13 @@ def _assess_path(
 
     if range_path:
         hops = " → ".join(versions.get(csv, csv) for csv in reversed(range_path))
-        return "PASS", f"catalog path via skipRange: {hops}"
+        return (
+            "PASS",
+            (
+                f"one feasible catalog route via skipRange: {hops}. "
+                "OLM may select different hops."
+            ),
+        )
     if unsupported_ranges:
         return (
             "WARNING",
