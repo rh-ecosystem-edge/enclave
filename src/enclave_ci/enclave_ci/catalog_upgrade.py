@@ -5,14 +5,16 @@ import os
 import re
 import subprocess
 import tarfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from operator import eq, ge, gt, le, lt, ne
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
 
 import click
 import requests
+import semver
 import yaml
 from jinja2 import (
     BaseLoader,
@@ -152,57 +154,108 @@ def _catalog_records(catalog: Path, package: str) -> Iterator[Document]:
 
 @dataclass
 class PackageGraph:
-    """Channel entries and CSV names indexed by actual bundle version."""
+    """Channel entries and their package's bundle versions."""
 
     entries: dict[str, Document]
-    csvs_by_version: dict[str, set[str]]
+    versions: dict[str, str]
 
     @classmethod
     def load(cls, catalog: Path, package: str, channel: str) -> "PackageGraph":
         """Read one channel and its package's bundle records."""
         entries: dict[str, Document] = {}
-        csvs_by_version: dict[str, set[str]] = {}
+        versions: dict[str, str] = {}
         for record in _catalog_records(catalog, package):
             if record["schema"] == "olm.channel" and record["name"] == channel:
                 entries = {entry["name"]: entry for entry in record["entries"]}
             elif record["schema"] == "olm.bundle":
                 for prop in record["properties"]:
                     if prop["type"] == "olm.package":
-                        csvs_by_version.setdefault(prop["value"]["version"], set()).add(
-                            record["name"]
-                        )
-        return cls(entries, csvs_by_version)
+                        versions[record["name"]] = prop["value"]["version"]
+        return cls(entries, versions)
 
 
-def _has_path(
-    entries: dict[str, Document], installed: str, targets: set[str]
-) -> bool | None:
-    """Return None when a path may exist only via an unevaluated skipRange."""
-    pending = list(targets)
-    visited: set[str] = set()
-    has_range = False
+_COMPARATORS: dict[str, Callable[[semver.Version, semver.Version], bool]] = {
+    "": eq,
+    "=": eq,
+    "==": eq,
+    "!": ne,
+    "!=": ne,
+    ">": gt,
+    ">=": ge,
+    "<": lt,
+    "<=": le,
+}
+
+
+def _range_matches(expression: str, versions: dict[str, str]) -> set[str]:
+    """Match OLM comparator ranges, leaving unsupported syntax inconclusive."""
+    groups = []
+    for clause in expression.split(" || "):
+        comparisons = []
+        tokens = re.sub(r"([<>=]) +(?=[0-9])", r"\1", clause).split(" ")
+        for token in filter(None, tokens):
+            match = re.fullmatch(r"([<>=!]*)([0-9].*)", token)
+            if match is None or match[1] not in _COMPARATORS:
+                raise ValueError(f"Unsupported skipRange: {expression!r}")
+            comparisons.append((_COMPARATORS[match[1]], semver.Version.parse(match[2])))
+        if not comparisons:
+            raise ValueError(f"Empty clause in skipRange: {expression!r}")
+        groups.append(comparisons)
+
+    parsed = {csv: semver.Version.parse(version) for csv, version in versions.items()}
+    return {
+        csv
+        for csv, version in parsed.items()
+        if any(
+            all(compare(version, bound) for compare, bound in group) for group in groups
+        )
+    }
+
+
+def _has_path(graph: PackageGraph, base: Pin, targets: set[str]) -> bool | None:
+    """Find an explicit route or report a possible route through a skipRange."""
+    installed = base.csv
+    versions = {
+        csv: version for csv, version in graph.versions.items() if csv in graph.entries
+    }
+    versions[installed] = base.version
+    pending = [(csv, False) for csv in targets]
+    visited: set[tuple[str, bool]] = set()
+    possible = False
     while pending:
-        csv = pending.pop()
+        state = pending.pop()
+        csv, uses_range = state
         if csv == installed:
-            return True
-        if csv not in entries or csv in visited:
+            if not uses_range:
+                return True
+            possible = True
             continue
-        visited.add(csv)
-        entry = entries[csv]
-        has_range |= bool(entry.get("skipRange"))
+        if csv not in graph.entries or state in visited:
+            continue
+        visited.add(state)
+        entry = graph.entries[csv]
         if predecessor := entry.get("replaces"):
-            pending.append(predecessor)
-        pending.extend(entry.get("skips") or [])
-    return None if has_range else False
+            pending.append((predecessor, uses_range))
+        pending.extend(
+            (predecessor, uses_range) for predecessor in entry.get("skips") or []
+        )
+        if skip_range := entry.get("skipRange"):
+            try:
+                matches = _range_matches(skip_range, versions)
+            except ValueError:
+                possible = True
+            else:
+                pending.extend((predecessor, True) for predecessor in matches)
+    return None if possible else False
 
 
 def _check_pin(
     catalog: Path, package: str, base: Pin | None, target: Pin
 ) -> tuple[Outcome, str]:
     graph = PackageGraph.load(catalog, package, target.channel)
-    target_csvs = (
-        graph.csvs_by_version.get(target.version, set()) & graph.entries.keys()
-    )
+    target_csvs = {
+        csv for csv in graph.entries if graph.versions.get(csv) == target.version
+    }
     if not target_csvs:
         return (
             "FAIL",
@@ -212,12 +265,18 @@ def _check_pin(
         return "PASS", "new pin; target CSV present"
     if base.csv in target_csvs:
         return "PASS", "already at target; target CSV present"
-    path = _has_path(graph.entries, base.csv, target_csvs)
+    path = _has_path(graph, base, target_csvs)
     if path is True:
         return "PASS", "upgrade path via replaces or skips"
     if path is None:
         return "WARNING", "upgrade path inconclusive: depends on a skipRange"
-    return "FAIL", "no upgrade path"
+    ranges = sorted({
+        graph.entries[csv]["skipRange"]
+        for csv in target_csvs
+        if graph.entries[csv].get("skipRange")
+    })
+    detail = f"; target skipRange: {', '.join(ranges)}" if ranges else ""
+    return "FAIL", f"no upgrade path{detail}"
 
 
 def _inventory(repo: Path) -> Iterator[tuple[str, Document]]:

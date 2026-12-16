@@ -14,7 +14,12 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
-from enclave_ci.catalog_upgrade import Pin, _changed_catalogs, _check_pin
+from enclave_ci.catalog_upgrade import (
+    Pin,
+    _changed_catalogs,
+    _check_pin,
+    _range_matches,
+)
 from enclave_ci.cli import cli
 from enclave_ci.verify.common import Report
 
@@ -55,6 +60,21 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "name": "lvms",
             "operators": [
                 {"name": "lvms-operator", "version": "4.21.2", "channel": "stable-4.21"}
+            ],
+        },
+    )
+    _write_yaml(
+        repo / "plugins/cnv/plugin.yaml",
+        {
+            "name": "cnv",
+            "operators": [
+                {
+                    "name": "kubevirt-hyperconverged",
+                    "csvNames": ["kubevirt-hyperconverged-operator"],
+                    "version": "4.20.14",
+                    "init_version": "4.20.14",
+                    "channel": "stable",
+                }
             ],
         },
     )
@@ -105,7 +125,10 @@ def pinned_binary(tmp_path: Path, checkout: Path) -> Path:
                 name = package["name"]
                 channel, = package["channels"]
                 version = channel["maxVersion"]
-                csv_name = "update-service-operator" if name == "cincinnati-operator" else name
+                csv_name = {
+                    "cincinnati-operator": "update-service-operator",
+                    "kubevirt-hyperconverged": "kubevirt-hyperconverged-operator",
+                }.get(name, name)
                 entries = [{"name": f"{csv_name}.v{version}"}]
                 if name == "lvms-operator":
                     assert channel["name"] == "stable-4.22"
@@ -117,6 +140,17 @@ def pinned_binary(tmp_path: Path, checkout: Path) -> Path:
                             "skips": ["lvms-operator.v4.21.0", "lvms-operator.v4.21.1", "lvms-operator.v4.22.0"],
                             "skipRange": ">=4.2.0 <4.22.1",
                         })
+                if name == "kubevirt-hyperconverged":
+                    entries[0].update({
+                        "replaces": f"{csv_name}.v4.21.17",
+                        "skipRange": ">=4.20.35 <4.21.24",
+                    })
+                    if channel["minVersion"] == "4.20.14":
+                        entries.append({
+                            "name": f"{csv_name}.v4.21.8",
+                            "replaces": f"{csv_name}.v4.21.6",
+                            "skipRange": ">=4.20.14 <4.21.8",
+                        })
                 if name.startswith("certified-"):
                     assert "/certified-operator-index:" in selection["catalog"]
                 catalog = output / name / "catalog.json"
@@ -127,10 +161,10 @@ def pinned_binary(tmp_path: Path, checkout: Path) -> Path:
                         "schema": "olm.channel", "package": name,
                         "name": channel["name"], "entries": entries,
                     }, indent=4) + "\\n" +
-                    json.dumps({
+                    "\\n".join(json.dumps({
                         "schema": "olm.bundle", "package": name, "name": f"{csv_name}.v{version}",
                         "properties": [{"type": "olm.package", "value": {"version": version}}],
-                    })
+                    }) for version in (entry["name"].rsplit(".v", 1)[1] for entry in entries))
                 )
             """),
         encoding="utf-8",
@@ -228,6 +262,42 @@ def test_checks_lvms_core_and_certified_catalogs(
     assert ("matches the pinned oc-mirror archive" in result.output) is reuse
 
 
+@pytest.mark.parametrize(
+    ("init_version", "exit_code", "finding"),
+    [
+        ("4.21.24", 1, "no upgrade path; target skipRange: >=4.20.35 <4.21.24"),
+        ("4.20.14", 0, "upgrade path inconclusive: depends on a skipRange"),
+    ],
+)
+def test_cnv_range_requires_a_retained_intermediate(
+    checkout: Path, pinned_binary: Path, init_version: str, exit_code: int, finding: str
+) -> None:
+    """Reject the CNV target-only filter when its skipRange excludes the base version."""
+    plugin = checkout / "plugins/cnv/plugin.yaml"
+    descriptor = yaml.safe_load(plugin.read_text(encoding="utf-8"))
+    descriptor["operators"][0].update(version="4.21.24", init_version=init_version)
+    _write_yaml(plugin, descriptor)
+    authfile = checkout / "auth.json"
+    authfile.write_text('{"auths": {}}', encoding="utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "operator-upgrade-check",
+            "--base-sha",
+            "HEAD",
+            "--oc-mirror",
+            str(pinned_binary),
+            "--authfile",
+            str(authfile),
+        ],
+    )
+    assert result.exit_code == exit_code, result.output
+    assert (
+        f"kubevirt-hyperconverged (4.20.14 → 4.21.24, stable): {finding}"
+        in result.output
+    )
+
+
 @pytest.mark.usefixtures("checkout")
 def test_unchanged_catalogs_do_not_need_credentials() -> None:
     """A source-only PR does not test the availability of unchanged upstream pins."""
@@ -251,12 +321,16 @@ def test_catalog_tag_change_checks_unchanged_pins(checkout: Path) -> None:
     selections = list(_changed_catalogs(checkout, "HEAD", Report(None, lambda _: None)))
     assert [selection.source for selection in selections] == [
         "defaults/operators.yaml",
+        "plugins/cnv/plugin.yaml",
         "plugins/lvms/plugin.yaml",
     ]
     assert all(selection.old_pins == selection.pins for selection in selections)
 
 
-def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> None:
+@pytest.mark.parametrize("skip_range", [">=4.2.0 <4.22.1", "4.21.x"])
+def test_skip_range_without_explicit_path_is_inconclusive(
+    tmp_path: Path, skip_range: str
+) -> None:
     """Do not report an explicit upgrade path based on a skipRange alone."""
     package = tmp_path / "lvms-operator"
     package.mkdir()
@@ -265,9 +339,7 @@ def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> Non
             "schema": "olm.channel",
             "package": "lvms-operator",
             "name": "stable-4.22",
-            "entries": [
-                {"name": "lvms-operator.v4.22.1", "skipRange": ">=4.2.0 <4.22.1"}
-            ],
+            "entries": [{"name": "lvms-operator.v4.22.1", "skipRange": skip_range}],
         })
         + "\n"
         + json.dumps({
@@ -281,6 +353,20 @@ def test_skip_range_without_explicit_path_is_inconclusive(tmp_path: Path) -> Non
     old = Pin("stable-4.21", "4.21.2", "lvms-operator")
     new = Pin("stable-4.22", "4.22.1", "lvms-operator")
     assert _check_pin(tmp_path, "lvms-operator", old, new)[0] == "WARNING"
+
+
+def test_skip_ranges_use_semver_ordering_and_disjunctions() -> None:
+    """Compare prereleases and ignore build metadata when applying OLM bounds."""
+    versions = {
+        "older": "4.20.14",
+        "z-stream": "4.20.35+build.1",
+        "candidate": "4.21.0-rc.2",
+        "release": "4.21.0",
+    }
+    assert _range_matches(">= 4.21.0-rc.1 <4.21.0 || =4.20.35", versions) == {
+        "candidate",
+        "z-stream",
+    }
 
 
 @pytest.mark.parametrize(
