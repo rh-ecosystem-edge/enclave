@@ -362,6 +362,9 @@ test-ci-image:
 	@echo "Test 11: Verify jq is installed..."
 	@podman run --rm $(CI_IMAGE_FULL) jq --version
 	@echo ""
+	@echo "Test 12: Verify enclave-ci CLI is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) enclave-ci operator-upgrade-check --help
+	@echo ""
 	@echo "All CI image tests passed!"
 
 build-push-ci-image: build-ci-image push-ci-image
