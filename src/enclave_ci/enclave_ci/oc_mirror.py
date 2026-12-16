@@ -1,4 +1,20 @@
-"""Resolve the pinned oc-mirror executable and produce filtered catalogs."""
+"""Run a verified oc-mirror release to produce a filtered catalog.
+
+1. Find an archive that matches the pinned SHA-256. Look for
+   `../dist/oc-mirror.tar.gz` relative to the supplied executable's directory,
+   then check the checksum-keyed cache before downloading. Verify a download
+   before replacing the cache entry.
+   Reuse a supplied executable only if it matches the archive's `oc-mirror`
+   member; otherwise extract that member into the working directory.
+2. Use an explicit registry auth file when supplied. On Linux, inline
+   credentials can instead be passed in a memory-backed file that the
+   subprocess inherits and opens via `/proc/self/fd`.
+3. Run `oc-mirror --v2 --dry-run` with the supplied imageset, a file destination,
+   and a designated cache directory. The dry run writes the filtered file-based
+   catalog without copying payload images. Return its `catalog-config`
+   directory and fail if the command fails or produces zero or multiple
+   filtered catalog directories.
+"""
 
 import hashlib
 import os

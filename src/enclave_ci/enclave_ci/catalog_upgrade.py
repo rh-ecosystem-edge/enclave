@@ -1,4 +1,23 @@
-"""Check upgrade paths in the operator catalogs selected by a PR."""
+"""Check disconnected operator upgrade paths in the filtered catalogs.
+
+1. Read the core and plugin pins from the baseline Git commit and the working
+   tree. Render the operator-only upgrade imagesets using each side's templates
+   and catalog settings. Skip a selection if both its pins and filter are
+   unchanged.
+2. Run a dry run with the pinned oc-mirror executable for each changed
+   selection. Read the target channel's entries and use bundle metadata to match
+   the target version to its CSV. A new pin only needs a matching target bundle.
+3. For an existing pin, construct the starting CSV from the baseline's
+   configured CSV name and version. Walk backward from the target CSVs toward
+   that starting CSV. Follow `replaces` and `skips` by name, and use `skipRange`
+   to match the baseline version and retained channel bundles by version.
+   Prefer a route through explicit edges; otherwise report one feasible
+   range-based route. This checks catalog reachability, which does not predict
+   OLM's choice of hops or whether the upgrade will succeed on a cluster.
+4. Report results per package. Fail on a missing target, a missing route, or a
+   catalog collection or inspection error. If no route is found and a relevant
+   range could not be evaluated, report an inconclusive warning.
+"""
 
 import json
 import os
