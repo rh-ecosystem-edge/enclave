@@ -205,6 +205,19 @@ condition counts as `Unknown`:
 - Hub Quay is Available and its `/health/instance` answers 200
 - Landing Zone mirror registry (`quayHostname`, default `mirror.<baseDomain>`) `/health/instance` answers 200 (disconnected mode only)
 
+### E2E OSAC
+
+`E2E OSAC` (`e2e-osac.yml`) deploys connected-mode OSAC and alternates the chart
+release line tested by scheduled runs. The `OSAC_CHART_LINES` workflow
+configuration in `e2e-osac.yml` currently contains `0.4,0.5`; the scheduled dispatch selects one by
+UTC epoch day, so each line runs every two days. Adding another line is a one-entry
+change. Within the selected line, CI picks the newest chart tag in lifecycle order:
+`nightly`, then `rc`, then the final release (e.g. `0.4.0`, `0.4.1-rc.1`).
+
+PR runs skip this discovery and use the pinned chart from `plugins/osac/defaults.yaml`.
+Manual dispatch can select `auto` (the same UTC-day rotation) or force a line such as
+`0.4` or `0.5`.
+
 ---
 
 ## Workflow 3: Cleanup
