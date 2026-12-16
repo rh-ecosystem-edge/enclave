@@ -333,14 +333,14 @@ service-mapped controllers below are derived by the chart from
 | Profile | Service-mapped controller | Extra Prerequisites |
 |---------|---------------------------|---------------------|
 | `caas`  | clusterOrder | MCE; must be paired with `vmaas` or `bmaas` (chart requirement) |
-| `vmaas` | computeInstance | `cnv` plugin on the target cluster; dynamic StorageClass (`storage_plugin`) |
+| `vmaas` | computeInstance | `cnv` plugin on the target cluster |
 | `bmaas` | bareMetalInstance | MCE; optionally a bare-metal inventory backend (BCM, Metal3, or NetBox) |
 
 - **MCE** (Multicluster Engine) is part of Enclave core infrastructure (ACM-based platform) and is always available.
 - **CaaS** cannot run alone: the chart requires it to be paired with a compute
   service (`vmaas` or `bmaas`). The default `[caas, bmaas]` satisfies this
   without OpenShift Virtualization.
-- **VMaaS** requires OpenShift Virtualization on the cluster that OSAC targets. The `vmaas` experience includes the `cnv` plugin, and `osacProfilesList` must include `vmaas`. A dynamic StorageClass must exist (normally the Enclave `storage_plugin`). OSAC chart 0.4.0 does not treat a separate workload cluster as a supported path.
+- **VMaaS** requires OpenShift Virtualization on the cluster that OSAC targets. OSAC chart 0.4.0 does not treat a separate workload cluster as a supported path.
 - **BMaaS** enables the Bare Metal Fulfillment (BMF) subchart. When no inventory
   backend (`osacBcmEnabled`, `osacMetal3Enabled`, or `osacNetboxEnabled`) is
   configured, BMF is scaled to zero replicas — the service is registered for the
