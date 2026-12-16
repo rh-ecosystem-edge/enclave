@@ -263,14 +263,24 @@ def test_checks_lvms_core_and_certified_catalogs(
 
 
 @pytest.mark.parametrize(
-    ("init_version", "exit_code", "finding"),
+    ("init_version", "exit_code", "status", "finding"),
     [
-        ("4.21.24", 1, "no upgrade path; target skipRange: >=4.20.35 <4.21.24"),
-        ("4.20.14", 0, "upgrade path inconclusive: depends on a skipRange"),
+        ("4.21.24", 1, "FAIL", "no upgrade path; target skipRange: >=4.20.35 <4.21.24"),
+        (
+            "4.20.14",
+            0,
+            "PASS",
+            "catalog path via skipRange: 4.20.14 → 4.21.8 → 4.21.24",
+        ),
     ],
 )
 def test_cnv_range_requires_a_retained_intermediate(
-    checkout: Path, pinned_binary: Path, init_version: str, exit_code: int, finding: str
+    checkout: Path,
+    pinned_binary: Path,
+    init_version: str,
+    exit_code: int,
+    status: str,
+    finding: str,
 ) -> None:
     """Reject the CNV target-only filter when its skipRange excludes the base version."""
     plugin = checkout / "plugins/cnv/plugin.yaml"
@@ -293,7 +303,7 @@ def test_cnv_range_requires_a_retained_intermediate(
     )
     assert result.exit_code == exit_code, result.output
     assert (
-        f"kubevirt-hyperconverged (4.20.14 → 4.21.24, stable): {finding}"
+        f"{status}: kubevirt-hyperconverged (4.20.14 → 4.21.24, stable): {finding}"
         in result.output
     )
 
@@ -327,11 +337,23 @@ def test_catalog_tag_change_checks_unchanged_pins(checkout: Path) -> None:
     assert all(selection.old_pins == selection.pins for selection in selections)
 
 
-@pytest.mark.parametrize("skip_range", [">=4.2.0 <4.22.1", "4.21.x"])
-def test_skip_range_without_explicit_path_is_inconclusive(
-    tmp_path: Path, skip_range: str
+@pytest.mark.parametrize(
+    ("skip_range", "expected"),
+    [
+        (">=4.2.0 <4.22.1", ("PASS", "catalog path via skipRange: 4.21.2 → 4.22.1")),
+        (
+            "4.21.x",
+            (
+                "WARNING",
+                "upgrade path inconclusive: could not evaluate skipRange: 4.21.x",
+            ),
+        ),
+    ],
+)
+def test_path_found_by_a_skip_range_or_left_inconclusive(
+    tmp_path: Path, skip_range: str, expected: tuple[str, str]
 ) -> None:
-    """Do not report an explicit upgrade path based on a skipRange alone."""
+    """Distinguish a complete range-based path from an unhandled expression."""
     package = tmp_path / "lvms-operator"
     package.mkdir()
     (package / "catalog.json").write_text(
@@ -352,7 +374,7 @@ def test_skip_range_without_explicit_path_is_inconclusive(
     )
     old = Pin("stable-4.21", "4.21.2", "lvms-operator")
     new = Pin("stable-4.22", "4.22.1", "lvms-operator")
-    assert _check_pin(tmp_path, "lvms-operator", old, new)[0] == "WARNING"
+    assert _check_pin(tmp_path, "lvms-operator", old, new) == expected
 
 
 def test_skip_ranges_use_semver_ordering_and_disjunctions() -> None:

@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tarfile
+from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from operator import eq, ge, gt, le, lt, ne
@@ -212,41 +213,64 @@ def _range_matches(expression: str, versions: dict[str, str]) -> set[str]:
     }
 
 
-def _has_path(graph: PackageGraph, base: Pin, targets: set[str]) -> bool | None:
-    """Find an explicit route or report a possible route through a skipRange."""
+def _assess_path(
+    graph: PackageGraph, base: Pin, targets: set[str]
+) -> tuple[Outcome, str]:
+    """Assess reachability from the configured CSV through the retained bundles."""
     installed = base.csv
     versions = {
         csv: version for csv, version in graph.versions.items() if csv in graph.entries
     }
     versions[installed] = base.version
-    pending = [(csv, False) for csv in targets]
+    pending: deque[tuple[tuple[str, ...], bool]] = deque(
+        ((csv,), False) for csv in sorted(targets)
+    )
     visited: set[tuple[str, bool]] = set()
-    possible = False
+    range_path: tuple[str, ...] = ()
+    unsupported_ranges: set[str] = set()
     while pending:
-        state = pending.pop()
-        csv, uses_range = state
+        path, uses_range = pending.popleft()
+        csv = path[-1]
         if csv == installed:
             if not uses_range:
-                return True
-            possible = True
+                return "PASS", "upgrade path via replaces or skips"
+            range_path = range_path or path
             continue
-        if csv not in graph.entries or state in visited:
+        if csv not in graph.entries or (csv, uses_range) in visited:
             continue
-        visited.add(state)
+        visited.add((csv, uses_range))
         entry = graph.entries[csv]
-        if predecessor := entry.get("replaces"):
-            pending.append((predecessor, uses_range))
+        predecessors = [entry.get("replaces"), *(entry.get("skips") or [])]
         pending.extend(
-            (predecessor, uses_range) for predecessor in entry.get("skips") or []
+            ((*path, predecessor), uses_range)
+            for predecessor in filter(None, predecessors)
         )
         if skip_range := entry.get("skipRange"):
             try:
                 matches = _range_matches(skip_range, versions)
             except ValueError:
-                possible = True
+                unsupported_ranges.add(skip_range)
             else:
-                pending.extend((predecessor, True) for predecessor in matches)
-    return None if possible else False
+                pending.extend(
+                    ((*path, predecessor), True) for predecessor in sorted(matches)
+                )
+
+    if range_path:
+        hops = " → ".join(versions.get(csv, csv) for csv in reversed(range_path))
+        return "PASS", f"catalog path via skipRange: {hops}"
+    if unsupported_ranges:
+        return (
+            "WARNING",
+            "upgrade path inconclusive: could not evaluate skipRange: "
+            + ", ".join(sorted(unsupported_ranges)),
+        )
+    ranges = sorted({
+        graph.entries[csv]["skipRange"]
+        for csv in targets
+        if graph.entries[csv].get("skipRange")
+    })
+    detail = f"; target skipRange: {', '.join(ranges)}" if ranges else ""
+    return "FAIL", f"no upgrade path{detail}"
 
 
 def _check_pin(
@@ -265,18 +289,7 @@ def _check_pin(
         return "PASS", "new pin; target CSV present"
     if base.csv in target_csvs:
         return "PASS", "already at target; target CSV present"
-    path = _has_path(graph, base, target_csvs)
-    if path is True:
-        return "PASS", "upgrade path via replaces or skips"
-    if path is None:
-        return "WARNING", "upgrade path inconclusive: depends on a skipRange"
-    ranges = sorted({
-        graph.entries[csv]["skipRange"]
-        for csv in target_csvs
-        if graph.entries[csv].get("skipRange")
-    })
-    detail = f"; target skipRange: {', '.join(ranges)}" if ranges else ""
-    return "FAIL", f"no upgrade path{detail}"
+    return _assess_path(graph, base, target_csvs)
 
 
 def _inventory(repo: Path) -> Iterator[tuple[str, Document]]:
