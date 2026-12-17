@@ -1,0 +1,224 @@
+---
+# Post Metal3 upgrade adoption gate
+#
+# After the Ironic/BMO redeploy, Ironic may come up with a fresh database.
+# Already-provisioned BareMetalHosts then fail adoption permanently
+# ("adopt failed" / ProvisionedRegistrationError) while the upgrade itself
+# reports success. This task fails the playbook (or warns, in non-strict
+# mode) when a managed, online BMH shows the adoption failure, or when
+# Ironic reports a node stuck in "adopt failed".
+#
+# Detection only. Remediation: bump BMO to a fixed image, or restore the
+# Ironic database from a pre-upgrade backup.
+#
+# Tunables (via -e or vars):
+#   metal3_verify_adoption          - master switch, default true
+#   metal3_verify_grace             - seconds to wait after redeploy before
+#                                     checking (BMO reconcile publishes the
+#                                     first error within ~10s), default 60
+#   metal3_verify_strict            - fail the playbook on findings, default true
+#   metal3_verify_namespace         - BMH namespace, default infraenv
+#   metal3_verify_selector          - BMH label selector, default the same
+#                                     selector written by configure_discovery_host.yaml
+#
+# Notes:
+# - /v1/nodes returns {"nodes": [...]}; fields cannot combine with
+#   detail=true (InvalidParameterValue), so we project only
+#   uuid/provision_state/last_error (fields >= 1.8 allowlist, microversion
+#   1.95). Explicit JSON nulls are tolerated via default('', true).
+# - Single page, limit=1000 (server clamps to [api] max_limit); the BMH-side
+#   check is the ironic-independent primary signal.
+# - Credential-bearing URI tasks use no_log: true.
+# - Fail closed on: API/query errors, a malformed /v1/nodes response
+#   (not an object with a nodes list), an invalid metal3_verify_selector
+#   (grammar check; k8s_info reports empty success on BadRequest), and
+#   api_found=false. Quoted selector values are rejected (the Kubernetes
+#   selector lexer has no quote handling). In non-strict mode only
+#   adoption findings are downgraded to warnings.
+# - "missing are" deploy errors alone are not adoption evidence;
+#   kernel/ramdisk parameters or the adopt failed state are.
+
+- name: Verify Metal3 hosts adoption health
+  when: metal3_verify_adoption | default(true) | bool
+  block:
+    - name: Wait for Ironic API before verification
+      ansible.builtin.uri:
+        url: "http://{{ lzBmcIP }}:6385/v1/"
+        method: GET
+        status_code: [200, 401]
+        user: "{{ metal3_ironic_username }}"
+        password: "{{ metal3_ironic_password }}"
+        force_basic_auth: true
+      no_log: true
+      register: r_ironic_verify_api
+      retries: 30
+      delay: 10
+      until: r_ironic_verify_api is succeeded
+
+    - name: Give BMO time to observe hosts and publish adoption errors
+      ansible.builtin.pause:
+        seconds: "{{ metal3_verify_grace | default(60) | int }}"
+
+    - name: Query Ironic nodes
+      ansible.builtin.uri:
+        url: "http://{{ lzBmcIP }}:6385/v1/nodes?fields=uuid,provision_state,last_error&limit=1000"
+        method: GET
+        status_code: [200]
+        user: "{{ metal3_ironic_username }}"
+        password: "{{ metal3_ironic_password }}"
+        force_basic_auth: true
+        headers:
+          X-OpenStack-Ironic-API-Version: "1.95"
+      no_log: true
+      register: r_ironic_nodes
+      retries: 6
+      delay: 10
+      until: r_ironic_nodes is succeeded
+
+    - name: Fail when the Ironic response is not a nodes list
+      ansible.builtin.assert:
+        that:
+          - (r_ironic_nodes.json | default('x') | type_debug) == 'dict'
+          - (r_ironic_nodes.json.nodes | default('x') | type_debug) == 'list'
+        fail_msg: "Ironic /v1/nodes did not return an object with a nodes list; refusing to report verification passed."
+
+    - name: Build label selector name and prefix patterns
+      ansible.builtin.set_fact:
+        _name_re: '[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?'
+        _prefix_re: '[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*'
+        _value_re: '[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?'
+
+    - name: Build label selector key pattern
+      ansible.builtin.set_fact:
+        _key_re: '({{ _name_re }}|{{ _prefix_re }}/{{ _name_re }})'
+
+    - name: Build label selector set value pattern
+      ansible.builtin.set_fact:
+        _set_value_re: '({{ _value_re }})?'
+
+    - name: Build label selector term pattern
+      ansible.builtin.set_fact:
+        _term_re: '(!{{ _key_re }}|{{ _key_re }}\s*(==?|!=)\s*({{ _value_re }})?|{{ _key_re }}|{{ _key_re }}\s+(in|notin)\s*\((\s*{{ _set_value_re }}\s*(,\s*{{ _set_value_re }}\s*)*)?\))'
+
+    - name: Build label selector pattern
+      ansible.builtin.set_fact:
+        _selector_re: '^\s*{{ _term_re }}(\s*,\s*{{ _term_re }})*\s*$'
+
+    - name: Fail on invalid BareMetalHost label selector
+      ansible.builtin.assert:
+        that:
+          - >-
+            (metal3_verify_selector | default('infraenvs.agent-install.openshift.io=infraenv'))
+            is ansible.builtin.search(_selector_re)
+          - >-
+            (metal3_verify_selector | default('infraenvs.agent-install.openshift.io=infraenv')
+             is not search('/'))
+            or ((metal3_verify_selector | default('infraenvs.agent-install.openshift.io=infraenv')
+                  | regex_replace('/.*$', '')) | length <= 253)
+        fail_msg: >-
+          metal3_verify_selector is not a valid label selector;
+          refusing to query BareMetalHosts or report verification passed.
+
+    - name: Get BareMetalHosts in {{ metal3_verify_namespace | default('infraenv') }}
+      environment:
+        KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+      kubernetes.core.k8s_info:
+        validate_certs: false
+        api_version: metal3.io/v1alpha1
+        kind: BareMetalHost
+        namespace: "{{ metal3_verify_namespace | default('infraenv') }}"
+        label_selectors:
+          - "{{ metal3_verify_selector | default('infraenvs.agent-install.openshift.io=infraenv') }}"
+      register: r_verify_bmhs
+
+    - name: Fail when BareMetalHost API discovery fails
+      ansible.builtin.fail:
+        msg: "BareMetalHost API discovery failed (k8s_info returned api_found=false); refusing to report verification passed without checking hosts."
+      when: not (r_verify_bmhs.api_found | default(false) | bool)
+
+    - name: Reset adoption verification findings
+      ansible.builtin.set_fact:
+        verify_stuck_bmhs: []
+        verify_stuck_ironic: []
+
+    - name: Collect BMHs stuck on adoption errors
+      ansible.builtin.set_fact:
+        verify_stuck_bmhs: >-
+          {{
+            (verify_stuck_bmhs | default([]))
+            + [ item.metadata.name ~ ': '
+                ~ (item.status.errorMessage | default(item.status.errorType | default('unknown error', true), true)) ]
+          }}
+      loop: "{{ r_verify_bmhs.resources | default([]) }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when:
+        - item.spec.online | default(false) | bool
+        - >-
+          ((item.status.errorType | default('', true)) == 'provisionedRegistrationError')
+          or ((item.status.errorMessage | default('', true))
+              is search('(?i)adopt|provisioned registration'))
+
+    - name: Collect Ironic nodes stuck on adoption failures
+      ansible.builtin.set_fact:
+        verify_stuck_ironic: >-
+          {{
+            (verify_stuck_ironic | default([]))
+            + [ item.uuid ~ ': '
+                ~ (item.last_error | default(item.provision_state | default('unknown', true), true)) ]
+          }}
+      loop: "{{ r_ironic_nodes.json.nodes | default([]) }}"
+      loop_control:
+        label: "{{ item.uuid | default('unknown') }}"
+      when:
+        - >-
+          ((item.provision_state | default('', true)) == 'adopt failed')
+          or ((item.last_error | default('', true))
+              is search('(?i)adopt|kernel.*ramdisk'))
+
+    - name: Set adoption verification verdict
+      ansible.builtin.set_fact:
+        verify_adoption_failed: "{{ ((verify_stuck_bmhs | default([])) | length > 0) or ((verify_stuck_ironic | default([])) | length > 0) }}"
+
+    - name: Print adoption verification findings
+      when: verify_adoption_failed | bool
+      ansible.builtin.debug:
+        msg: |
+          Metal3 adoption verification FAILED after the upgrade.
+
+          Stuck BareMetalHosts ({{ verify_stuck_bmhs | default([]) | length }}):
+          {% for h in verify_stuck_bmhs | default([]) %}
+          - {{ h }}
+          {% endfor %}
+          Stuck Ironic nodes ({{ verify_stuck_ironic | default([]) | length }}):
+          {% for n in verify_stuck_ironic | default([]) %}
+          - {{ n }}
+          {% endfor %}
+
+          This usually means Ironic lost its database during the redeploy and
+          cannot adopt the already-provisioned host (instance_info is missing
+          kernel/ramdisk). Remediation:
+            1. Bump BMO to a fixed image (Metal3 baremetal-operator backport), or
+            2. Restore the pre-upgrade Ironic database from a backup, then redeploy.
+
+          Do NOT deprovision or re-register the host to force registration;
+          that will lose its provisioning history.
+
+    - name: Fail when adoption verification finds stuck hosts
+      when:
+        - verify_adoption_failed | bool
+        - metal3_verify_strict | default(true) | bool
+      ansible.builtin.fail:
+        msg: "Metal3 adoption verification failed; see findings above. Re-run with -e metal3_verify_strict=false to downgrade to a warning."
+
+    - name: Warn when adoption verification finds stuck hosts (non-strict)
+      when:
+        - verify_adoption_failed | bool
+        - not (metal3_verify_strict | default(true) | bool)
+      ansible.builtin.debug:
+        msg: "Metal3 adoption verification found stuck hosts (see above); continuing because metal3_verify_strict=false."
+
+    - name: Adoption verification passed
+      when: not (verify_adoption_failed | bool)
+      ansible.builtin.debug:
+        msg: "Metal3 adoption verification passed: no BMH shows provisionedRegistrationError and no Ironic node is in adopt failed."
