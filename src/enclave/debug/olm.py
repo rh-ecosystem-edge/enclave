@@ -107,6 +107,7 @@ def read_catalog(
     return {
         "name": source,
         "namespace": namespace,
+        "package": package,
         "present": bool(sources) if sources is not None else None,
         "image": (source_data.get("spec") or {}).get("image"),
         "state": (status.get("connectionState") or {}).get("lastObservedState"),
