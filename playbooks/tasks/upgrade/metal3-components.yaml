@@ -26,6 +26,9 @@
 - name: Upgrade Baremetal Operator
   ansible.builtin.include_tasks: ../../tasks/deploy_bmo.yaml
 
+- name: Verify Metal3 hosts adoption health
+  ansible.builtin.include_tasks: verify-metal3-hosts.yaml
+
 - name: Display upgrade completion
   ansible.builtin.debug:
     msg: |
