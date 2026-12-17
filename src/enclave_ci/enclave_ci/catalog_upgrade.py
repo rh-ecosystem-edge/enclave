@@ -7,8 +7,8 @@
 2. Run a dry run with the pinned oc-mirror executable for each changed
    selection. Read the target channel's entries and use bundle metadata to match
    the target version to its CSV. Hub-managed pins must also match the configured
-   CSV name. A new pin only needs a matching target bundle.
-3. For an existing pin, construct the starting CSV from the baseline's
+   CSV name. New pins and unchanged fleet pins only need a matching target bundle.
+3. To check an upgrade, construct the starting CSV from the baseline's
    configured CSV name and version. Walk backward from the target CSVs toward
    that starting CSV. Follow `replaces` and `skips` by name, and use `skipRange`
    to match the baseline version and retained channel bundles by version.
@@ -338,6 +338,8 @@ def _check_pin(
         return "PASS", "new pin; target CSV present"
     if base.csv in target_csvs:
         return "PASS", "already at target; target CSV present"
+    if not target.requires_configured_csv and base == target:
+        return "PASS", "unchanged fleet pin; target bundle present"
     return _assess_path(graph, base, target_csvs)
 
 

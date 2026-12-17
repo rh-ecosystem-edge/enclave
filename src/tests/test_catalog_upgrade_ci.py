@@ -449,6 +449,10 @@ def test_bundle_metadata_identifies_nonstandard_csv_names(
         "PASS",
         "upgrade path via replaces or skips",
     )
+    assert _check_pin(tmp_path, package, new, new) == (
+        "PASS",
+        "unchanged fleet pin; target bundle present",
+    )
 
 
 @pytest.mark.parametrize("retained_predecessor", [False, True])
