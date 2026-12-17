@@ -23,6 +23,8 @@ RUN dnf install -y --allowerasing \
     tar \
     gzip \
     git \
+    # Used by the OSAC chart resolver (enclave-ci osac resolve-chart-version)
+    skopeo \
     && dnf clean all
 
 # Install Docker CLI
@@ -47,7 +49,7 @@ COPY pyproject.toml uv.lock .python-version README.md /workspace/
 # Install ONLY dependencies, skip the project itself. We don't install
 # the project in the first uv sync so that we can can leverage the cache
 # of the deps resolution layer leading to faster builds.
-RUN uv sync --all-groups --no-install-project
+RUN uv sync --all-packages --all-groups --no-install-project
 COPY src/ /workspace/src/
 RUN uv sync --all-groups --all-packages --no-editable
 
