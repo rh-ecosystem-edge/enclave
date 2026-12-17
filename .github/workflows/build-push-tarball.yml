@@ -112,6 +112,7 @@ jobs:
           REQUIRED_FILES=(
             ".version"
             "Makefile"
+            "rpm/landing-zone/rhel10/rpms.lock.yaml"
           )
 
           REQUIRED_DIRS=(
@@ -122,7 +123,7 @@ jobs:
 
           # Check required files
           for file in "${REQUIRED_FILES[@]}"; do
-            if ! grep -q "^\./${file}$" /tmp/tarball-contents.txt; then
+            if ! grep -Fxq "./${file}" /tmp/tarball-contents.txt; then
               echo "Error: Required file '${file}' not found in tarball"
               echo "Tarball contents preview:"
               head -20 /tmp/tarball-contents.txt

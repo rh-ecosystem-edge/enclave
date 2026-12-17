@@ -124,6 +124,9 @@
       "automerge": true
     }
   ],
+  "rpm-lockfile": {
+    "automerge": true
+  },
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": true

@@ -1,0 +1,30 @@
+---
+contentOrigin:
+  repofiles:
+    - rhel10.repo
+
+context:
+  bare: true
+arches:
+  - x86_64
+installWeakDeps: true
+noSources: true
+packages:
+  - bind-utils
+  - curl
+  - jq
+  - httpd
+  - httpd-tools
+  - ipcalc
+  - lsof
+  - make
+  - nmstate
+  - openssl
+  # Podman 6 defaults to an unwritable run root for rootless commands.
+  - podman-5.*
+  - python3
+  - rsync
+  - skopeo
+  - tar
+  - unzip
+  - vim-minimal
