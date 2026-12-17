@@ -4,11 +4,12 @@ This guide explains how to use the GitHub Actions CI/CD workflows for Enclave La
 
 ## Overview
 
-Enclave Lab uses GitHub Actions for automated testing and validation with three main workflows:
+Enclave Lab uses GitHub Actions for automated testing and validation with four main workflows:
 
 1. **PR Validation** - Fast code quality checks on every PR
 2. **E2E Deployment** - Full cluster deployment testing (connected and disconnected modes)
 3. **Cleanup** - Infrastructure maintenance
+4. **Operator Upgrade Paths** - Check upgrade paths in filtered disconnected operator catalogs
 
 ## Workflow 1: PR Validation
 
@@ -270,6 +271,56 @@ Runs automatically every Sunday at 4 AM UTC with standard cleanup.
 - **Standard**: Regular cleanup after tests
 - **Deep**: Infrastructure is stuck or behaving oddly
 - **Full**: Complete reset needed, things are really broken
+
+---
+
+## Workflow 4: Operator Upgrade Paths
+
+**Purpose**: Check that a disconnected upgrade can reach the proposed core and
+plugin operator pins using the bundles retained in the filtered catalogs.
+
+**Trigger**: Pull requests from branches in this repository that change any of:
+
+- `defaults/operators.yaml`, `defaults/catalogs.yaml`, or `defaults/control_binaries.yaml`
+- `plugins/**/plugin.yaml`, `templates/**`, or `src/**`
+- `pyproject.toml`, `uv.lock`, or
+  [`.github/workflows/operator-upgrade-paths.yml`](../../.github/workflows/operator-upgrade-paths.yml)
+
+**Runs on**: Self-hosted `pr-validation-aws` runners, using the resolved CI image
+in rootless Podman. The workflow uses `PULL_SECRET` to read the upstream catalogs.
+
+### What It Checks
+
+The checker uses the first parent of the PR merge commit as its baseline.
+It compares the operator pins and rendered upgrade imagesets and skips unchanged
+selections. For each changed selection, it runs the pinned `oc-mirror --v2 --dry-run`
+and reads the filtered catalog. This does not copy payload images or deploy a cluster.
+
+In the **Check filtered operator catalogs** job summary:
+
+- **PASS** means the target is present and, where a baseline exists, the catalog
+  contains a route from the baseline CSV. A route through `skipRange` shows one
+  set of feasible hops; OLM may select different hops on a cluster.
+- **FAIL** means the target is missing or the checker found no upgrade path.
+- **WARNING** means the checker could not evaluate a `skipRange` and found no
+  other route. The warning alone does not fail the job.
+- **ERROR** means catalog collection or inspection failed. Registry authentication
+  errors are reported here, separately from missing upgrade paths.
+
+### Run Locally
+
+From a Linux checkout with `uv` and the pinned `oc-mirror` runtime libraries
+available (install `gpgme` on RHEL), pass the commit whose pins represent the
+installed versions and a registry authentication file:
+
+```bash
+uv run --locked --no-dev --package enclave-ci enclave-ci operator-upgrade-check \
+  --base-sha "$(git merge-base HEAD origin/main)" --authfile "$HOME/pull-secret.json"
+```
+
+Use `--base-sha 'HEAD^1'` to reproduce the baseline from a PR merge checkout.
+You can pass `--oc-mirror PATH` to reuse a local executable if it matches
+the pinned archive.
 
 ---
 

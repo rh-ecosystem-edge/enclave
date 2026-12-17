@@ -13,6 +13,7 @@ RUN dnf install -y \
 RUN dnf install -y --allowerasing \
     ca-certificates \
     curl \
+    gpgme \
     jq \
     make \
     openssl \
@@ -48,7 +49,7 @@ COPY pyproject.toml uv.lock .python-version README.md /workspace/
 # of the deps resolution layer leading to faster builds.
 RUN uv sync --all-groups --no-install-project
 COPY src/ /workspace/src/
-RUN uv sync --all-groups --no-editable
+RUN uv sync --all-groups --all-packages --no-editable
 
 # Put venv on PATH so all commands are available
 ENV PATH="/workspace/.venv/bin:$PATH"

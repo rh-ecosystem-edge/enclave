@@ -1,0 +1,67 @@
+name: Operator Upgrade Paths
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/operator-upgrade-paths.yml'
+      - 'defaults/catalogs.yaml'
+      - 'defaults/control_binaries.yaml'
+      - 'defaults/operators.yaml'
+      - 'plugins/**/plugin.yaml'
+      - 'pyproject.toml'
+      - 'src/**'
+      - 'templates/**'
+      - 'uv.lock'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: operator-upgrade-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-image:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/resolve-ci-image.yml
+    secrets: inherit
+
+  catalog-upgrade:
+    name: Check filtered operator catalogs
+    needs: resolve-image
+    runs-on: [self-hosted, pr-validation-aws]
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    steps:
+      - name: Check out PR merge commit and its parents
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+      - name: Check upgrade paths
+        env:
+          CI_IMAGE: ${{ needs.resolve-image.outputs.image }}
+          PULL_SECRET: ${{ secrets.PULL_SECRET }}
+        run: |
+          set -euo pipefail
+          runner_uid=$(id -u)
+          if [[ "$runner_uid" == 0 ]]; then
+            echo "::error::The catalog check requires an unprivileged runner user"
+            exit 1
+          fi
+          podman run --rm \
+            --userns=keep-id \
+            --user "$runner_uid:$(id -g)" \
+            --env HOME=/tmp \
+            --env PULL_SECRET \
+            --env GITHUB_STEP_SUMMARY=/catalog-summary \
+            --mount "type=bind,source=$PWD,target=/checkout" \
+            --mount "type=bind,source=$GITHUB_STEP_SUMMARY,target=/catalog-summary" \
+            --workdir /checkout \
+            "$CI_IMAGE" \
+            uv run --locked --no-dev --package enclave-ci enclave-ci operator-upgrade-check --base-sha 'HEAD^1'
