@@ -34,40 +34,51 @@ from enclave.utils import (
 )
 
 
+def _operator_candidates(
+    path: Path, plugin: str | None
+) -> tuple[list[JsonObject], bool]:
+    """Read the operator mappings and management install setting from a descriptor."""
+    try:
+        config = read_operator_config(path)
+    except OSError as exc:
+        raise click.ClickException(f"Cannot read {path}: {exc.strerror}") from exc
+    installs = plugin is None or config.get("installOperators") is not False
+    operators = config.get("operators")
+    if plugin is not None and not operators:
+        return [], installs
+    if not isinstance(operators, list) or not operators:
+        raise click.ClickException(f"{path} defines no operators")
+    return [op for op in operators if isinstance(op, dict)], installs
+
+
 def _find_operator(name: str) -> tuple[OperatorEntry, Path, str | None, bool]:
-    """Resolve an exact operator name in the defaults or a plugin descriptor."""
+    """Resolve a configured operator name or one of its CSV base names."""
     defaults = package_data_path("defaults", "operators.yaml")
     descriptors = sorted(package_data_path("plugins").glob("*/plugin.yaml"))
-    matches: list[tuple[OperatorEntry, Path, str | None, bool]] = []
+    exact_matches: list[tuple[JsonObject, Path, str | None, bool]] = []
+    csv_matches: list[tuple[JsonObject, Path, str | None, bool]] = []
     for path in [defaults, *descriptors]:
-        try:
-            config = read_operator_config(path)
-        except OSError as exc:
-            raise click.ClickException(f"Cannot read {path}: {exc.strerror}") from exc
-        operators = config.get("operators")
-        if path != defaults and not operators:
-            continue
-        if not isinstance(operators, list) or not operators:
-            raise click.ClickException(f"{path} defines no operators")
-        selected = [
-            op for op in operators if isinstance(op, dict) and op.get("name") == name
-        ]
-        if not selected:
-            continue
         plugin = path.parent.name if path != defaults else None
-        installs = plugin is None or config.get("installOperators") is not False
-        entries = validate_operator_entries(
-            selected, str(path), require_namespace=installs
-        )
-        matches.extend((entry, path, plugin, installs) for entry in entries)
+        operators, installs = _operator_candidates(path, plugin)
+        for op in operators:
+            if op.get("name") == name:
+                exact_matches.append((op, path, plugin, installs))
+            elif isinstance(op.get("csvNames"), list) and name in op["csvNames"]:
+                csv_matches.append((op, path, plugin, installs))
+    matches = exact_matches or csv_matches
     if not matches:
         raise click.ClickException(
             f"Operator {name!r} not found in defaults or plugins"
         )
     if len(matches) > 1:
-        sources = ", ".join(f"{path} ({op.namespace})" for op, path, _, _ in matches)
+        sources = ", ".join(
+            f"{path} ({op.get('namespace')}/{op.get('name')})"
+            for op, path, _, _ in matches
+        )
         raise click.ClickException(f"Operator {name!r} is ambiguous: {sources}")
-    return matches[0]
+    op, path, plugin, installs = matches[0]
+    entry = validate_operator_entries([op], str(path), require_namespace=installs)[0]
+    return entry, path, plugin, installs
 
 
 def _subscription_summary(subscription: JsonObject) -> JsonObject:
@@ -190,7 +201,8 @@ def _inspect(name: str, catalog_graph: bool, config: Path | None) -> JsonObject:
     if checkout and path.is_relative_to(checkout):
         path = path.relative_to(checkout)
     versions = csv_version_map(entry.version, entry.csv_names)
-    targets = target_csv_names(versions)
+    csv_alias = name != entry.name
+    targets = target_csv_names({name: versions[name]} if csv_alias else versions)
     snapshot = Snapshot()
     report: JsonObject = {
         "desired_state": {
@@ -210,12 +222,48 @@ def _inspect(name: str, catalog_graph: bool, config: Path | None) -> JsonObject:
         "catalog_graph": None,
         "errors": snapshot.errors,
     }
+    if csv_alias:
+        report["desired_state"]["configured_operator"] = entry.name
     if entry.namespace:
         setup_kubeconfig()
         _collect_live_state(report, snapshot, entry, versions, targets)
     if catalog_graph:
         _add_catalog_graph(report, targets, config, checkout)
     return {"findings": findings(report), **report}
+
+
+def _read_subscription(
+    snapshot: Snapshot, entry: OperatorEntry, package: str
+) -> JsonObject | None:
+    """Find a Subscription for the package, falling back to the configured operator."""
+    endpoint = olm_endpoint(entry.namespace, "subscriptions")
+    if package == entry.name:
+        subscriptions = snapshot.items(
+            "subscription", endpoint, fieldSelector=f"metadata.name={entry.name}"
+        )
+        return _subscription_summary(subscriptions[0]) if subscriptions else None
+
+    subscriptions = snapshot.items("subscription", endpoint) or []
+    matches = [
+        sub for sub in subscriptions if (sub.get("spec") or {}).get("name") == package
+    ]
+    if len(matches) > 1:
+        names = ", ".join(sorted(sub["metadata"]["name"] for sub in matches))
+        snapshot.errors["subscription"] = {
+            "code": "ambiguous_subscription",
+            "message": f"Multiple Subscriptions for {package}: {names}",
+        }
+        return None
+    if matches:
+        return _subscription_summary(matches[0])
+    return next(
+        (
+            _subscription_summary(sub)
+            for sub in subscriptions
+            if sub["metadata"]["name"] == entry.name
+        ),
+        None,
+    )
 
 
 def _collect_live_state(
@@ -226,12 +274,10 @@ def _collect_live_state(
     targets: set[str],
 ) -> None:
     """Populate the report from the Subscription, plans, CSVs and source."""
-    subscriptions = snapshot.items(
-        "subscription",
-        olm_endpoint(entry.namespace, "subscriptions"),
-        fieldSelector=f"metadata.name={entry.name}",
-    )
-    subscription = _subscription_summary(subscriptions[0]) if subscriptions else None
+    name = report["desired_state"]["name"]
+    # The first CSV is the starting CSV of the configured package.
+    package = entry.name if name == entry.csv_names[0] else name
+    subscription = _read_subscription(snapshot, entry, package)
     report["subscription"] = subscription
     plans = snapshot.items(
         "install_plans", olm_endpoint(entry.namespace, "installplans")
@@ -250,11 +296,13 @@ def _collect_live_state(
     if csvs is not None:
         report["csvs"] = _target_csv_summaries(csvs, targets)
     if subscription and subscription["source"] and subscription["source_namespace"]:
+        if package == entry.name:
+            package = subscription["package"] or package
         report["catalog"] = read_catalog(
             snapshot,
             subscription["source"],
             subscription["source_namespace"],
-            subscription["package"] or entry.name,
+            package,
         )
 
 
@@ -317,7 +365,7 @@ def _add_catalog_graph(
         working_dir, registry = _load_mirror_config(config, checkout)
         report["catalog_graph"] = read_catalog_graph(
             report["catalog"],
-            subscription.get("package") or desired["name"],
+            report["catalog"]["package"],
             channel,
             targets,
             working_dir,
@@ -355,7 +403,7 @@ def _add_catalog_graph(
 def operator_upgrade(
     name: str, output: str, catalog_graph: bool, config: Path | None
 ) -> None:
-    """Diagnose the upgrade of the configured operator package NAME."""
+    """Diagnose the upgrade of operator package or CSV base name NAME."""
     try:
         report = _inspect(name, catalog_graph, config)
     except KubeconfigNotFoundError as exc:

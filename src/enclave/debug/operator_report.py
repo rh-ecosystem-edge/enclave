@@ -6,6 +6,13 @@ from enclave.debug.catalog_graph import has_possible_upgrade_path
 from enclave.debug.olm import JsonObject
 
 
+def _catalog_subscription(report: JsonObject) -> JsonObject:
+    """Return the Subscription if it tracks the inspected catalog package."""
+    subscription = report["subscription"] or {}
+    package = subscription.get("package") or subscription.get("name")
+    return subscription if package == report["catalog"]["package"] else {}
+
+
 def _selected_package(catalog: JsonObject) -> JsonObject | None:
     return next(
         (
@@ -38,7 +45,7 @@ def _catalog_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
         )
         return
     channels = {channel["name"]: channel["head_csv"] for channel in package["channels"]}
-    live = report["subscription"]["channel"]
+    live = _catalog_subscription(report).get("channel")
     desired = report["desired_state"]["channel"]
     if live and live not in channels:
         message = (
@@ -91,8 +98,10 @@ def _plan_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
 
 def _graph_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
     graph = report["catalog_graph"]
-    installed = (report["subscription"] or {}).get("installed_csv")
-    if graph is None or not installed:
+    if graph is None:
+        return
+    installed = _catalog_subscription(report).get("installed_csv")
+    if not installed:
         return
     for target in graph["target_csvs_in_channel"]:
         if not has_possible_upgrade_path(graph["entries"], installed, target):
@@ -120,9 +129,10 @@ def _findings(report: JsonObject) -> Iterator[tuple[str, str]]:
         and desired["namespace"]
         and "subscription" not in report["errors"]
     ):
+        name = desired.get("configured_operator", desired["name"])
         yield (
             "subscription_missing",
-            f"Subscription {desired['namespace']}/{desired['name']} is absent.",
+            f"Subscription {desired['namespace']}/{name} is absent.",
         )
     if (
         subscription
@@ -266,6 +276,10 @@ def format_report(report: JsonObject) -> str:
         "Desired state",
         f"  Config: {desired['config']}",
         f"  Operator: {desired['name']}",
+    ])
+    if "configured_operator" in desired:
+        lines.append(f"  Configured operator: {desired['configured_operator']}")
+    lines.extend([
         f"  Namespace: {_value(desired['namespace'])}",
         f"  Version: {desired['version']}",
         f"  Channel: {_value(desired['channel'])}",

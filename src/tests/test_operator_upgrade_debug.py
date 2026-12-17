@@ -40,6 +40,14 @@ operators:
     namespace: openshift-storage
     channel: stable-4.21
 """,
+        "odf": """
+operators:
+  - name: odf-operator
+    version: 4.22.9-rhodf
+    namespace: openshift-storage
+    channel: stable-4.22
+    csvNames: [odf-operator, cephcsi-operator]
+""",
         "nvidia-gpu": """
 installOperators: false
 operators:
@@ -335,6 +343,32 @@ def test_ambiguous_operator_reports_config_sources(checkout: Path) -> None:
     assert "plugins/lvms/plugin.yaml" in result.stderr
 
 
+def test_primary_csv_alias_uses_configured_package(api: Path) -> None:
+    """A starting CSV with a different name still uses its configured package."""
+    api.write_text(
+        json.dumps({
+            "subscriptions": [
+                {
+                    "metadata": {"name": "cincinnati-operator"},
+                    "spec": {
+                        "name": "cincinnati-operator",
+                        "source": "core",
+                        "sourceNamespace": "openshift-marketplace",
+                    },
+                }
+            ]
+        }),
+        encoding="utf-8",
+    )
+    result = _run("update-service-operator", "--output", "json")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["desired_state"]["target_csvs"] == [
+        "update-service-operator.v5.0.3-build"
+    ]
+    assert report["catalog"]["package"] == "cincinnati-operator"
+
+
 @pytest.fixture
 def graph_api(api: Path) -> tuple[Path, str, str]:
     """Provide a running LVMS catalog and its target CSV."""
@@ -461,6 +495,85 @@ print(json.dumps({{
     assert result.exit_code == 0, result.output
     assert "Collection errors" in result.stdout
     assert "catalog_graph: invalid JSON from opm" in result.stdout
+
+
+@pytest.mark.parametrize("dependency_subscribed", [False, True])
+def test_catalog_graph_for_odf_dependency(
+    graph_api: tuple[Path, str, str],
+    mirror_credentials: dict[str, dict[str, str]],
+    dependency_subscribed: bool,
+) -> None:
+    """Inspect the dependency graph and assess plans against the full ODF pin."""
+    api, _, _ = graph_api
+    checkout = api.parent
+    work = checkout / "work"
+    _write_graph_config(checkout / "config/global.yaml", work)
+    _write_registry_files(work, mirror_credentials)
+
+    package = "cephcsi-operator"
+    target = f"{package}.v4.22.9-rhodf"
+    installed = f"{package}.v4.21.18-rhodf"
+    source = "odf-legacy" if dependency_subscribed else "odf"
+    snapshot = json.loads(api.read_text(encoding="utf-8"))
+    snapshot["subscriptions"] = [
+        {
+            "metadata": {"name": "odf-operator"},
+            "spec": {
+                "name": "odf-operator",
+                "channel": "stable-4.22",
+                "source": "odf",
+                "sourceNamespace": "openshift-marketplace",
+            },
+            "status": {"installedCSV": "odf-operator.v4.21.18-rhodf"},
+        }
+    ]
+    if dependency_subscribed:
+        snapshot["subscriptions"].append({
+            "metadata": {"name": "cephcsi-operator-stable-4.21-odf-legacy"},
+            "spec": {
+                "name": package,
+                "channel": "stable-4.21",
+                "source": source,
+                "sourceNamespace": "openshift-marketplace",
+            },
+            "status": {"installedCSV": installed},
+        })
+    snapshot["installplans"] = [
+        {
+            "metadata": {"name": "install-odf"},
+            "spec": {
+                "clusterServiceVersionNames": ["odf-operator.v4.22.9-rhodf", target]
+            },
+            "status": {"phase": "RequiresApproval"},
+        }
+    ]
+    api.write_text(json.dumps(snapshot), encoding="utf-8")
+
+    channel = {
+        "schema": "olm.channel",
+        "package": package,
+        "name": "stable-4.22",
+        "entries": [{"name": target}],
+    }
+    opm = checkout / "bin/opm"
+    opm.write_text(
+        f"#!{sys.executable}\nprint({json.dumps(channel)!r})\n", encoding="utf-8"
+    )
+    opm.chmod(0o700)
+
+    result = _run(package, "--output", "json", "--catalog-graph")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["errors"] == {}
+    assert report["desired_state"]["configured_operator"] == "odf-operator"
+    assert report["desired_state"]["target_csvs"] == [target]
+    assert report["catalog"]["name"] == source
+    assert report["catalog_graph"]["package"] == package
+    assert report["catalog_graph"]["target_csvs_in_channel"] == [target]
+    assert report["install_plans"][0]["assessment"] == "eligible"
+    codes = {finding["code"] for finding in report["findings"]}
+    assert "subscription_missing" not in codes
+    assert ("catalog_upgrade_path_missing" in codes) == dependency_subscribed
 
 
 @pytest.mark.parametrize("edge", ["missing", "intermediate", "skip_range"])
