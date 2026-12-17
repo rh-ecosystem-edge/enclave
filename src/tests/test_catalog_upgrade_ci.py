@@ -330,7 +330,7 @@ def test_catalog_tag_change_checks_unchanged_pins(checkout: Path) -> None:
     """A different catalog selection still requires validating the same version pins."""
     path = checkout / "defaults/catalogs.yaml"
     catalogs = yaml.safe_load(path.read_text(encoding="utf-8"))
-    catalogs["rh_operator_catalog_version"] = "v4.22"
+    catalogs["rh_operator_catalog_version"] += "-test"
     _write_yaml(path, catalogs)
     selections = list(_changed_catalogs(checkout, "HEAD", Report(None, lambda _: None)))
     assert [selection.source for selection in selections] == [
