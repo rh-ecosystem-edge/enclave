@@ -34,6 +34,11 @@ def _plans(*plans: dict) -> str:
     return json.dumps({"items": list(plans)})
 
 
+def _csvs(*names: str) -> str:
+    """Serialize ClusterServiceVersions as `oc get csv -o json` output."""
+    return json.dumps({"items": [{"metadata": {"name": name}} for name in names]})
+
+
 # ---------------------------------------------------------------------------
 # approve_install_plans
 # ---------------------------------------------------------------------------
@@ -612,6 +617,7 @@ def test_reconcile_follows_upgrade_path_after_channel_change(
         side_effect=[
             oc_result(stdout=json.dumps(subscription)),
             oc_result(stdout="patched"),
+            oc_result(stdout=_csvs("quay-operator.v3.14.2")),
         ],
     )
     mock_path = mocker.patch(
@@ -650,7 +656,10 @@ def test_reconcile_follows_upgrade_path_when_channel_already_set(
     }
     mocker.patch(
         "enclave.reconcile.operator_versions.run_oc_command",
-        return_value=oc_result(stdout=json.dumps(subscription)),
+        side_effect=[
+            oc_result(stdout=json.dumps(subscription)),
+            oc_result(stdout=_csvs("openshift-gitops-operator.v1.22.0")),
+        ],
     )
     mock_path = mocker.patch(
         "enclave.reconcile.operator_versions._approve_upgrade_path"
@@ -676,7 +685,7 @@ def test_reconcile_follows_upgrade_path_when_channel_already_set(
 def test_reconcile_skips_plan_wait_when_target_csv_is_installed(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
-    """Skip the plan wait when Subscription status already reports the target CSV."""
+    """Skip the plan wait when every target CSV already exists in the namespace."""
     subscription = {
         "spec": {"channel": "stable-3.14"},
         "status": {"currentCSV": "quay-operator.v3.15.3"},
@@ -686,6 +695,7 @@ def test_reconcile_skips_plan_wait_when_target_csv_is_installed(
         side_effect=[
             oc_result(stdout=json.dumps(subscription)),
             oc_result(stdout="patched"),
+            oc_result(stdout=_csvs("quay-operator.v3.15.3")),
         ],
     )
     mock_approve = mocker.patch(
@@ -706,6 +716,119 @@ def test_reconcile_skips_plan_wait_when_target_csv_is_installed(
     mock_approve.assert_called_once_with(
         dry_run, "quay-enterprise", {"quay-operator": "3.15.3"}
     )
+
+
+ODF_CSV_NAMES = ["odf-operator", "odf-dependencies", "ocs-tls-profiles"]
+ODF_MAP = dict.fromkeys(ODF_CSV_NAMES, "4.22.9-rhodf")
+ODF_TARGETS = {f"{name}.v4.22.9-rhodf" for name in ODF_CSV_NAMES}
+
+
+@pytest.mark.parametrize(
+    "present",
+    [
+        pytest.param(
+            ["odf-operator.v4.21.18-rhodf", "odf-dependencies.v4.21.18-rhodf"],
+            id="first-plan-pending",
+        ),
+        pytest.param(
+            ["odf-operator.v4.22.9-rhodf", "odf-dependencies.v4.21.18-rhodf"],
+            id="dependency-plan-pending",
+        ),
+    ],
+)
+def test_reconcile_resume_follows_upgrade_path_until_all_target_csvs_exist(
+    mocker: MockerFixture, oc_result: OcResultFactory, present: list[str]
+) -> None:
+    """Resume the upgrade path when OLM already reports the target as currentCSV."""
+    subscription = {
+        "spec": {"channel": "stable-4.22"},
+        "status": {
+            "currentCSV": "odf-operator.v4.22.9-rhodf",
+            "installedCSV": "odf-operator.v4.21.18-rhodf",
+        },
+    }
+    mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=json.dumps(subscription)),
+            oc_result(stdout=_csvs(*present)),
+        ],
+    )
+    mock_path = mocker.patch(
+        "enclave.reconcile.operator_versions._approve_upgrade_path"
+    )
+    mock_approve = mocker.patch(
+        "enclave.reconcile.operator_versions.approve_install_plans"
+    )
+    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+
+    reconcile(
+        "4.22.9-rhodf",
+        "openshift-storage",
+        ODF_CSV_NAMES,
+        dry_run=False,
+        channel="stable-4.22",
+        subscription_name="odf-operator",
+    )
+
+    mock_path.assert_called_once_with("openshift-storage", ODF_MAP, ODF_TARGETS)
+    mock_approve.assert_not_called()
+
+
+def test_reconcile_present_csv_query_failure_raises(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """Fail instead of guessing when the namespace CSVs cannot be listed."""
+    subscription = {
+        "spec": {"channel": "stable-4.22"},
+        "status": {"currentCSV": "odf-operator.v4.22.9-rhodf"},
+    }
+    mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=json.dumps(subscription)),
+            oc_result(returncode=1, stderr="forbidden"),
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="clusterserviceversion"):
+        reconcile(
+            "4.22.9-rhodf",
+            "openshift-storage",
+            ODF_CSV_NAMES,
+            dry_run=False,
+            channel="stable-4.22",
+            subscription_name="odf-operator",
+        )
+
+
+def test_reconcile_present_csv_unexpected_output_raises(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """Reject CSV list output without items."""
+    subscription = {
+        "spec": {"channel": "stable-4.22"},
+        "status": {"currentCSV": "odf-operator.v4.22.9-rhodf"},
+    }
+    mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=json.dumps(subscription)),
+            oc_result(stdout="{}"),
+        ],
+    )
+
+    with pytest.raises(
+        RuntimeError, match=r"clusterserviceversion .* unexpected output"
+    ):
+        reconcile(
+            "4.22.9-rhodf",
+            "openshift-storage",
+            ODF_CSV_NAMES,
+            dry_run=False,
+            channel="stable-4.22",
+            subscription_name="odf-operator",
+        )
 
 
 def test_reconcile_dry_run_does_not_wait_for_plan_after_channel_change(

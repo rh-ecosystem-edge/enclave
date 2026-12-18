@@ -405,6 +405,34 @@ def _approve_upgrade_path(
         )
 
 
+def _present_csvs(namespace: str) -> set[str]:
+    """Return the names of the ClusterServiceVersions in a namespace."""
+    result = run_oc_command([
+        "oc",
+        "get",
+        "clusterserviceversion.operators.coreos.com",
+        "-n",
+        namespace,
+        "-o",
+        "json",
+    ])
+    if result.returncode != 0:
+        log_subprocess_output(
+            f"oc get clusterserviceversion failed (exit {result.returncode})",
+            result.stderr or "",
+        )
+        raise RuntimeError(
+            f"oc get clusterserviceversion in {namespace} failed "
+            f"(exit {result.returncode})"
+        )
+    try:
+        return {csv["metadata"]["name"] for csv in json.loads(result.stdout)["items"]}
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise RuntimeError(
+            f"oc get clusterserviceversion in {namespace} returned unexpected output"
+        ) from exc
+
+
 def reconcile(
     version: str,
     namespace: str,
@@ -417,12 +445,14 @@ def reconcile(
 
     Normalises the version string ('+' → '-') to match the format OLM uses
     in CSV names. When a channel is provided, updates the Subscription before
-    approving InstallPlans. Unless the Subscription already reports the target
-    CSV, approves InstallPlans along the upgrade path until the target CSVs are
-    approved; this also resumes a previous run that changed the channel. For
-    each CSV,
-    waits up to 30 minutes (polling every 10 s) for its phase to become
-    Succeeded. The writes and CSV wait are skipped in dry-run mode.
+    approving InstallPlans. Unless every target CSV already exists in the
+    namespace, approves InstallPlans along the upgrade path until the target
+    CSVs are approved. Deciding on the CSVs rather than the Subscription status
+    lets a rerun resume from any stage: OLM reports the target as currentCSV
+    before its InstallPlan is approved, and dependency InstallPlans can still be
+    pending after the primary CSV is installed. For each CSV, waits up to 30
+    minutes (polling every 10 s) for its phase to become Succeeded. The writes
+    and CSV wait are skipped in dry-run mode.
     """
     op_version_map = csv_version_map(version, csv_names)
     upgrade_path_targets: set[str] | None = None
@@ -430,14 +460,9 @@ def reconcile(
         name = subscription_name or (csv_names[0] if csv_names else "")
         if not name:
             raise ValueError("A Subscription name is required when a channel is set")
-        _, current_csv = _update_subscription_channel(
-            dry_run,
-            namespace,
-            name,
-            channel,
-        )
+        _update_subscription_channel(dry_run, namespace, name, channel)
         target_csvs = target_csv_names(op_version_map)
-        if not dry_run and current_csv not in target_csvs:
+        if not dry_run and not target_csvs <= _present_csvs(namespace):
             upgrade_path_targets = target_csvs
     if upgrade_path_targets is None:
         approve_install_plans(dry_run, namespace, op_version_map)
