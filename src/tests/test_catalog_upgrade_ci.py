@@ -22,6 +22,7 @@ from enclave_ci.catalog_upgrade import (
     Pin,
     _changed_catalogs,
     _check_pin,
+    _dropped_packages,
     _imageset,
     _pins,
     _range_matches,
@@ -970,3 +971,27 @@ def test_new_package_cannot_be_covered_by_upgrade_from(tmp_path: Path) -> None:
         "PASS",
         "new pin; target CSV present",
     )
+
+
+def test_dropped_csv_mirror_package_is_reported() -> None:
+    """A csvMirror package the baseline mirrored cannot leave the mirror."""
+    old = _pins(ODF_DESCRIPTOR)
+    operator = ODF_DESCRIPTOR["operators"][0]
+    new = _pins({"operators": [{**operator, "csvNames": ["odf-operator"]}]})
+    assert _dropped_packages(old, new) == [
+        (
+            "odf-dependencies (4.22.9-rhodf, stable-4.22): no longer mirrored; its "
+            "existing Subscription would stop resolving, so keep it in csvNames"
+        )
+    ]
+    assert _dropped_packages(old, old) == []
+
+
+def test_removed_single_package_operator_is_not_reported() -> None:
+    """Removing an operator outside a csvMirror set is not a dropped dependency."""
+    old = _pins({
+        "operators": [
+            {"name": "lvms-operator", "version": "4.21.2", "channel": "stable-4.21"}
+        ]
+    })
+    assert _dropped_packages(old, {}) == []

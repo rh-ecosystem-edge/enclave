@@ -1513,6 +1513,9 @@ mirrors ignore `upgradeFrom`. The PR operator catalog check fails when:
 - `upgradeFrom` covers a package that has no baseline pin;
 - the filtered catalog does not serve `upgradeFrom.version` in
   `upgradeFrom.channel` for a covered package.
+- a package that the previous release mirrored for a `csvMirror: true`
+  operator is no longer in `csvNames`. Its existing Subscription would lose its
+  catalog entry, so dropping a package is not supported.
 
 ### Control Binaries
 

@@ -24,6 +24,8 @@
    changes channel, require `upgradeFrom` to cover it with the baseline channel
    and version, so that Subscriptions still on the baseline channel stay
    resolvable.
+6. Fail when a `csvMirror` package that the baseline mirrored is no longer
+   mirrored, because its existing Subscription would stop resolving.
 """
 
 import json
@@ -445,6 +447,16 @@ def _changed_catalogs(
         yield CatalogSelection(source, old_pins, pins, imageset)
 
 
+def _dropped_packages(old_pins: dict[str, Pin], pins: dict[str, Pin]) -> list[str]:
+    """Describe csvMirror packages that the baseline mirrored and the target drops."""
+    return [
+        f"{package} ({old.version}, {old.channel}): no longer mirrored; its "
+        "existing Subscription would stop resolving, so keep it in csvNames"
+        for package, old in sorted(old_pins.items())
+        if old.requires_upgrade_from and package not in pins
+    ]
+
+
 def _check_catalogs(
     selections: list[CatalogSelection],
     binary: Path,
@@ -460,6 +472,9 @@ def _check_catalogs(
         imageset = scoped_work / "imageset.yaml"
         imageset.write_text(yaml.safe_dump(selection.imageset), encoding="utf-8")
         report.line(f"\n**{selection.source}**")
+        for finding in _dropped_packages(selection.old_pins, selection.pins):
+            report.line(f"- FAIL: {finding}")
+            success = False
         try:
             catalog = filtered_catalog(
                 binary, imageset, auth, scoped_work, work / "registry-cache"
