@@ -554,9 +554,9 @@ ODF_DESCRIPTOR: dict[str, Any] = {
 }
 
 MISSING_UPGRADE_FROM = (
-    "channel changes from stable-4.21; set upgradeFrom to channel "
-    "stable-4.21 and version 4.21.18-rhodf so that Subscriptions still on "
-    "stable-4.21 stay resolvable"
+    "channel changes from stable-4.21; upgradeFrom must cover this package with "
+    "channel stable-4.21 and version 4.21.18-rhodf so that Subscriptions still "
+    "on stable-4.21 stay resolvable"
 )
 
 
@@ -864,4 +864,109 @@ def test_fleet_pin_with_only_upgrade_from_added_stays_unchanged(
     assert _check_pin(tmp_path, "odf-operator", base, target) == (
         "PASS",
         "unchanged fleet pin; target bundle present",
+    )
+
+
+ODF_422_DESCRIPTOR: dict[str, Any] = {
+    "name": "odf",
+    "operators": [
+        {
+            "name": "odf-operator",
+            "version": "4.22.9-rhodf",
+            "channel": "stable-4.22",
+            "init_version": "4.22.0-rhodf",
+            "upgradeFrom": {
+                "channel": "stable-4.21",
+                "version": "4.21.18-rhodf",
+                "packages": ["odf-operator", "odf-dependencies"],
+            },
+            "csvMirror": True,
+            "csvNames": ["odf-operator", "odf-dependencies", "ocs-tls-profiles"],
+        }
+    ],
+}
+
+
+def test_upgrade_from_packages_limit_the_previous_pins() -> None:
+    """Only the listed packages carry the previous channel and version."""
+    pins = _pins(ODF_422_DESCRIPTOR)
+    assert pins["odf-operator"].upgrade_from == ("stable-4.21", "4.21.18-rhodf")
+    assert pins["odf-dependencies"].upgrade_from == ("stable-4.21", "4.21.18-rhodf")
+    assert pins["ocs-tls-profiles"].upgrade_from is None
+
+
+def test_upgrade_from_packages_must_be_mirrored() -> None:
+    """upgradeFrom.packages cannot name a package the operator does not mirror."""
+    operator = ODF_422_DESCRIPTOR["operators"][0]
+    descriptor = {
+        "operators": [
+            {
+                **operator,
+                "upgradeFrom": {**operator["upgradeFrom"], "packages": ["unknown"]},
+            }
+        ]
+    }
+    with pytest.raises(ValueError, match=r"\['unknown'\] are not mirrored"):
+        _pins(descriptor)
+
+
+@pytest.mark.parametrize("template", [CORE_IMAGESET, PLUGIN_IMAGESET])
+def test_imageset_keeps_the_previous_channel_only_for_listed_packages(
+    template: str,
+) -> None:
+    """A package new in the target channel gets only the target channel."""
+    templates = _templates(FileSystemLoader(REPO / "templates"))
+    catalogs = yaml.safe_load(
+        (REPO / "defaults/catalogs.yaml").read_text(encoding="utf-8")
+    )
+    if template == CORE_IMAGESET:
+        rendered = templates.get_template(CORE_IMAGESET).render(
+            **catalogs,
+            catalog_operators={
+                "odf": {
+                    "operators": ODF_422_DESCRIPTOR["operators"],
+                    "catalog": "redhat",
+                }
+            },
+            openshift_versions=[],
+            fresh=False,
+        )
+    else:
+        rendered = templates.get_template(PLUGIN_IMAGESET).render(
+            plugin=ODF_422_DESCRIPTOR,
+            catalog_image="registry.example.test/index",
+            catalog_version="v4.22",
+            catalog_mirror="index-odf",
+            fresh=False,
+        )
+    (selection,) = yaml.safe_load(rendered)["mirror"]["operators"]
+    channels = {
+        package["name"]: [channel["name"] for channel in package["channels"]]
+        for package in selection["packages"]
+    }
+    assert channels == {
+        "odf-operator": ["stable-4.22", "stable-4.21"],
+        "odf-dependencies": ["stable-4.22", "stable-4.21"],
+        "ocs-tls-profiles": ["stable-4.22"],
+    }
+
+
+def test_new_package_cannot_be_covered_by_upgrade_from(tmp_path: Path) -> None:
+    """A package without a baseline pin must stay out of upgradeFrom.packages."""
+    _write_channels(tmp_path, "ocs-tls-profiles", {"stable-4.22": ["4.22.9-rhodf"]})
+    covered = Pin(
+        "stable-4.22",
+        "4.22.9-rhodf",
+        "ocs-tls-profiles",
+        upgrade_from=("stable-4.21", "4.21.18-rhodf"),
+        requires_upgrade_from=True,
+    )
+    assert _check_pin(tmp_path, "ocs-tls-profiles", None, covered) == (
+        "FAIL",
+        "ocs-tls-profiles has no baseline pin; leave it out of upgradeFrom.packages",
+    )
+    uncovered = _pins(ODF_422_DESCRIPTOR)["ocs-tls-profiles"]
+    assert _check_pin(tmp_path, "ocs-tls-profiles", None, uncovered) == (
+        "PASS",
+        "new pin; target CSV present",
     )

@@ -1461,7 +1461,7 @@ operators:
 | `version` | Operator version | Yes |
 | `channel` | Update channel for the operator | Yes |
 | `init_version` | Lower bound of the operator versions mirrored for `fresh: false` sync/upgrade (default: `version`); it is not the installed version | No |
-| `upgradeFrom` | Previous `channel` and `version` (both required). On `fresh: false` sync/upgrade, every mirrored package of the operator also keeps this channel, pinned to this single version. See [Channel changes for multi-package operators](#channel-changes-for-multi-package-operators) | No |
+| `upgradeFrom` | Previous `channel` and `version` (both required), and optionally the `packages` that existed on that channel (default: every mirrored package of the operator). On `fresh: false` sync/upgrade, those packages also keep this channel, pinned to this single version. See [Channel changes for multi-package operators](#channel-changes-for-multi-package-operators) | No |
 | `namespace` | Target namespace for installation. OperatorGroup is auto-created if not `openshift-operators` | No |
 | `source` | Catalog source name (from oc-mirror). Must match a source created by oc-mirror | No |
 | `global` | Set to `true` to configure operator to watch the entire cluster | No |
@@ -1490,13 +1490,29 @@ operators:
     upgradeFrom:
       channel: stable-4.21
       version: 4.21.18-rhodf
+      packages:
+        - odf-operator
+        - odf-dependencies
+        # ...every package that the previous release mirrored
+    csvMirror: true
+    csvNames:
+      - odf-operator
+      - odf-dependencies
+      - ocs-tls-profiles  # new in 4.22, so not in upgradeFrom.packages
+      # ...
 ```
 
-The previous channel holds only `upgradeFrom.version`, so an upgrade must start
-from that version. Fresh mirrors ignore `upgradeFrom`. The PR operator catalog
-check fails when such a channel change lacks the matching `upgradeFrom`, or when
-the filtered catalog does not serve `upgradeFrom.version` in
-`upgradeFrom.channel`.
+When the target release adds packages, list in `upgradeFrom.packages` only the
+packages that existed on the previous channel; without it, every mirrored
+package gets the previous channel. The previous channel holds only
+`upgradeFrom.version`, so an upgrade must start from that version. Fresh
+mirrors ignore `upgradeFrom`. The PR operator catalog check fails when:
+
+- such a channel change leaves a package with a baseline pin uncovered, or
+  covers it with a channel or version other than the baseline pin;
+- `upgradeFrom` covers a package that has no baseline pin;
+- the filtered catalog does not serve `upgradeFrom.version` in
+  `upgradeFrom.channel` for a covered package.
 
 ### Control Binaries
 

@@ -53,7 +53,7 @@ mirror:
               minVersion: {{ operator.init_version | default(operator.version) }}
 {% endif %}
               maxVersion: {{ operator.version }}
-{% if not (fresh | default(true) | bool) and operator.upgradeFrom is defined and operator.upgradeFrom.channel != operator.channel %}
+{% if not (fresh | default(true) | bool) and operator.upgradeFrom is defined and operator.upgradeFrom.channel != operator.channel and operator_name in (operator.upgradeFrom.packages | default(operator_names)) %}
             - name: {{ operator.upgradeFrom.channel }}
               minVersion: {{ operator.upgradeFrom.version }}
               maxVersion: {{ operator.upgradeFrom.version }}

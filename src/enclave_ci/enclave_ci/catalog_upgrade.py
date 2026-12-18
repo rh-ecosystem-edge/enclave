@@ -18,10 +18,12 @@
 4. Report results per package. Fail on a missing target, a missing route, or a
    catalog collection or inspection error. If no route is found and a relevant
    range could not be evaluated, report an inconclusive warning.
-5. For a pin with `upgradeFrom`, require that version in the `upgradeFrom`
-   channel of the filtered catalog. When a `csvMirror` pin changes channel,
-   require `upgradeFrom` to name the baseline channel and version, so that
-   Subscriptions still on the baseline channel stay resolvable.
+5. For a pin covered by `upgradeFrom` (all of the operator's packages, or
+   those in `upgradeFrom.packages`), require a baseline pin and that version in
+   the `upgradeFrom` channel of the filtered catalog. When a `csvMirror` pin
+   changes channel, require `upgradeFrom` to cover it with the baseline channel
+   and version, so that Subscriptions still on the baseline channel stay
+   resolvable.
 """
 
 import json
@@ -95,8 +97,14 @@ def _pins(descriptor: Document) -> dict[str, Pin]:
         csv_mirror = bool(operator.get("csvMirror", False))
         if csv_mirror:
             packages.update({name: name for name in names if name != package})
-        previous = operator.get("upgradeFrom")
+        previous = operator.get("upgradeFrom") or {}
         upgrade_from = (previous["channel"], previous["version"]) if previous else None
+        previous_packages = set(previous.get("packages") or packages)
+        if unknown := previous_packages - packages.keys():
+            raise ValueError(
+                f"upgradeFrom packages {sorted(unknown)} are not mirrored for "
+                f"operator {package}"
+            )
         for name, csv_name in packages.items():
             if name in pins:
                 raise ValueError(f"Multiple pins for package {name}")
@@ -105,7 +113,7 @@ def _pins(descriptor: Document) -> dict[str, Pin]:
                 operator["version"],
                 csv_name,
                 requires_configured_csv=installs_on_hub,
-                upgrade_from=upgrade_from,
+                upgrade_from=upgrade_from if name in previous_packages else None,
                 requires_upgrade_from=csv_mirror,
             )
     return pins
@@ -335,15 +343,17 @@ def _upgrade_from_finding(
         and target.upgrade_from != (base.channel, base.version)
     ):
         return (
-            f"channel changes from {base.channel}; set upgradeFrom to channel "
-            f"{base.channel} and version {base.version} so that Subscriptions "
-            f"still on {base.channel} stay resolvable"
+            f"channel changes from {base.channel}; upgradeFrom must cover this "
+            f"package with channel {base.channel} and version {base.version} so "
+            f"that Subscriptions still on {base.channel} stay resolvable"
         )
     if target.upgrade_from is None:
         return None
     channel, version = target.upgrade_from
     if channel == target.channel:
         return f"upgradeFrom channel {channel} matches the target channel"
+    if base is None:
+        return f"{package} has no baseline pin; leave it out of upgradeFrom.packages"
     previous = PackageGraph.load(catalog, package, channel)
     if not any(previous.versions.get(csv) == version for csv in previous.entries):
         return f"upgradeFrom version {version} is missing from channel {channel}"
