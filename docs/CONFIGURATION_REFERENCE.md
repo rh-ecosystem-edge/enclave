@@ -1461,6 +1461,7 @@ operators:
 | `version` | Operator version | Yes |
 | `channel` | Update channel for the operator | Yes |
 | `init_version` | Lower bound of the operator versions mirrored for `fresh: false` sync/upgrade (default: `version`); it is not the installed version | No |
+| `upgradeFrom` | Previous `channel` and `version` (both required). On `fresh: false` sync/upgrade, every mirrored package of the operator also keeps this channel, pinned to this single version. See [Channel changes for multi-package operators](#channel-changes-for-multi-package-operators) | No |
 | `namespace` | Target namespace for installation. OperatorGroup is auto-created if not `openshift-operators` | No |
 | `source` | Catalog source name (from oc-mirror). Must match a source created by oc-mirror | No |
 | `global` | Set to `true` to configure operator to watch the entire cluster | No |
@@ -1468,6 +1469,34 @@ operators:
 | `csvMirror` | Set to `true` to mirror packages listed in `csvNames` | No |
 
 Core operators are defined in `defaults/operators.yaml`. Plugin operators are defined in each plugin's `plugin.yaml` under the `operators` field. See `schemas/plugin.yaml` for the full operator schema.
+
+##### Channel changes for multi-package operators
+
+Some operators, such as `odf-operator`, install dependency packages through
+Subscriptions that OLM or the operator itself creates. Those Subscriptions stay
+on the previous channel until the upgraded operator moves them. OLM resolves all
+Subscriptions in a namespace together, so the filtered catalog must keep serving
+the previous channel during the upgrade; otherwise no InstallPlan is produced.
+
+When the `channel` of an operator with `csvMirror: true` changes, set
+`upgradeFrom` to the `channel` and `version` pinned by the previous release:
+
+```yaml
+operators:
+  - name: odf-operator
+    version: 4.22.9-rhodf
+    channel: stable-4.22
+    init_version: 4.22.0-rhodf
+    upgradeFrom:
+      channel: stable-4.21
+      version: 4.21.18-rhodf
+```
+
+The previous channel holds only `upgradeFrom.version`, so an upgrade must start
+from that version. Fresh mirrors ignore `upgradeFrom`. The PR operator catalog
+check fails when such a channel change lacks the matching `upgradeFrom`, or when
+the filtered catalog does not serve `upgradeFrom.version` in
+`upgradeFrom.channel`.
 
 ### Control Binaries
 

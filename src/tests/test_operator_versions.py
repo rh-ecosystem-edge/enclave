@@ -9,7 +9,9 @@ from enclave.reconcile.operator_versions import (
     _approve_upgrade_path,
     _update_subscription_channel,
     approve_install_plans,
+    csv_version_map,
     reconcile,
+    target_csv_names,
 )
 from tests.fixtures import Fixtures, OcResultFactory
 
@@ -255,6 +257,45 @@ def test_upgrade_path_approves_intermediate_hop_then_target(
         if call.args[0][1] == "patch"
     ]
     assert patched == ["ip-hop", "ip-target"]
+
+
+@pytest.mark.parametrize("operator_approves", [True, False])
+def test_upgrade_path_approves_operator_plan_then_its_dependencies(
+    mocker: MockerFixture, oc_result: OcResultFactory, operator_approves: bool
+) -> None:
+    """Approve a plan for the primary CSV alone, then one for its dependencies."""
+    csv_map = csv_version_map("4.22.9-rhodf", ["odf-operator", "odf-dependencies"])
+    primary = _plan("ip-odf", "RequiresApproval", ["odf-operator.v4.22.9-rhodf"])
+    primary_installing = _plan(
+        "ip-odf", "Installing", ["odf-operator.v4.22.9-rhodf"], approved=True
+    )
+    dependencies = _plan(
+        "ip-deps",
+        "Installing" if operator_approves else "RequiresApproval",
+        ["odf-dependencies.v4.22.9-rhodf"],
+        approved=operator_approves,
+    )
+    responses = [
+        oc_result(stdout=_plans(primary)),
+        oc_result(stdout="patched"),
+        oc_result(stdout=_plans(primary_installing, dependencies)),
+    ]
+    if not operator_approves:
+        responses.append(oc_result(stdout="patched"))
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command", side_effect=responses
+    )
+    mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+    mocker.patch("enclave.reconcile.operator_versions.time.monotonic", return_value=0.0)
+
+    _approve_upgrade_path("openshift-storage", csv_map, target_csv_names(csv_map))
+
+    patched = [
+        call.args[0][3]
+        for call in mock_run.call_args_list
+        if call.args[0][1] == "patch"
+    ]
+    assert patched == (["ip-odf"] if operator_approves else ["ip-odf", "ip-deps"])
 
 
 def test_upgrade_path_returns_when_target_plan_already_approved(

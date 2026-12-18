@@ -25,6 +25,9 @@ operators:
     version: 4.21.18-rhodf
     channel: stable-4.21
     init_version: 4.21.0-rhodf
+    upgradeFrom:
+      channel: stable-4.20
+      version: 4.20.7-rhodf
     namespace: openshift-storage
     csvMirror: true
     csvNames:

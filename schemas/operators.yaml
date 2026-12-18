@@ -19,6 +19,23 @@ definitions:
       init_version:
         type: string
         description: Initial operator version.
+      upgradeFrom:
+        type: object
+        additionalProperties: false
+        description: >-
+          Previous channel and version kept in the filtered catalog for
+          fresh=false mirrors, so Subscriptions still on the previous channel
+          resolve during a channel change.
+        properties:
+          channel:
+            type: string
+            description: Previous update channel.
+          version:
+            type: string
+            description: Version mirrored in the previous channel.
+        required:
+          - channel
+          - version
       namespace:
         type: string
         description: Target namespace where the operator will be installed.
