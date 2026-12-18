@@ -3,7 +3,7 @@
 # AAP instance. deploy.yaml handles post-install AAP token creation
 # and operator patching.
 #
-# Section order mirrors the upstream chart values.yaml to keep diffs reviewable.
+# Section order follows the chart values.yaml layout to keep diffs reviewable.
 
 global:
   osacDeploymentId: {{ osacDeploymentId | to_json }}
@@ -38,7 +38,7 @@ cliImage: "{{ osac_images.cli }}"
 
 {% if not (disconnected | default(true) | bool) %}
 # Connected CI probes heartbeat-topic authorization with the chart-managed
-# reader identity, matching the upstream metering reader configuration.
+# reader identity.
 metering:
   readers:
     - name: enclave-smoke-reader
@@ -255,9 +255,7 @@ bmf:
   # bmaas is enabled only to satisfy the chart's caas -> (vmaas|bmaas) schema
   # requirement, but no bare-metal inventory backend (BCM, Metal3, or NetBox) is
   # configured. Scale BMF to zero replicas so it registers its API without
-  # crash-looping against absent Metal3/BCM/NetBox infrastructure. Mirrors
-  # upstream osac-installer caas-ci, which pairs caas with bmaas at
-  # replicaCount 0.
+  # crash-looping against absent Metal3/BCM/NetBox infrastructure.
   replicaCount: 0
 {% endif %}
   env:

@@ -8,9 +8,9 @@
 # waits for the resulting SCRAM secret, so the cluster (and its entity/user
 # operator) must exist and be Ready before the chart is deployed.
 #
-# This mirrors upstream osac-installer's osac-infra chart (kafka.yaml,
-# kafka-certificate.yaml) but is driven directly with Ansible instead of a Helm
-# post-install hook, since enclave does not deploy osac-infra.
+# Enclave drives this directly with Ansible rather than a Helm
+# post-install hook so the cluster and its certificate exist before the
+# chart is deployed.
 
 # =====================================================================
 # 1. Create osac-kafka namespace with ca-bundle label

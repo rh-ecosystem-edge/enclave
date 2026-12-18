@@ -27,7 +27,7 @@
 #   - A backend without 'bmaas' is rejected: BMF would not be deployed and the
 #     backend config would be silently ignored.
 #   - 'bmaas' without a backend IS allowed: BMF is scaled to zero replicas
-#     (mirrors upstream caas-ci). Use this to satisfy the chart's
+#     Use this to satisfy the chart's
 #     caas -> (vmaas|bmaas) requirement without real Metal3/BCM/NetBox
 #     infrastructure.
 #   - 'bmaas' with a backend deploys a functional BMF against that backend.
@@ -58,9 +58,8 @@
 #   cli: "quay.io/openshift/origin-cli:4.20.0"
 
 # --- Networking (global.networking) ---
-# Maps to Helm global.networking (osac-installer $defs/globalNetworking).
-# Fixed at installation. See docs/OSAC_DEPLOYMENT.md and:
-# https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md
+# Maps to Helm global.networking.
+# Fixed at installation. See docs/OSAC_DEPLOYMENT.md.
 #
 # Default (no fabric), also the plugin defaults: provider networking off;
 # fabricManager only names the manager. k8sManager defaults to cudn_evpn with
@@ -127,6 +126,11 @@
 # --- Metal3 Inventory Backend ---
 # Enable Metal3 (BareMetalHost) integration for bare metal fulfillment.
 # Uses locally-managed BareMetalHost CRs via the metal3.io API.
+# Enclave enables Metal3 watchAllNamespaces on the cluster's Provisioning
+# resource when this is set (creates it with provisioningNetwork: Disabled if
+# missing; never modifies other Provisioning settings). See
+# docs/OSAC_DEPLOYMENT.md for BMC reachability and provisioning-network
+# prerequisites.
 # NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
 # Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
 # osacMetal3Enabled: true

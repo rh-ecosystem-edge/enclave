@@ -220,10 +220,31 @@
       | selectattr('status', 'equalto', 'True')
       | list | length > 0
 
+# 11. Metal3 Provisioning resource watches all namespaces (when osacMetal3Enabled)
+- name: Check Provisioning watchAllNamespaces (Metal3 inventory backend)
+  kubernetes.core.k8s_info:
+    api_version: metal3.io/v1alpha1
+    kind: Provisioning
+    name: provisioning-configuration
+  register: __r_provisioning_metal3
+  when: osacMetal3Enabled | default(false) | bool
+
+- name: Assert Provisioning watchAllNamespaces is enabled (Metal3 inventory backend)
+  ansible.builtin.assert:
+    that:
+      - __r_provisioning_metal3.resources | default([]) | length > 0
+      - __r_provisioning_metal3.resources[0].spec.watchAllNamespaces | default(false) | bool
+    fail_msg: >-
+      Provisioning resource provisioning-configuration does not have
+      spec.watchAllNamespaces=true. The bare-metal fulfillment backend cannot
+      manage BareMetalHosts outside openshift-machine-api until this is enabled.
+  when: osacMetal3Enabled | default(false) | bool
+
 - name: Log OSAC validation success
   ansible.builtin.debug:
     msg: >-
       OSAC post-validate passed: all fulfillment deployments running,
       OSAC operator running, AAP bootstrap job completed, OpenBao running{{
       ', PostgreSQL running' if not osacBYODatabase | bool else '' }},
-      OSAC UI and metering healthy.
+      OSAC UI and metering healthy{{
+      ', metal3 watchAllNamespaces enabled' if osacMetal3Enabled | default(false) | bool else '' }}.

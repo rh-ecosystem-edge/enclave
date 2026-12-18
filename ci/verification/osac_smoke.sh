@@ -21,8 +21,7 @@
 # Must run on the Landing Zone, where oc is on PATH and KUBECONFIG points at the
 # managed cluster. No external network access is required: the CLI comes from the
 # already-deployed image. It does require a fulfillment-service image that bakes
-# in the osac CLI (see the upstream "bake the osac CLI into the fulfillment-service
-# image" change); older images that predate it will fail the extraction step.
+# in the osac CLI; images that predate this will fail the extraction step.
 #
 # Every command is traced (set -x) so the exact steps appear in the log;
 # credentials (client secrets, Kafka passwords) are excluded from the trace.
@@ -202,7 +201,7 @@ check_ui_and_metering() {
     return 0
 }
 
-# Verify AAP is accessible per the osac-installer "Accessing AAP" docs: resolve
+# Verify AAP is accessible: resolve
 # its route, read the admin password, and make an authenticated request as admin.
 # Tracing is disabled from route resolution on so neither the password nor the
 # route host reaches an xtrace, and messages stay generic for the same reason.

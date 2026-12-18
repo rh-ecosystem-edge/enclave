@@ -132,12 +132,12 @@ make deploy-plugin PLUGIN=osac
 
 The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
 
-1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists
+1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists, and (when `osacMetal3Enabled`) that the Metal3 CRDs are registered
 2. **mirror** — mirrors images (disconnected environments only)
-3. **post-operators** — creates the OSAC Keycloak realm, the `osac-ui-backend` client and credentials, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
+3. **post-operators** — creates the OSAC Keycloak realm, the `osac-ui-backend` client and credentials, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), the `osac-kafka` Kafka cluster (waits for it to be Ready), and (when `osacMetal3Enabled`) enables `watchAllNamespaces` on the `Provisioning` resource
 4. **helm deploy** — installs the OSAC Helm chart
 5. **deploy** — waits for AAP, creates access token, patches the OSAC operator
-6. **post-validate** — verifies the OSAC UI, metering, and core components are healthy
+6. **post-validate** — verifies the OSAC UI, metering, and core components are healthy, and (when `osacMetal3Enabled`) that the `Provisioning` resource has `watchAllNamespaces` enabled
 
 > **Note:** AAP takes 30+ minutes to become fully available. The deploy step waits up to 45 minutes for the AAP gateway.
 
@@ -229,8 +229,8 @@ runs the following checks in order:
    `osac-ui-backend` client exchanging its credentials for a token with the
    `osac-api` audience; on the metering Deployment being available and its
    KafkaUser being Ready; on the AAP gateway being reachable as admin (per the
-   osac-installer "Accessing AAP" flow: resolve the route, read the admin
-   password, and make an authenticated request); on the AAP controller API
+   AAP access flow: resolve the route, read the admin password, and make
+   an authenticated request); on the AAP controller API
    answering JSON at `/api/controller/v2/ping/`; on every OSAC operator's
    `OSAC_AAP_URL` matching that controller base (`<route>/api/controller`); and
    on an `osac-controller` token having the `osac` realm issuer and the
@@ -345,7 +345,7 @@ service-mapped controllers below are derived by the chart from
   backend (`osacBcmEnabled`, `osacMetal3Enabled`, or `osacNetboxEnabled`) is
   configured, BMF is scaled to zero replicas — the service is registered for the
   caas pairing but does not run against absent bare-metal infrastructure
-  (mirrors upstream caas-ci). Configure a backend to run a functional BMF.
+  Configure a backend to run a functional BMF.
 
 ### Bare-metal inventory backends
 
@@ -353,6 +353,55 @@ At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
 (`osacNetboxEnabled`) may be enabled. Enabling any backend also requires
 `bmaas` in `osacProfilesList`. Commented examples live in
 `config/plugins/osac.example.yaml`.
+
+#### Metal3 (`osacMetal3*`)
+
+Metal3 uses locally-managed BareMetalHost CRs via the metal3.io API. Enclave
+enables the bare-metal operators on the management cluster through the
+`baremetal` cluster capability (enabled by default unless it was disabled at
+install time; check with
+`oc get clusterversion version -o jsonpath='{.status.capabilities.enabledCapabilities}'`).
+
+When `osacMetal3Enabled` is true, Enclave ensures the cluster's `Provisioning`
+resource (`provisioning-configuration`, `metal3.io/v1alpha1`) has
+`spec.watchAllNamespaces: true`, so the bare-metal operator watches
+BareMetalHosts in `osacMetal3Namespace` instead of only `openshift-machine-api`:
+
+- If the resource does not exist, Enclave creates it with
+  `provisioningNetwork: Disabled` (provisioning over the BMC virtual media; no
+  separate provisioning network).
+- If it already exists, Enclave merge-patches only `spec.watchAllNamespaces`;
+  the provisioning-network settings (`provisioningNetwork`,
+  `provisioningInterface`, `provisioningIPCIDR`, TLS) are never modified —
+  including any provisioning network the management cluster itself uses. A
+  failed API read aborts the deploy before any write is attempted.
+- If the Metal3 CRDs are missing (capability disabled), the pre-validate step
+  fails fast with an actionable message.
+
+Prerequisites for the hosts and BMCs:
+
+- Enroll the bare-metal hosts as `BareMetalHost` CRs in `osacMetal3Namespace`
+  with their BMC credential Secrets colocated in the same namespace. Hosts must
+  reach the `available` state and carry the labels OSAC matches on (for
+  example `osac.openshift.io/host-type`, required).
+- The management cluster (its Ironic/bare-metal operator) must be able to reach
+  the BMC management addresses over the configured BMC protocol (Redfish over
+  HTTPS is recommended; IPMI is supported). Enforce this with network policy /
+  firewall rules source-restricted to the management cluster, not by opening BMC
+  access globally.
+- Each BMC must be able to reach the Ironic HTTP virtual-media endpoint on
+  TCP 6180, or virtual-media boot fails (iDRAC reports a misleading
+  "bad path/credential" error, e.g. RAC0720). See
+  [OSAC-6796](https://redhat.atlassian.net/browse/OSAC-6796) for the firewall
+  requirement and preflight work.
+- Provisioning network: with `provisioningNetwork: Disabled`, no dedicated
+  provisioning network is required and all provisioning happens over the BMC's
+  virtual media. If the `Provisioning` resource is set to `Managed` (for
+  example on a bare-metal management cluster with a dedicated provisioning
+  VLAN), the interface, CIDR and addressing on that network must be configured
+  there by the administrator — Enclave never sets them — and the BMCs must have
+  a route from the provisioning network. Configure the resource to your
+  topology before or after deploying; Enclave leaves those fields intact.
 
 #### NetBox (`osacNetbox*`)
 
@@ -371,7 +420,7 @@ Provide NetBox API token material with one of these paths:
    `osacNetboxTokenSecretKey` (chart defaults: `osac-netbox-token` / `token`).
 2. **`osacNetboxTokenValue` passthrough** — set a plaintext token; Enclave maps
    it to `bmf.netbox.tokenValue` and the BMF chart creates the Secret when it
-   is missing (same create-on-missing contract as osac-installer). Prefer
+   is missing. Prefer
    placeholders in committed examples; never store real tokens in git.
 
 If the named token Secret is missing and `osacNetboxTokenValue` is empty, Helm
@@ -380,9 +429,7 @@ render fails.
 ## Networking (`osacNetworking` → `global.networking`)
 
 Configure networking only under nested `osacNetworking`. Enclave maps it to
-Helm `global.networking`, mirroring osac-installer
-[`$defs/globalNetworking`](https://github.com/osac-project/osac/blob/main/osac-installer/charts/osac/values.schema.json)
-([network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md)).
+Helm `global.networking`.
 
 Values are fixed at installation (network manager contract); changing them
 requires a fresh OSAC install with a new Fulfillment database. Fulfillment
@@ -399,7 +446,7 @@ osacNetworking:
 
 Provider networking is off, so networking resources become READY without
 provider work. The chart still requires a `fabricManager` name; `netris` only
-names it, as in upstream installer CI. `k8sManager` defaults to `cudn_evpn`
+names the manager. `k8sManager` defaults to `cudn_evpn`
 when `vmaas` is in `osacProfilesList` (the chart requires one with VMaaS),
 otherwise `""`.
 
@@ -426,18 +473,15 @@ chart-managed instance-group Secrets (`network-fulfillment-ig`,
 `cluster-fulfillment-ig`) in the `osac` namespace; networking jobs read only
 `network-fulfillment-ig`, so an externally managed `netris-credentials`
 Secret is not supported. See
-[AAP Configuration](https://github.com/osac-project/osac/blob/main/osac-installer/docs/aap-configuration.md).
+the chart documentation for the full instance-group configuration.
 `config/plugins/osac.yaml` then holds the password in plain text: restrict it
 with `chmod 600 config/plugins/osac.yaml`.
 
 Optional `networkClass` values (`defaults`, `eastWestCapabilities`,
-`addressPlan`) pass through to `global.networking.networkClass`; see
-[network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md).
+`addressPlan`) pass through to `global.networking.networkClass`.
 
 Other Netris settings (SSH keys, AWS keys, hosted-cluster domains) are not
-part of `osacNetworking`, and Enclave does not set them; see
-[network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md)
-for the chart keys.
+part of `osacNetworking`, and Enclave does not set them; see the chart values reference for the available keys.
 
 ## Post-Install Steps
 
