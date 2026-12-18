@@ -445,9 +445,10 @@ def reconcile(
 
     Normalises the version string ('+' → '-') to match the format OLM uses
     in CSV names. When a channel is provided, updates the Subscription before
-    approving InstallPlans. Unless every target CSV already exists in the
-    namespace, approves InstallPlans along the upgrade path until the target
-    CSVs are approved. Deciding on the CSVs rather than the Subscription status
+    approving InstallPlans. While target CSVs are missing from the namespace,
+    approves InstallPlans along the upgrade path until the missing CSVs are
+    approved; OLM may have deleted the InstallPlans of CSVs that already exist.
+    Deciding on the CSVs rather than the Subscription status
     lets a rerun resume from any stage: OLM reports the target as currentCSV
     before its InstallPlan is approved, and dependency InstallPlans can still be
     pending after the primary CSV is installed. For each CSV, waits up to 30
@@ -462,8 +463,10 @@ def reconcile(
             raise ValueError("A Subscription name is required when a channel is set")
         _update_subscription_channel(dry_run, namespace, name, channel)
         target_csvs = target_csv_names(op_version_map)
-        if not dry_run and not target_csvs <= _present_csvs(namespace):
-            upgrade_path_targets = target_csvs
+        if not dry_run:
+            missing_csvs = target_csvs - _present_csvs(namespace)
+            if missing_csvs:
+                upgrade_path_targets = missing_csvs
     if upgrade_path_targets is None:
         approve_install_plans(dry_run, namespace, op_version_map)
     else:

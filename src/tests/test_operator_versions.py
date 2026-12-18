@@ -724,20 +724,25 @@ ODF_TARGETS = {f"{name}.v4.22.9-rhodf" for name in ODF_CSV_NAMES}
 
 
 @pytest.mark.parametrize(
-    "present",
+    ("present", "missing"),
     [
         pytest.param(
             ["odf-operator.v4.21.18-rhodf", "odf-dependencies.v4.21.18-rhodf"],
+            ODF_TARGETS,
             id="first-plan-pending",
         ),
         pytest.param(
             ["odf-operator.v4.22.9-rhodf", "odf-dependencies.v4.21.18-rhodf"],
+            ODF_TARGETS - {"odf-operator.v4.22.9-rhodf"},
             id="dependency-plan-pending",
         ),
     ],
 )
 def test_reconcile_resume_follows_upgrade_path_until_all_target_csvs_exist(
-    mocker: MockerFixture, oc_result: OcResultFactory, present: list[str]
+    mocker: MockerFixture,
+    oc_result: OcResultFactory,
+    present: list[str],
+    missing: set[str],
 ) -> None:
     """Resume the upgrade path when OLM already reports the target as currentCSV."""
     subscription = {
@@ -771,8 +776,48 @@ def test_reconcile_resume_follows_upgrade_path_until_all_target_csvs_exist(
         subscription_name="odf-operator",
     )
 
-    mock_path.assert_called_once_with("openshift-storage", ODF_MAP, ODF_TARGETS)
+    mock_path.assert_called_once_with("openshift-storage", ODF_MAP, missing)
     mock_approve.assert_not_called()
+
+
+def test_reconcile_resume_does_not_need_installplans_of_existing_csvs(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """Finish when the parent's InstallPlan is gone and the rest are approved."""
+    subscription = {
+        "spec": {"channel": "stable-4.22"},
+        "status": {"currentCSV": "odf-operator.v4.22.9-rhodf"},
+    }
+    dependencies = _plan(
+        "ip-deps",
+        "Installing",
+        ["odf-dependencies.v4.22.9-rhodf", "ocs-tls-profiles.v4.22.9-rhodf"],
+        approved=True,
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=json.dumps(subscription)),
+            oc_result(stdout=_csvs("odf-operator.v4.22.9-rhodf")),
+            oc_result(stdout=_plans(dependencies)),
+        ],
+    )
+    mock_sleep = mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+    mock_wait = mocker.patch(
+        "enclave.reconcile.operator_versions.wait_for_resource_status"
+    )
+
+    reconcile(
+        "4.22.9-rhodf",
+        "openshift-storage",
+        ODF_CSV_NAMES,
+        dry_run=False,
+        channel="stable-4.22",
+        subscription_name="odf-operator",
+    )
+
+    mock_sleep.assert_not_called()
+    assert {call.args[1] for call in mock_wait.call_args_list} == ODF_TARGETS
 
 
 def test_reconcile_present_csv_query_failure_raises(
