@@ -63,7 +63,7 @@ on e2e jobs; lighter jobs use `basic`/`infra`.
 | --- | --- |
 | `basic` | System info and process list of the runner. |
 | `infra` | Runner performance/logs, libvirt VMs/networks/storage, host network, BMC. |
-| `deployment` | Landing Zone: system info, DNS, cloud-init, deployment + pipeline logs, services, mirror registry, redacted enclave config files, redacted rendered plugin Helm values. |
+| `deployment` | Landing Zone: system info, DNS, cloud-init, RHSM subscription state, deployment + pipeline logs, services, mirror registry, redacted enclave config files, redacted rendered plugin Helm values. |
 | `full` | Cluster diagnostics via the kubeconfig (see the map below). Runs on failure. |
 
 ## 4. Artifact map
@@ -78,6 +78,7 @@ artifacts/
 │   ├── .openshift_install.log            OpenShift/agent installer log
 │   ├── openshift_install_agent.log
 │   ├── serial-console.log / qemu-domain.log   (SSH-less fallback only)
+│   ├── rhsm.txt                 Subscription state: registration status, enabled repo IDs (rhsm.log and identity are intentionally not collected)
 │   ├── config/                 Redacted enclave config: every *.yaml/*.yml under config/ (recurses into config/plugins/), examples excluded
 │   ├── helm-values/            Redacted rendered plugin Helm values (helm-values-<plugin>-<release>.yaml)
 │   └── pipeline-logs/          oc-mirror progress, helm logs, mirroring_errors_*
@@ -139,6 +140,7 @@ URLs are stripped — but treat them as best-effort: do not add raw secret dumps
 | Operator/ClusterOperator degraded | `cluster/cluster-status.txt` (degraded CO list), then the operator pod logs under `cluster/` |
 | PVC unbound / storage | `cluster/events.txt` (ProvisioningFailed), `cluster/plugin-diagnostics/openshift-storage.txt` (events with node names redacted, StorageCluster/CephCluster state/phase/message/conditions, CSI CRs (ClientProfile phase/message), NooBaa phase/conditions, backingstores, PVCs, ceph-csi-config keys/sizes, ctrlplugin configmap volumes/mounts, rook/ceph-csi/ocs-operator/csi-rbdplugin/noobaa-operator logs, secret names), `cluster/quay-diagnostics-*/overview.txt` (PVCs), `libvirt/` storage |
 | Mirroring / disconnected image pull | `landing-zone/pipeline-logs/` (`oc-mirror*`, `mirroring_errors_*`) |
+| Landing Zone dnf fails with `Unable to read consumer identity` / `no enabled repositories` (`install-enclave`, step 4) | `landing-zone/rhsm.txt` (registration status, enabled repos), `landing-zone/cloud-init.txt` (`cc_rh_subscription.py` warnings). For the remote error detail, SSH to the LZ and check `/var/log/rhsm/rhsm.log` manually — it is not collected because it may contain account-sensitive data (org, activation keys, certificate material) |
 | Install never reaches a cluster (no `cluster/` dir) | `landing-zone/.openshift_install.log`, `landing-zone/pipeline-logs/`, `landing-zone/serial-console.log` |
 | SNO agent never discovered (`not discovered, even after a reboot`) | `managed_sno/failure/vm/screenshot.ppm` (where the boot stopped), `managed_sno/failure/sno-host/agent.log` and `journal.log`, `failure/hub/logs/assisted-image-service.log`, `failure/lz/ironic.log` (virtual media insert / power on) |
 | SNO deploy fails with `hub not ready for the SNO install` | the `mcp-busy=… registry=… assisted-service=…` line in `managed_sno/logs/deploy_sno_*.log` shows which part was not ready (a pool still rolling out, the mirror registry not answering `/v2/`, assisted-service down), followed by `oc get mcp`, nodes, Quay pods and assisted-service |

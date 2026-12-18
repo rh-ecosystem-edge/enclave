@@ -666,6 +666,28 @@ collect_lz_cloud_init() {
     " > "${OUTPUT_DIR}/landing-zone/cloud-init.txt" 2>&1 || warn "Could not collect LZ cloud-init logs"
 }
 
+collect_lz_rhsm() {
+    local lz_ip="$1"
+
+    info "Collecting Landing Zone subscription/repository state..."
+    # Basic diagnostics only: registration status (RHEL only — CentOS Stream
+    # Landing Zones have no RHSM registration) and enabled repo IDs.
+    # rhsm.log and subscription-manager identity are deliberately NOT
+    # collected — they can contain account-sensitive data (org, activation
+    # keys, certificate material).
+    ssh_lz "$lz_ip" "
+        echo '=== subscription-manager status ==='
+        if grep -qx 'ID=\"rhel\"' /etc/os-release; then
+            sudo subscription-manager status 2>&1 || true
+        else
+            echo 'Not a RHEL Landing Zone — no RHSM registration expected'
+        fi
+        echo ''
+        echo '=== Enabled repositories ==='
+        sudo dnf repolist --enabled 2>&1 || true
+    " > "${OUTPUT_DIR}/landing-zone/rhsm.txt" 2>&1 || warn "Could not collect LZ RHSM state"
+}
+
 #####################################
 # CLUSTER COLLECTION FUNCTIONS
 #####################################
@@ -1617,6 +1639,7 @@ collect_deployment() {
     collect_lz_system_info "$lz_ip"
     collect_lz_dns_config "$lz_ip"
     collect_lz_cloud_init "$lz_ip"
+    collect_lz_rhsm "$lz_ip"
     collect_lz_deployment_logs "$lz_ip"
     collect_lz_pipeline_logs "$lz_ip"
     collect_lz_config_files "$lz_ip"

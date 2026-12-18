@@ -90,6 +90,57 @@ success "Enclave Lab copied to Landing Zone"
 # Step 4: Install additional dependencies
 info "Step 4: Installing additional dependencies on Landing Zone..."
 
+# Fail fast with a clear error if the Landing Zone has no usable package
+# repositories. On RHEL, dnf below fails opaquely ("no enabled repositories")
+# when cloud-init's rh_subscription registration failed during boot; CentOS
+# Stream Landing Zones have no RHSM registration, so only the repo check
+# applies to them.
+LZ_RHSM_ATTEMPTS="${LZ_RHSM_ATTEMPTS:-3}"
+LZ_RHSM_RETRY_WAIT="${LZ_RHSM_RETRY_WAIT:-20}"
+LZ_REPOS_OK=false
+lz_is_rhel=""
+lz_enabled_repos=""
+for attempt in $(seq 1 "$LZ_RHSM_ATTEMPTS"); do
+    lz_enabled_repos=$(ssh_exec "sudo dnf -q repolist" 2>/dev/null || true)
+    # Explicit tri-state so a failed SSH detection never passes as non-RHEL;
+    # keep the last confirmed value across attempts.
+    lz_os=$(ssh_exec "grep -qx 'ID=\"rhel\"' /etc/os-release && echo yes || echo no" 2>/dev/null || echo unknown)
+    if [ "$lz_os" != unknown ]; then
+        lz_is_rhel="$lz_os"
+    fi
+    if [ "$lz_is_rhel" = no ] && [ -n "$lz_enabled_repos" ]; then
+        LZ_REPOS_OK=true
+        break
+    fi
+    if [ "$lz_is_rhel" = yes ] && [ -n "$lz_enabled_repos" ] && \
+       ssh_exec "sudo subscription-manager status" &>/dev/null; then
+        LZ_REPOS_OK=true
+        break
+    fi
+    info "  Landing Zone repositories not ready (attempt ${attempt}/${LZ_RHSM_ATTEMPTS}), retrying in ${LZ_RHSM_RETRY_WAIT}s..."
+    sleep "$LZ_RHSM_RETRY_WAIT"
+done
+
+if [ "$LZ_REPOS_OK" != true ]; then
+    error "Landing Zone failed the package-repository readiness check"
+    if [ "$lz_is_rhel" = yes ] && [ -z "$lz_enabled_repos" ]; then
+        error "RHEL with no enabled repositories — cloud-init rh_subscription registration likely failed during boot"
+    elif [ "$lz_is_rhel" = yes ]; then
+        error "RHEL subscription-manager status is failing while repositories are enabled"
+    elif [ "$lz_is_rhel" = no ]; then
+        error "Non-RHEL Landing Zone with no enabled repositories"
+    else
+        error "Could not determine the Landing Zone OS over SSH"
+    fi
+    error "Basic status from Landing Zone (repo IDs and registration state only):"
+    # rhsm.log and subscription-manager identity are deliberately NOT
+    # collected — they can contain account-sensitive data (org, activation
+    # keys, certificate material).
+    ssh_exec "sudo dnf repolist --enabled; if [ \"$lz_is_rhel\" = yes ]; then echo; sudo subscription-manager status; fi" || true
+    exit 1
+fi
+success "Landing Zone repositories ready"
+
 ssh_exec "sudo $LZ_ENCLAVE_DIR/setup_env.sh"
 if ssh_exec "source /etc/os-release && [[ \"\$ID\" == rhel ]]"; then
     info "  Verifying the locked RPM transaction is idempotent"
