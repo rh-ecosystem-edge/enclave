@@ -3,7 +3,7 @@
 
 - name: Set baremetal-operator image fact
   ansible.builtin.set_fact:
-    metal3_baremetal_operator_image: quay.io/rpittau/baremetal-operator:liveiso-fix-475895107
+    metal3_baremetal_operator_image: quay.io/rpittau/baremetal-operator:liveiso-fix-ocp4.21
 
 - name: Create podman secret for kubeconfig
   become: "{{ metal3_persistent | default(false) | bool }}"
