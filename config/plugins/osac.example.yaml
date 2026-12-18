@@ -37,6 +37,43 @@
 #   - bmaas
 #   - ...
 
+# Optional: OSAC CaaS (HostedClusters) prerequisites.
+#
+# osacClusterVersions: OpenShift versions offered to tenants for
+# HostedClusters. Requires the caas profile. A non-empty list seeds the
+# ClusterVersion records in the fulfillment service after install (the
+# chart's seed-cluster-versions hook). At most one entry may set
+# default: true; the default version requires a diskImage. Existing named
+# ClusterVersion/DiskImage records are retained without updates, and the
+# default version and DiskImage parameters are immutable.
+# Example (development/CI RHCOS artifact; use your own in production):
+# osacClusterVersions:
+#   - version: "4.20.0"
+#     image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
+#   - version: "4.22.0"
+#     image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+#     default: true
+#     diskImage:
+#       name: rhcos-4-22
+#       sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+#       architecture:
+#         - ARCHITECTURE_AMD64
+#
+# osacAgentServiceConfig: Assisted Service AgentServiceConfig overrides.
+# Defaults: 10/20/50 Gi (connected), 40/40/50 Gi (disconnected), and an
+# empty osImages list on connected hubs (the Assisted Image Service resolves
+# RHCOS). osImages set here apply to connected hubs only; disconnected hubs
+# derive osImages from openshift_versions.
+# osacAgentServiceConfig:
+#   databaseStorage: "10Gi"
+#   filesystemStorage: "20Gi"
+#   imageStorage: "50Gi"
+#   osImages:
+#     - openshiftVersion: "4.22"
+#       version: "9.8.20260428-0"
+#       url: "https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/4.22/4.22.0/rhcos-4.22.0-x86_64-live-iso.x86_64.iso"
+#       cpuArchitecture: x86_64
+
 # Optional: create test users for initial UI/CLI access (default: false)
 # osacTestUsers: true
 

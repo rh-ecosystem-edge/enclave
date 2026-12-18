@@ -22,6 +22,13 @@ osacProfilesList:
   - caas
   - bmaas
 
+# CaaS: OpenShift versions offered to tenants for HostedClusters.
+# Requires the caas profile. A non-empty list seeds the records in the
+# fulfillment service after install (chart seed-cluster-versions hook).
+# At most one entry may set default: true; the default requires a diskImage.
+# See docs/OSAC_DEPLOYMENT.md ("CaaS prerequisites").
+osacClusterVersions: []
+
 # Test users (opt-in for dev/test environments)
 osacTestUsers: false
 

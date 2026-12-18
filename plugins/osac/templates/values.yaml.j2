@@ -317,3 +317,13 @@ hubAccess:
 ui:
   auth:
     oidcIssuerURL: "https://{{ _osac_keycloak_hostname }}/realms/{{ osac_keycloak_realm }}"
+{% if (osacClusterVersions | default([])) | length > 0 %}
+# Seed ClusterVersions (OpenShift versions offered to tenants for
+# HostedClusters) through the chart's seed-cluster-versions hook. Records are
+# created idempotently: existing named ClusterVersion/DiskImage records are
+# retained without updates.
+clusterVersions:
+  enabled: true
+  versions:
+{{ osacClusterVersions | to_nice_yaml(indent=2, sort_keys=False) | indent(4, first=true) }}
+{% endif %}

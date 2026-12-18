@@ -1,0 +1,110 @@
+---
+# OSAC CaaS prerequisites: MCE Assisted Service bootstrap.
+#
+# The OSAC CaaS profile installs tenant HostedClusters through MCE Assisted
+# Service, which is deployed only once the MultiClusterEngine custom
+# resource exists and an AgentServiceConfig is configured. This runs from
+# post-operators.yaml, which is shared by the in-install path and the
+# day-2 path (make deploy-plugin PLUGIN=osac), so it works no matter when
+# the OSAC plugin is added to the cluster.
+#
+# Runs only when the caas profile is enabled (caller gates on
+# osacProfilesList).
+
+# 1. MultiClusterEngine singleton. MCE deploys Assisted Service only once
+#    this CR exists. An empty spec leaves an existing singleton untouched.
+- name: Ensure the MultiClusterEngine singleton exists
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: multicluster.openshift.io/v1
+      kind: MultiClusterEngine
+      metadata:
+        name: multiclusterengine
+        namespace: multicluster-engine
+      spec: {}
+  register: __r_mce
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_mce is success
+
+- name: Wait for MultiClusterEngine to become Available
+  kubernetes.core.k8s_info:
+    api_version: multicluster.openshift.io/v1
+    kind: MultiClusterEngine
+    name: multiclusterengine
+    namespace: multicluster-engine
+  register: __r_mce_status
+  retries: 60
+  delay: 10
+  until:
+    - __r_mce_status.resources | length > 0
+    - __r_mce_status.resources[0].status.phase | default('') == 'Available'
+
+# 2. Image overrides: point the singleton at the image-overrides ConfigMap
+#    when one exists (MCE 5.0 operand bridge) and drop a stale annotation
+#    otherwise. Mirrors the configure-mce hook.
+- name: Check for the MCE image-overrides ConfigMap
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: osac-infra-mce-image-overrides
+    namespace: multicluster-engine
+  register: __r_mce_image_overrides
+
+- name: Annotate the MultiClusterEngine with the image-overrides ConfigMap
+  when: __r_mce_image_overrides.resources | length > 0
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: multicluster.openshift.io/v1
+      kind: MultiClusterEngine
+      metadata:
+        name: multiclusterengine
+        namespace: multicluster-engine
+        annotations:
+          installer.multicluster.openshift.io/image-overrides-configmap: osac-infra-mce-image-overrides
+  register: __r_mce_image_overrides_annotate
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_mce_image_overrides_annotate is success
+
+- name: Remove a stale MCE image-overrides annotation
+  when: __r_mce_image_overrides.resources | length == 0
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: multicluster.openshift.io/v1
+      kind: MultiClusterEngine
+      metadata:
+        name: multiclusterengine
+        namespace: multicluster-engine
+        annotations:
+          installer.multicluster.openshift.io/image-overrides-configmap: ~
+  register: __r_mce_image_overrides_remove
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_mce_image_overrides_remove is success
+
+# 3. AgentServiceConfig. Connected hubs get 10/20/50 Gi RWO storage
+#    and no osImages; disconnected hubs keep the mirrored
+#    RHCOS ISOs and the local-cluster-import annotations.
+- name: Configure AgentServiceConfig
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/../operators/multicluster-engine/configure_asc.yaml"
+
+# 4. Assisted Service must be Available before OSAC serves cluster orders.
+- name: Wait for the assisted-service Deployment to become Available
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: assisted-service
+    namespace: multicluster-engine
+  register: __r_assisted_service
+  retries: 60
+  delay: 10
+  until:
+    - __r_assisted_service.resources | length > 0
+    - (__r_assisted_service.resources[0].status.conditions | default([])
+       | selectattr('type', 'equalto', 'Available')
+       | selectattr('status', 'equalto', 'True') | list | length) > 0

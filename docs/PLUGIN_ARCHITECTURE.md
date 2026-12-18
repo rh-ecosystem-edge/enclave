@@ -114,7 +114,7 @@ The OSAC plugin also runs a **PR-time** check that renders its values overlay (`
 
 - pins the chart via `osacChartVersion` in `plugins/osac/defaults.yaml` (override with `OSAC_CHART_VERSION`);
 - reuses the same `extractPlaceholders` from `plugin.yaml` for deploy-time-only stubs (single source of truth with the extract path above);
-- renders and schema-checks **every** profile permutation under `plugins/osac/test-fixtures/values/profile-*.yaml` (default, bmaas+metal3, netris, bcm, byodb, images).
+- renders and schema-checks **every** profile permutation under `plugins/osac/test-fixtures/values/profile-*.yaml` (default, bmaas+metal3, netris, bcm, byodb, images, cluster-versions).
 
 It runs as the `osac-values` job in `pr-validation.yml` (path-filtered to `plugins/osac/**`) and as the `osac-values-preflight` gate in `e2e-osac.yml`, which blocks the OSAC E2E jobs when the overlay fails to template against the chart that run would deploy (the newest chart for the selected release line for scheduled/dispatch runs).
 

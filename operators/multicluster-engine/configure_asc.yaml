@@ -1,7 +1,81 @@
 ---
-# Configure AgentServiceConfig with updated osImages.
-# This ensures MCE AgentServiceConfig references the correct RHCOS ISO versions.
+# Configure the Assisted Service AgentServiceConfig used by MCE to install
+# agent-based workers and to serve RHCOS discovery artifacts.
+#
+# The AgentServiceConfig is a singleton named "agent" in the
+# multicluster-engine namespace.
+#
+#   - Connected hubs (OSAC CaaS): 10/20/50 Gi RWO storage and an empty
+#     osImages list (the Assisted Image Service stays enabled
+#     and RHCOS is resolved from the release images). Storage sizes can be
+#     overridden with osacAgentServiceConfig (config/plugins/osac.yaml).
+#   - Disconnected hubs: additionally mirrors the RHCOS ISOs (osImages from
+#     openshift_versions + local ISO labels) and keeps the
+#     local-cluster-import annotations and the custom-registries mirror
+#     registry reference. Storage sizes can also be overridden with
+#     osacAgentServiceConfig; osImages stay ISO-derived (osacAgentServiceConfig
+#     osImages are ignored in disconnected mode; use openshift_versions).
+#
 # Can be used for both initial creation and patching existing ASC during upgrades.
+
+- name: Resolve AgentServiceConfig storage sizes
+  ansible.builtin.set_fact:
+    _asc_database_storage: >-
+      {{ osacAgentServiceConfig.databaseStorage
+         | default('10Gi' if not (disconnected | default(true) | bool) else '40Gi') }}
+    _asc_filesystem_storage: >-
+      {{ osacAgentServiceConfig.filesystemStorage
+         | default('20Gi' if not (disconnected | default(true) | bool) else '40Gi') }}
+    _asc_image_storage: "{{ osacAgentServiceConfig.imageStorage | default('50Gi') }}"
+
+- name: Assemble the connected AgentServiceConfig definition
+  when: not disconnected | default(true) | bool
+  ansible.builtin.set_fact:
+    _asc_connected_definition:
+      apiVersion: agent-install.openshift.io/v1beta1
+      kind: AgentServiceConfig
+      metadata:
+        name: agent
+        namespace: multicluster-engine
+      spec:
+        databaseStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ _asc_database_storage }}"
+        filesystemStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ _asc_filesystem_storage }}"
+        imageStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ _asc_image_storage }}"
+
+- name: Add osImages to the connected AgentServiceConfig definition
+  when:
+    - not disconnected | default(true) | bool
+    - osacAgentServiceConfig.osImages | default([]) | length > 0
+  ansible.builtin.set_fact:
+    _asc_connected_definition: >-
+      {{ _asc_connected_definition | combine(
+           {'spec': _asc_connected_definition.spec
+            | combine({'osImages': osacAgentServiceConfig.osImages})}) }}
+
+- name: Create AgentServiceConfig for connected environment
+  when: not disconnected | default(true) | bool
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ _asc_connected_definition }}"
+  register: r_agentserviceconfig
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: r_agentserviceconfig is success
 
 - name: Create AgentServiceConfig for disconnected environment
   when: disconnected | default(true) | bool
@@ -23,21 +97,28 @@
           agent-install.openshift.io/enable-local-cluster-import: "true"
           unsupported.agent-install.openshift.io/assisted-service-configmap: assisted-service-user-config
         name: agent
+        namespace: multicluster-engine
       spec:
         mirrorRegistryRef:
           name: custom-registries
         databaseStorage:
           accessModes:
-          - ReadWriteOnce
+            - ReadWriteOnce
           resources:
             requests:
-              storage: 40Gi
+              storage: "{{ _asc_database_storage }}"
         filesystemStorage:
           accessModes:
-          - ReadWriteOnce
+            - ReadWriteOnce
           resources:
             requests:
-              storage: 40Gi
+              storage: "{{ _asc_filesystem_storage }}"
+        imageStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ _asc_image_storage }}"
         osImages: "{{ _osimages | from_yaml }}"
   register: r_agentserviceconfig
   retries: "{{ k8s_retries }}"
