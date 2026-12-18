@@ -377,7 +377,12 @@ def _check_pin(
         return "PASS", "new pin; target CSV present"
     if base.csv in target_csvs:
         return "PASS", "already at target; target CSV present"
-    if not target.requires_configured_csv and base == target:
+    if (
+        not target.requires_configured_csv
+        and not base.requires_configured_csv
+        and (base.channel, base.version, base.csv_name)
+        == (target.channel, target.version, target.csv_name)
+    ):
         return "PASS", "unchanged fleet pin; target bundle present"
     return _assess_path(graph, base, target_csvs)
 

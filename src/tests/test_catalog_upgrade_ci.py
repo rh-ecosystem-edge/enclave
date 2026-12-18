@@ -825,3 +825,43 @@ def test_upgrade_from_on_the_target_channel_fails(tmp_path: Path) -> None:
         "FAIL",
         "upgradeFrom channel stable-4.22 matches the target channel",
     )
+
+
+def test_fleet_pin_with_only_upgrade_from_added_stays_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Adding upgradeFrom to a fleet pin does not count as a deployment change."""
+    _write_channels(
+        tmp_path,
+        "odf-operator",
+        {"stable-4.21": ["4.21.18-rhodf"], "stable-4.20": ["4.20.7-rhodf"]},
+    )
+    path = tmp_path / "odf-operator/catalog.json"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "odf-operator.v4.21.18-rhodf", "odf-operator.v4.21.18"
+        ),
+        encoding="utf-8",
+    )
+    operator = {
+        "name": "odf-operator",
+        "channel": "stable-4.21",
+        "version": "4.21.18-rhodf",
+        "csvMirror": True,
+        "csvNames": ["odf-operator"],
+    }
+    base = _pins({"installOperators": False, "operators": [operator]})["odf-operator"]
+    target = _pins({
+        "installOperators": False,
+        "operators": [
+            {
+                **operator,
+                "upgradeFrom": {"channel": "stable-4.20", "version": "4.20.7-rhodf"},
+            }
+        ],
+    })["odf-operator"]
+    assert base != target
+    assert _check_pin(tmp_path, "odf-operator", base, target) == (
+        "PASS",
+        "unchanged fleet pin; target bundle present",
+    )
