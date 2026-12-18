@@ -48,13 +48,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # CI image for the chart resolver and the values preflight. The preflight
+  # runs only for scheduled/dispatch runs, so skip resolving on PRs too.
+  resolve-image:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/resolve-ci-image.yml
+    secrets: inherit
+
+  # Runs in the CI image (skopeo and enclave-ci on PATH); the host has no uv.
   resolve-chart-version:
     name: Get newest OSAC chart version
     if: github.event_name != 'pull_request'
+    needs: [resolve-image]
     runs-on: [self-hosted, pr-validation-aws]
     timeout-minutes: 5
     permissions:
       contents: read
+    container:
+      image: ${{ needs.resolve-image.outputs.image }}
+      options: --user root
+    defaults:
+      run:
+        shell: bash
     outputs:
       minor: ${{ steps.version.outputs.minor }}
       version: ${{ steps.version.outputs.version }}
@@ -88,21 +103,13 @@ jobs:
 
       - name: Query newest chart version for the selected line
         id: version
+        env:
+          MINOR: ${{ steps.line.outputs.minor }}
         run: |
-          MINOR="${{ steps.line.outputs.minor }}"
-          VERSION="$(uv run --quiet --frozen --package enclave-ci enclave-ci osac resolve-chart-version --line "$MINOR")"
+          VERSION="$(enclave-ci osac resolve-chart-version --line "$MINOR")"
           echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Newest OSAC chart for line $MINOR: $VERSION"
-
-  # Resolve the CI image (with helm) used by the values overlay preflight.
-  # The preflight only runs for scheduled/dispatched runs (on PRs the overlay is
-  # already checked against the pinned chart by the osac-values job in
-  # pr-validation.yml), so skip resolving the image on pull requests too.
-  resolve-image:
-    if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/resolve-ci-image.yml
-    secrets: inherit
 
   # Fast gate: render the OSAC values overlay for every profile and validate it
   # against the newest chart for the selected release line this run is about to deploy, via
