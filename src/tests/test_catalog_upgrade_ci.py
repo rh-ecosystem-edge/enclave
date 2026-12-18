@@ -995,3 +995,42 @@ def test_removed_single_package_operator_is_not_reported() -> None:
         ]
     })
     assert _dropped_packages(old, {}) == []
+
+
+@pytest.mark.parametrize("removal", ["last-operator", "descriptor"])
+def test_removing_a_csv_mirror_operator_entirely_is_reported(
+    checkout: Path, removal: str
+) -> None:
+    """Dropped csvMirror packages fail even without a catalog selection to check."""
+    plugin = checkout / "plugins/odf/plugin.yaml"
+    _write_yaml(plugin, ODF_DESCRIPTOR)
+    _git(checkout, "add", ".")
+    _git(
+        checkout,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--no-verify",
+        "-qm",
+        "Add the ODF pins",
+    )
+    if removal == "descriptor":
+        plugin.unlink()
+    else:
+        _write_yaml(plugin, {"name": "odf", "operators": []})
+
+    result = CliRunner().invoke(
+        cli, ["operator-upgrade-check", "--base-sha", "HEAD"], env={"PULL_SECRET": None}
+    )
+
+    assert result.exit_code == 1, result.output
+    for package in ("odf-operator", "odf-dependencies"):
+        assert (
+            f"FAIL: plugins/odf/plugin.yaml: {package} (4.22.9-rhodf, stable-4.22): "
+            "no longer mirrored" in result.output
+        )
+    assert "No operator catalog upgrades to check." in result.output

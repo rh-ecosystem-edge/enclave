@@ -457,6 +457,24 @@ def _dropped_packages(old_pins: dict[str, Pin], pins: dict[str, Pin]) -> list[st
     ]
 
 
+def _baseline_drops(repo: Path, base: str) -> list[str]:
+    """Describe dropped csvMirror packages across every baseline descriptor.
+
+    Covers descriptors that lost their last operator or were deleted, which
+    have no catalog selection to check.
+    """
+    current = dict(_inventory(repo))
+    findings: list[str] = []
+    for source, old in sorted(_base_descriptors(repo, base).items()):
+        new = current.get(source)
+        new_pins = _pins(new) if new is not None else {}
+        findings.extend(
+            f"{source}: {finding}"
+            for finding in _dropped_packages(_pins(old), new_pins)
+        )
+    return findings
+
+
 def _check_catalogs(
     selections: list[CatalogSelection],
     binary: Path,
@@ -472,9 +490,6 @@ def _check_catalogs(
         imageset = scoped_work / "imageset.yaml"
         imageset.write_text(yaml.safe_dump(selection.imageset), encoding="utf-8")
         report.line(f"\n**{selection.source}**")
-        for finding in _dropped_packages(selection.old_pins, selection.pins):
-            report.line(f"- FAIL: {finding}")
-            success = False
         try:
             catalog = filtered_catalog(
                 binary, imageset, auth, scoped_work, work / "registry-cache"
@@ -519,10 +534,13 @@ def _run_check(
         repo, "rev-parse", "--verify", "--end-of-options", f"{base_sha}^{{commit}}"
     ).strip()
     report.line(f"Checking operator catalog upgrade paths from `{base}`")
+    drops = _baseline_drops(repo, base)
+    for finding in drops:
+        report.line(f"- FAIL: {finding}")
     selections = list(_changed_catalogs(repo, base, report))
     if not selections:
         report.line("No operator catalog upgrades to check.")
-        return True
+        return not drops
     if authfile is None and not pull_secret:
         raise click.UsageError("Provide --authfile or set PULL_SECRET")
 
@@ -545,7 +563,8 @@ def _run_check(
             report.log,
         )
         with registry_auth(authfile, pull_secret) as auth:
-            return _check_catalogs(selections, binary, auth, work, report)
+            success = _check_catalogs(selections, binary, auth, work, report)
+    return success and not drops
 
 
 @click.command()
