@@ -220,10 +220,26 @@
       | selectattr('status', 'equalto', 'True')
       | list | length > 0
 
+# 11. Configured metering reader KafkaUsers (osacMetering.readers)
+- name: Wait for configured metering reader KafkaUsers
+  ansible.builtin.include_tasks: wait_metering_reader.yaml
+  vars:
+    _metering_reader_name: "{{ item.name }}"
+  loop: "{{ (osacMetering | default({})).get('readers', []) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: (osacMetering | default({})).get('readers', []) | length > 0
+
+- name: Summarize configured metering readers
+  ansible.builtin.set_fact:
+    _osac_reader_names: "{{ (osacMetering | default({})).get('readers', []) | map(attribute='name') | list }}"
+
 - name: Log OSAC validation success
   ansible.builtin.debug:
     msg: >-
       OSAC post-validate passed: all fulfillment deployments running,
       OSAC operator running, AAP bootstrap job completed, OpenBao running{{
       ', PostgreSQL running' if not osacBYODatabase | bool else '' }},
-      OSAC UI and metering healthy.
+      OSAC UI and metering healthy{{
+      ', ' + (_osac_reader_names | length | string) + ' metering reader(s) ready'
+      if _osac_reader_names | length > 0 else '' }}.

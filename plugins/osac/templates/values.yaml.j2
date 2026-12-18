@@ -36,12 +36,41 @@ global:
 cliImage: "{{ osac_images.cli }}"
 {% endif %}
 
+{# Metering: reader identities for outside consumers of the heartbeat topics,
+   plus the optional Monetize360 (m360) adapter. The connected CI smoke reader
+   is appended when not disconnected; pre-validate rejects a user reader with
+   the same name. Reader-name validation (syntax, reserved prefix, duplicates)
+   happens in schemas/config.yaml; this template only renders. #}
+{% set _osac_metering = osacMetering | default({}) %}
+{% set _osac_metering_readers = _osac_metering.readers | default([]) %}
 {% if not (disconnected | default(true) | bool) %}
-# Connected CI probes heartbeat-topic authorization with the chart-managed
-# reader identity, matching the upstream metering reader configuration.
+{% set _osac_metering_readers = _osac_metering_readers + [{'name': 'enclave-smoke-reader'}] %}
+{% endif %}
+{% set _osac_m360 = _osac_metering.m360Adapter | default({}) %}
+{% if (_osac_metering_readers | length > 0) or (_osac_m360.enabled | default(false) | bool) %}
 metering:
+{% if _osac_metering_readers | length > 0 %}
   readers:
-    - name: enclave-smoke-reader
+{% for _osac_reader in _osac_metering_readers %}
+    - name: {{ _osac_reader.name | to_json }}
+{% endfor %}
+{% endif %}
+{% if _osac_m360.enabled | default(false) | bool %}
+  m360Adapter:
+    enabled: true
+{% if _osac_m360.image is defined %}
+    image:
+      repository: {{ _osac_m360.image.repository | to_json }}
+      tag: {{ _osac_m360.image.tag | to_json }}
+{% if _osac_m360.image.pullPolicy is defined %}
+      pullPolicy: {{ _osac_m360.image.pullPolicy | to_json }}
+{% endif %}
+{% endif %}
+    m360:
+      apiUrl: {{ _osac_m360.m360.apiUrl | to_json }}
+      apiKeySecret: {{ _osac_m360.m360.apiKeySecret | to_json }}
+      apiVersion: {{ _osac_m360.m360.apiVersion | default('v1') | to_json }}
+{% endif %}
 {% endif %}
 
 dbInit:

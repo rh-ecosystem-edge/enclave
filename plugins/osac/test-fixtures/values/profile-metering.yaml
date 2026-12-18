@@ -1,0 +1,23 @@
+---
+# Profile: metering readers + Monetize360 adapter
+#
+# Override fixture for the OSAC values overlay schema check
+# (ci/verification/validate_osac_values.sh). Exercises osacMetering.readers
+# and osacMetering.m360Adapter rendering into Helm metering.*.
+# lagThreshold is intentionally omitted: it feeds the consumer-lag alert,
+# not the Helm values.
+osac_profile_name: metering
+osacMetering:
+  readers:
+    - name: acme-billing
+    - name: globex.billing
+  m360Adapter:
+    enabled: true
+    image:
+      repository: ghcr.io/osac-project/metering-m360-adapter
+      tag: latest
+      pullPolicy: Always
+    m360:
+      apiUrl: "https://m360.placeholder.example.com/usage"
+      apiKeySecret: m360-api-key
+      apiVersion: v1

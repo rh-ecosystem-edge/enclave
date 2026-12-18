@@ -1,0 +1,16 @@
+---
+osacProfilesList:
+  - vmaas
+osac_aap_name: fixture-aap
+osac_keycloak_ns: fixture-keycloak
+osac_keycloak_name: fixture-keycloak
+osac_keycloak_realm: fixture
+osac_keycloak_client_id: fixture-client
+osac_keycloak_admin_client_id: fixture-admin
+osac_keycloak_validate_certs: true
+osacBYODatabase: false
+osac_db_name: postgres
+osac_db_image: "registry.redhat.io/rhel10/postgresql-18:fixture"
+osac_db_user: postgres
+osac_db_database: osac
+osacMetering: nope

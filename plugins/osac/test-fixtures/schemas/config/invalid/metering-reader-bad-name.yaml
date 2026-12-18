@@ -1,0 +1,5 @@
+---
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacMetering:
+  readers:
+    - name: "Acme_Billing!"
