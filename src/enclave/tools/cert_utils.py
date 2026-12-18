@@ -110,6 +110,37 @@ def pem_glued_boundary_issue(field: str, pem: str) -> str | None:
     return None
 
 
+def is_ca_cert(cert_pem: str) -> bool:
+    """Return True if cert_pem carries basicConstraints with CA:TRUE.
+
+    Returns False when openssl is unavailable, times out, the certificate
+    cannot be parsed, or the basicConstraints extension is missing or marks
+    the certificate as a non-CA (e.g. a leaf certificate).
+    """
+    try:
+        result = subprocess.run(
+            ["openssl", "x509", "-noout", "-text"],
+            input=cert_pem,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=OPENSSL_TIMEOUT_SECONDS,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        logger.warning("openssl unavailable: %s", exc)
+        return False
+    if result.returncode != 0:
+        return False
+    marker = re.search(r"(?m)^\s*X509v3 extensions:\s*$", result.stdout)
+    if marker is None:
+        return False
+    extensions = result.stdout[marker.end() :]
+    match = re.search(r"Basic Constraints:.*?(?=\n\s+X509v3|\Z)", extensions, re.DOTALL)
+    if match is None:
+        return False
+    return re.search(r"CA:\s*TRUE", match.group(0), re.IGNORECASE) is not None
+
+
 def is_self_signed(cert_pem: str) -> bool:
     """Return True if cert_pem is self-signed.
 

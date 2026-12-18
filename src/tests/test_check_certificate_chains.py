@@ -747,3 +747,173 @@ def test_ironic_cert_san_mismatch_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(CertificateValidationError, match="SAN does not cover"):
         check_certificate_chains(str(path), "ironic", hostnames=["bmc.example.com"])
+
+
+def test_ca_bundle_passes_with_mocks(
+    mocker: MockerFixture, tmp_path: Path, ca_pem: str
+) -> None:
+    """Pass for a CA bundle whose blocks parse, are unexpired, and are CAs."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.cert_validity_window_ok",
+        return_value=True,
+    )
+    mocker.patch("enclave.tools.check_certificate_chains.is_ca_cert", return_value=True)
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=ca_pem)
+    check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_raises_for_expired_cert(
+    mocker: MockerFixture, tmp_path: Path, ca_pem: str
+) -> None:
+    """Raise when a bundle block is expired or not yet valid."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.cert_validity_window_ok",
+        return_value=False,
+    )
+    mocker.patch("enclave.tools.check_certificate_chains.is_ca_cert", return_value=True)
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=ca_pem)
+    with pytest.raises(CertificateValidationError, match="expired or is not yet valid"):
+        check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_raises_for_non_ca_cert(
+    mocker: MockerFixture, tmp_path: Path, ca_pem: str
+) -> None:
+    """Raise when a bundle block does not carry basicConstraints CA:TRUE."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.cert_validity_window_ok",
+        return_value=True,
+    )
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_ca_cert", return_value=False
+    )
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=ca_pem)
+    with pytest.raises(CertificateValidationError, match="not a CA"):
+        check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_raises_when_no_pem_blocks(tmp_path: Path) -> None:
+    """Raise when the configured value contains no PEM certificate blocks."""
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem="not a pem")
+    with pytest.raises(CertificateValidationError, match="no PEM certificate blocks"):
+        check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_raises_on_glued_boundary(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Raise when two PEM blocks are glued without a newline."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.cert_validity_window_ok",
+        return_value=True,
+    )
+    mocker.patch("enclave.tools.check_certificate_chains.is_ca_cert", return_value=True)
+    glued = "-----BEGIN CERTIFICATE-----\na\n-----END CERTIFICATE----------BEGIN CERTIFICATE-----\nb\n-----END CERTIFICATE-----"
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=glued)
+    with pytest.raises(CertificateValidationError, match="separated by a newline"):
+        check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_raises_on_unterminated_block(tmp_path: Path, ca_pem: str) -> None:
+    """Raise when a bundle contains a BEGIN marker with no matching END."""
+    bundle = f"{ca_pem}\n-----BEGIN CERTIFICATE-----\ntruncated\n"
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=bundle)
+    with pytest.raises(CertificateValidationError, match="END CERTIFICATE"):
+        check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_passes_with_real_ca(tmp_path: Path, module_ca_pem: str) -> None:
+    """Pass for a real self-signed CA generated with openssl."""
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=module_ca_pem)
+    check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_rejects_real_leaf_cert(tmp_path: Path, module_leaf_pem: str) -> None:
+    """Raise for a real leaf certificate (basicConstraints CA:FALSE)."""
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=module_leaf_pem)
+    with pytest.raises(CertificateValidationError, match="not a CA"):
+        check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_ca_bundle_skipped_when_unset(tmp_path: Path) -> None:
+    """Skip gracefully when rhbk_oidc_idp_ca_pem is absent or empty."""
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem="")
+    check_certificate_chains(path, "tenant-idp-ca", [])
+
+
+def test_unknown_cert_type_raises(tmp_path: Path) -> None:
+    """Raise for an unrecognised certificate type."""
+    path = tmp_path / "certificates.yaml"
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(CertificateValidationError, match="unknown certificate type"):
+        check_certificate_chains(str(path), "bogus", [])
+
+
+def test_ca_bundle_ignores_hostnames_for_tenant_idp_ca(
+    mocker: MockerFixture, tmp_path: Path, ca_pem: str
+) -> None:
+    """Pass hostnames without error; they are ignored for tenant-idp-ca."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.cert_validity_window_ok",
+        return_value=True,
+    )
+    mocker.patch("enclave.tools.check_certificate_chains.is_ca_cert", return_value=True)
+    path = _write_certs(tmp_path, rhbk_oidc_idp_ca_pem=ca_pem)
+    check_certificate_chains(path, "tenant-idp-ca", ["idp.example.com"])
+
+
+def test_non_string_cert_field_raises(tmp_path: Path) -> None:
+    """Raise when the cert field is present but not a string."""
+    path = tmp_path / "certificates.yaml"
+    path.write_text("sslAPICertificateFullChain: [foo]\n", encoding="utf-8")
+    with pytest.raises(CertificateValidationError, match="expected a string"):
+        check_certificate_chains(str(path), "api", ["api.example.com"])
+
+
+def test_non_string_key_field_raises(
+    mocker: MockerFixture, tmp_path: Path, leaf_pem: str
+) -> None:
+    """Raise when a PEM field in the boundary check is not a string."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_self_signed", return_value=True
+    )
+    path = tmp_path / "certificates.yaml"
+    path.write_text(
+        f"sslAPICertificateFullChain: |\n  {leaf_pem.replace(chr(10), chr(10) + '  ')}\n"
+        "sslAPICertificateKey: [foo]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CertificateValidationError, match="expected a string"):
+        check_certificate_chains(str(path), "api", ["api.example.com"])
+
+
+def test_system_ca_lookup_error_is_treated_as_missing(
+    mocker: MockerFixture, tmp_path: Path, leaf_pem: str
+) -> None:
+    """Raise when the system trust store lookup fails."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_self_signed", return_value=False
+    )
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.find_system_ca_for_chain",
+        side_effect=RuntimeError("boom"),
+    )
+    path = _write_certs(
+        tmp_path, sslAPICertificateFullChain=leaf_pem, sslAPICertificateKey="fake-key"
+    )
+    with pytest.raises(CertificateValidationError, match="no matching CA"):
+        check_certificate_chains(path, "api", ["api.example.com"])
+
+
+def test_missing_key_field_raises(
+    mocker: MockerFixture, tmp_path: Path, leaf_pem: str
+) -> None:
+    """Raise when a cert is configured without its private key."""
+    mocker.patch(
+        "enclave.tools.check_certificate_chains.is_self_signed", return_value=True
+    )
+    path = _write_certs(tmp_path, sslAPICertificateFullChain=leaf_pem)
+    with pytest.raises(
+        CertificateValidationError, match="sslAPICertificateKey is required"
+    ):
+        check_certificate_chains(path, "api", ["api.example.com"])

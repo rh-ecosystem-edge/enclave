@@ -49,3 +49,69 @@
       | selectattr('status', 'equalto', 'True')
       | list | length == 0)
     )
+
+- name: Validate external tenant OIDC IdP CA certificate
+  when: rhbk_oidc_idp_ca_pem | default('') | length > 0
+  block:
+    - name: Create temporary validation config
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .yaml
+      register: __r_idp_ca_tmpfile
+
+    - name: Write the effective CA bundle for validation
+      ansible.builtin.copy:
+        dest: "{{ __r_idp_ca_tmpfile.path }}"
+        content: "{{ {'rhbk_oidc_idp_ca_pem': rhbk_oidc_idp_ca_pem | trim} | to_nice_yaml }}"
+        mode: "0600"
+
+    - name: Check the tenant OIDC IdP CA certificate
+      ansible.builtin.command:
+        argv:
+          - enclave
+          - tools
+          - check-certificate-chains
+          - tenant-idp-ca
+          - --config
+          - "{{ __r_idp_ca_tmpfile.path }}"
+      register: __r_oidc_idp_ca
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if external tenant OIDC IdP CA certificate is invalid
+      ansible.builtin.fail:
+        msg: >-
+          rhbk_oidc_idp_ca_pem failed validation:
+          {{ __r_oidc_idp_ca.stderr | default('') | trim }}
+          {{ __r_oidc_idp_ca.stdout | default('') | trim }}
+      when: __r_oidc_idp_ca.rc != 0
+  always:
+    - name: Remove the temporary validation config
+      ansible.builtin.file:
+        path: "{{ __r_idp_ca_tmpfile.path }}"
+        state: absent
+      when: __r_idp_ca_tmpfile is defined and __r_idp_ca_tmpfile.path is defined
+
+- name: Load trust-manager defaults
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../plugins/trust-manager/defaults.yaml"
+    name: _rhbk_trust_manager_defaults
+
+- name: Resolve trust-manager Bundle name without overriding user configuration
+  ansible.builtin.set_fact:
+    trust_manager_ca_bundle_name: "{{ trust_manager_ca_bundle_name | default(_rhbk_trust_manager_defaults.trust_manager_ca_bundle_name) }}"
+
+- name: Check trust-manager Bundle exists
+  kubernetes.core.k8s_info:
+    api_version: trust.cert-manager.io/v1alpha1
+    kind: Bundle
+    name: "{{ trust_manager_ca_bundle_name }}"
+  register: __r_trust_manager_bundle
+  failed_when: false
+
+- name: Fail if trust-manager Bundle is missing
+  ansible.builtin.fail:
+    msg: >-
+      trust-manager Bundle {{ trust_manager_ca_bundle_name }} not found.
+      Deploy the trust-manager plugin (order 100) before RHBK.
+  when: __r_trust_manager_bundle.resources | default([]) | length == 0

@@ -121,26 +121,32 @@ def collect_node_image_digests(
 
 
 @cli.command("check-certificate-chains")
-@click.argument("cert_type", type=click.Choice(["api", "ingress", "ironic"]))
+@click.argument(
+    "cert_type", type=click.Choice(["api", "ingress", "ironic", "tenant-idp-ca"])
+)
 @click.option(
     "--config",
     required=True,
     type=click.Path(exists=True, dir_okay=False),
-    help="Path to certificates.yaml.",
+    help="Path to certificates.yaml, or to the plugin config holding the CA bundle.",
 )
 @click.option(
     "--hostname",
     "hostnames",
     multiple=True,
-    required=True,
-    help="Hostname the cert must cover (exact or wildcard). Repeat for multiple names.",
+    required=False,
+    help="Hostname the cert must cover (exact or wildcard). Repeat for multiple names. Required for api/ingress/ironic; ignored for tenant-idp-ca.",
 )
 def check_certificate_chains(
     cert_type: str,
     config: str,
     hostnames: tuple[str, ...],
 ) -> None:
-    """Check certificate expiry, SAN coverage, and (for api/ingress) chain completeness."""
+    """Check certificate expiry, SAN coverage, and chain completeness (api/ingress).
+
+    tenant-idp-ca validates the rhbk_oidc_idp_ca_pem CA bundle in the RHBK
+    plugin config: every PEM block must parse, be unexpired, and be a CA.
+    """
     try:
         check_certificate_chains_helper(
             config, cert_type=cert_type, hostnames=list(hostnames)

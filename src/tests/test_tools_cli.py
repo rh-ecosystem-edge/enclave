@@ -1,5 +1,6 @@
 """Tests for the enclave tools CLI: resolve-quay-registry-ca, check-certificate-chains, collect-node-image-digests."""
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -363,19 +364,27 @@ def test_check_certificate_chains_ironic_type(
     )
 
 
-@pytest.mark.parametrize("cert_type", ["api", "ingress", "ironic"])
+@pytest.mark.parametrize(
+    ("cert_type", "cert_field"),
+    [
+        ("api", "sslAPICertificateFullChain"),
+        ("ingress", "sslIngressCertificateFullChain"),
+        ("ironic", "ironicHTTPSCertificate"),
+    ],
+)
 def test_check_certificate_chains_requires_hostname(
-    tmp_path: Path, cert_type: str
+    tmp_path: Path, cert_type: str, cert_field: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Reject any cert_type when --hostname is omitted."""
+    """Reject any cert_type when --hostname is omitted and a cert is set."""
     config_file = tmp_path / "certificates.yaml"
-    config_file.write_text("", encoding="utf-8")
-    result = CliRunner().invoke(
-        cli,
-        ["check-certificate-chains", cert_type, "--config", str(config_file)],
-    )
+    config_file.write_text(f"{cert_field}: dummy\n", encoding="utf-8")
+    with caplog.at_level(logging.ERROR, logger="enclave.tools.cli"):
+        result = CliRunner().invoke(
+            cli,
+            ["check-certificate-chains", cert_type, "--config", str(config_file)],
+        )
     assert result.exit_code != 0
-    assert "--hostname" in result.output
+    assert "hostname" in caplog.text
 
 
 def test_collect_node_image_digests_help() -> None:
