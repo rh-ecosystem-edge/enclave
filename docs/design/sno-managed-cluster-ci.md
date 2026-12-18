@@ -48,9 +48,9 @@ Enclave CI deploys the management (hub) cluster and stops there. Everything Encl
   assisted-service, node-management discovery) and leaves cluster lifecycle to ACM. Installing and
   importing the SNO is a test-harness action that lives in CI (`ci/`, `.github/`), never in
   `playbooks/`.
-- **Connected mode.** The assisted-service `AgentServiceConfig` is only configured on disconnected
-  hubs, so there is no discovery or agent install path on connected hubs. The job is
-  disconnected-only.
+- **Connected mode.** The assisted-service `AgentServiceConfig` is configured on disconnected hubs
+  and on connected hubs that enable the OSAC `caas` profile (by the OSAC plugin at deploy time);
+  there is no discovery or agent install path on other connected hubs. The job is disconnected-only.
 - **Multi-node managed clusters, GPUs, several managed clusters.** One SNO is enough to exercise
   the fleet policies. The design does not prevent more VMs later.
 - **Reinstalling a managed cluster on the same host.** Each CI run creates fresh VMs.

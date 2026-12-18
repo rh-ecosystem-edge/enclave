@@ -1,0 +1,56 @@
+---
+# OSAC CaaS prerequisites: MCE Assisted Service bootstrap.
+# Ports upstream osac-infra's configure-mce hook, minus its image-overrides
+# annotation: that bridges an osac-infra ConfigMap Enclave does not deploy, and
+# writing the annotation would clobber one an admin set. The caller gates on the
+# caas profile.
+
+# MCE deploys Assisted Service only once this CR exists; an empty spec leaves
+# an existing singleton untouched.
+- name: Ensure the MultiClusterEngine singleton exists
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: multicluster.openshift.io/v1
+      kind: MultiClusterEngine
+      metadata:
+        name: multiclusterengine
+        namespace: multicluster-engine
+      spec: {}
+  register: __r_mce
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: __r_mce is success
+
+- name: Wait for MultiClusterEngine to become Available
+  kubernetes.core.k8s_info:
+    api_version: multicluster.openshift.io/v1
+    kind: MultiClusterEngine
+    name: multiclusterengine
+    namespace: multicluster-engine
+  register: __r_mce_status
+  retries: 60
+  delay: 10
+  until:
+    - __r_mce_status.resources | length > 0
+    - __r_mce_status.resources[0].status.phase | default('') == 'Available'
+
+- name: Configure AgentServiceConfig
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/../operators/multicluster-engine/configure_asc.yaml"
+
+# Assisted Service must be Available before OSAC serves cluster orders.
+- name: Wait for the assisted-service Deployment to become Available
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: assisted-service
+    namespace: multicluster-engine
+  register: __r_assisted_service
+  retries: 60
+  delay: 10
+  until:
+    - __r_assisted_service.resources | length > 0
+    - (__r_assisted_service.resources[0].status.conditions | default([])
+       | selectattr('type', 'equalto', 'Available')
+       | selectattr('status', 'equalto', 'True') | list | length) > 0

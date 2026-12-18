@@ -1,0 +1,29 @@
+---
+# Fixture: defaults including ClusterVersions (seeding a version is valid)
+osacProfilesList:
+  - caas
+  - bmaas
+osac_aap_name: osac-aap
+osac_keycloak_ns: keycloak
+osac_keycloak_name: keycloak
+osac_keycloak_realm: osac
+osac_keycloak_client_id: osac-controller
+osac_keycloak_admin_client_id: osac-admin
+osac_keycloak_validate_certs: true
+osacNetboxEnabled: false
+osacBYODatabase: false
+osac_db_name: postgres
+osac_db_image: "registry.redhat.io/rhel10/postgresql-18:fixture"
+osac_db_user: service
+osac_db_database: service
+osacClusterVersions:
+  - version: "4.20.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
+  - version: "4.22.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+    default: true
+    diskImage:
+      name: rhcos-4-22
+      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+      architecture:
+        - ARCHITECTURE_AMD64
