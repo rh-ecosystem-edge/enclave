@@ -1,4 +1,8 @@
 ---
+- name: Reset the Trust Manager CRD choice for this deployment
+  ansible.builtin.set_fact:
+    __trust_manager_use_operator_crd: false
+
 - name: Check cert-manager CRD exists
   kubernetes.core.k8s_info:
     api_version: apiextensions.k8s.io/v1
@@ -25,3 +29,83 @@
   when: >
     __r_cert_manager_deploy.resources | length == 0 or
     __r_cert_manager_deploy.resources[0].status.availableReplicas | default(0) | int == 0
+
+- name: Read the existing Bundle CRD
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: bundles.trust.cert-manager.io
+  register: __r_trust_manager_bundle_crd
+  failed_when: __r_trust_manager_bundle_crd is failed or not (__r_trust_manager_bundle_crd.api_found | default(false))
+
+- name: Check whether Trust Manager can use the operator-owned Bundle CRD
+  vars:
+    __trust_manager_bundle_metadata: "{{ (__r_trust_manager_bundle_crd.resources | first | default({})).metadata | default({}) }}"
+    __trust_manager_chart: "{{ plugin.helm | first }}"
+  when: (__trust_manager_bundle_metadata.labels | default({})).get('app.kubernetes.io/managed-by') == 'cert-manager-operator'
+  block:
+    - name: Check for existing Trust Manager release history
+      ansible.builtin.command:
+        argv:
+          - "{{ workingDir }}/bin/helm"
+          - history
+          - "{{ __trust_manager_chart.release }}"
+          - --namespace
+          - "{{ __trust_manager_chart.namespace }}"
+          - --max
+          - "1"
+          - --output
+          - json
+      register: __r_trust_manager_helm_history
+      changed_when: false
+      failed_when: >-
+        __r_trust_manager_helm_history.rc != 0
+        and (__r_trust_manager_helm_history.stderr | trim) != 'Error: release: not found'
+      check_mode: false
+      no_log: true
+
+    - name: Validate a new Trust Manager release before using the operator CRD
+      when: __r_trust_manager_helm_history.rc != 0
+      block:
+        - name: Require the operator Bundle CRD to be established and free of Helm ownership
+          ansible.builtin.assert:
+            that:
+              - "'meta.helm.sh/release-name' not in (__trust_manager_bundle_metadata.annotations | default({}))"
+              - "'meta.helm.sh/release-namespace' not in (__trust_manager_bundle_metadata.annotations | default({}))"
+              - >-
+                __r_trust_manager_bundle_crd.resources[0].status.conditions | default([])
+                | selectattr('type', 'equalto', 'Established') | selectattr('status', 'equalto', 'True') | list | length > 0
+            fail_msg: The cert-manager Operator's Bundle CRD must be Established and have no Helm ownership annotations.
+
+        - name: Read cluster feature configuration and check for the native Trust Manager operand
+          kubernetes.core.k8s_info:
+            api_version: "{{ item.api_version }}"
+            kind: "{{ item.kind }}"
+            name: "{{ item.name }}"
+            namespace: "{{ item.namespace | default(omit) }}"
+          loop:
+            - {api_version: config.openshift.io/v1, kind: FeatureGate, name: cluster}
+            - {api_version: operator.openshift.io/v1alpha1, kind: TrustManager, name: cluster}
+            - {api_version: apps/v1, kind: Deployment, name: trust-manager, namespace: cert-manager}
+          register: __r_trust_manager_native_state
+          no_log: true
+
+        - name: Require the native Trust Manager operand to be off
+          vars:
+            __trust_manager_feature_gate: "{{ __r_trust_manager_native_state.results[0] }}"
+          ansible.builtin.assert:
+            that:
+              - __trust_manager_feature_gate.api_found | default(false)
+              - __trust_manager_feature_gate.resources | length == 1
+              - (__trust_manager_feature_gate.resources[0].spec.featureSet | default('')) in ['', 'Default']
+              - __r_trust_manager_native_state.results[1].api_found | default(false)
+              - __r_trust_manager_native_state.results[1].resources | length == 0
+              - __r_trust_manager_native_state.results[2].api_found | default(false)
+              - __r_trust_manager_native_state.results[2].resources | length == 0
+            fail_msg: >-
+              Cannot verify that native Trust Manager is off. A fresh Helm install requires the default OpenShift feature set,
+              a readable TrustManager API with no cluster resource, and no existing trust-manager Deployment.
+
+        - name: Use the operator Bundle CRD for the new Helm release
+          ansible.builtin.set_fact:
+            __trust_manager_use_operator_crd: true

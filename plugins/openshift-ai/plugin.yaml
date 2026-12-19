@@ -5,9 +5,9 @@ order: 100
 
 operators:
   - name: nfd
-    version: 4.21.0-202610241344
+    version: 4.22.0-202611040403
     channel: stable
-    init_version: 4.21.0-202610241344
+    init_version: 4.22.0-202611040403
   - name: limitador-operator
     version: 1.4.2
     channel: stable
