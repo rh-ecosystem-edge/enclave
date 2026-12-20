@@ -1,0 +1,36 @@
+name: Setup temporary stable CI Ansible
+description: Install locked Ansible for the runner prerequisite check only
+runs:
+  using: composite
+  steps:
+    - name: Install job-local Ansible if missing
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        # dev-scripts installs its Ansible commands in the system local bin.
+        printf 'ENCLAVE_CI_DEVSCRIPTS_ADD_LOCAL_BIN=1\n' >> "$GITHUB_ENV"
+
+        if command -v ansible >/dev/null; then
+          exit 0
+        fi
+
+        # The job's cluster pull secret is only needed by later steps.
+        unset PULL_SECRET
+
+        # Use the same pinned uv as setup_ansible.sh and the CI image.
+        setup_dir=$(mktemp -d "$RUNNER_TEMP/enclave-ci-ansible.XXXXXX")
+        curl -fsSL https://astral.sh/uv/0.11.13/install.sh -o "$setup_dir/install-uv.sh"
+        UV_UNMANAGED_INSTALL="$setup_dir/bin" sh "$setup_dir/install-uv.sh"
+
+        export UV_PROJECT_ENVIRONMENT="$setup_dir/venv"
+        export UV_PYTHON_INSTALL_DIR="$setup_dir/python"
+        export UV_CACHE_DIR="$setup_dir/cache"
+        uv_bin="$setup_dir/bin/uv"
+        if ! "$uv_bin" python find --system --no-python-downloads 3.12 >/dev/null 2>&1; then
+          "$uv_bin" python install --no-bin 3.12
+        fi
+        "$uv_bin" sync --locked --no-dev --no-install-project
+        "$UV_PROJECT_ENVIRONMENT/bin/ansible" --version
+        # Keep dev-scripts and sudo on their own PATH.
+        printf 'ENCLAVE_CI_PREREQUISITES_BIN=%s\n' "$UV_PROJECT_ENVIRONMENT/bin" >> "$GITHUB_ENV"
