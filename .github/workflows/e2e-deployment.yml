@@ -68,7 +68,8 @@ jobs:
     runs-on: [self-hosted, pr-validation-aws]
     timeout-minutes: 5
     outputs:
-      should_run: ${{ steps.decision.outputs.should_run }}
+      should_run: ${{ steps.decision.outputs.should_run == 'true' || steps.decision.outputs.clair_import_required == 'true' }}
+      clair_import_required: ${{ steps.decision.outputs.clair_import_required }}
       storage_plugins: ${{ steps.decision.outputs.storage_plugins }}
       additional_sno_vm: ${{ steps.decision.outputs.additional_sno_vm }}
 
@@ -84,6 +85,7 @@ jobs:
           storage-plugin: ${{ inputs.storage-plugin }}
           force-run: ${{ inputs.force-run }}
           additional-sno-vm: ${{ inputs.additional-sno-vm }}
+          clair-import-dispatch: ${{ github.event_name == 'workflow_dispatch' && contains(format(',{0},', inputs.enabled-plugins), ',clair-import,') }}
 
   # ---------------------------------------------------------------------------
   # Single-mode E2E deployment (connected or disconnected, per inputs.mode)
@@ -92,6 +94,8 @@ jobs:
     name: E2E ${{ inputs.mode }} (${{ matrix.storage-plugin }})
     needs: check-e2e-needed
     if: needs.check-e2e-needed.outputs.should_run == 'true'
+    outputs:
+      clair_import_outcome: ${{ steps.clair_import.outcome }}
     # OpenShift AI/SNO gets a dedicated storage-less runner regardless of storage plugin;
     # disconnected ODF without SNO uses the ODF pool, and other E2E jobs use the standard pool.
     runs-on: ${{ needs.check-e2e-needed.outputs.additional_sno_vm == 'true' && fromJSON('["self-hosted", "enclave-large-sno-openshift-ai-aws"]') || (inputs.mode == 'disconnected' && matrix.storage-plugin == 'odf') && fromJSON('["self-hosted", "enclave-large-odf-aws"]') || fromJSON('["self-hosted", "enclave-large-aws"]') }}
@@ -462,6 +466,13 @@ jobs:
         id: osac_smoke
         run: make -f Makefile.ci osac-smoke
 
+      - name: Verify Clair import
+        id: clair_import
+        if: needs.check-e2e-needed.outputs.clair_import_required == 'true'
+        env:
+          CLAIR_IMPORT_CHECK: 'true'
+        run: make -f Makefile.ci deploy-plugin PLUGIN=clair-import
+
       # Stop the in-flight sampler before post-mortem collection so its logs
       # under artifacts/inflight are flushed and shipped by Upload artifacts.
       - name: Stop resource sampler
@@ -696,6 +707,7 @@ jobs:
             ["deploy_amq_streams"]="Deploy amq-streams plugin"
             ["deploy_osac"]="Deploy osac plugin"
             ["osac_smoke"]="Run OSAC CLI smoke test"
+            ["clair_import"]="Verify Clair import"
           )
 
           step_order=(
@@ -726,6 +738,7 @@ jobs:
             deploy_amq_streams
             deploy_osac
             osac_smoke
+            clair_import
           )
 
           FAILED_STEP=""
@@ -786,10 +799,16 @@ jobs:
           NEEDED_RESULT: ${{ needs.check-e2e-needed.result }}
           SHOULD_RUN: ${{ needs.check-e2e-needed.outputs.should_run }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          CLAIR_IMPORT_REQUIRED: ${{ needs.check-e2e-needed.outputs.clair_import_required }}
+          CLAIR_IMPORT_OUTCOME: ${{ needs.e2e.outputs.clair_import_outcome }}
           MODE: ${{ inputs.mode }}
         run: |
           if [ "$NEEDED_RESULT" != "success" ]; then
             echo "check-e2e-needed did not succeed ($NEEDED_RESULT) — failing gate." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$CLAIR_IMPORT_REQUIRED" = "true" ] && [ "$CLAIR_IMPORT_OUTCOME" != "success" ]; then
+            echo "Required Clair import did not succeed (${CLAIR_IMPORT_OUTCOME:-missing}); failing gate." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           if [ "$SHOULD_RUN" != "true" ]; then
