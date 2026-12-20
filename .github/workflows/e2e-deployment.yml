@@ -754,6 +754,17 @@ jobs:
           echo "### Mirror Registry Status" >> $GITHUB_STEP_SUMMARY
           ssh $SSH_OPTS cloud-user@$LZ_IP "podman ps --filter name=quay --format 'table {{.Names}}\t{{.Status}}'" >> $GITHUB_STEP_SUMMARY || true
 
+      # Temporary diagnostic for this baseline branch.
+      - name: Run Clair import baseline
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'test/clair-import-baseline-stable'
+        id: clair_import
+        env:
+          CLAIR_IMPORT_CHECK: 'true'
+        run: make -f Makefile.ci deploy-plugin PLUGIN=clair-import
+
       - name: Collect artifacts
         if: always()
         uses: ./.github/actions/collect-artifacts
@@ -928,6 +939,7 @@ jobs:
             ["bootstrap_discovery"]="Bootstrap: Discovery"
             ["deploy_addon_plugin"]="Deploy - Addon Plugin (example)"
             ["verify_cluster"]="Verify cluster deployment"
+            ["clair_import"]="Run Clair import baseline"
           )
 
           step_order=(
@@ -945,6 +957,7 @@ jobs:
             bootstrap_discovery
             deploy_addon_plugin
             verify_cluster
+            clair_import
           )
 
           FAILED_STEP=""
