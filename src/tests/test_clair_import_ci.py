@@ -237,7 +237,7 @@ def test_verify_clair_import_uses_the_command_result(
     (tmp_path / "callback.json").write_text(json.dumps(callback))
     ansible = mock_bin / "ansible-playbook"
     ansible.write_text(
-        '#!/bin/bash\n'
+        "#!/bin/bash\n"
         '[[ "$*" == "playbooks/deploy-plugin.yaml -e @vars.yaml -e plugin_name=clair-import" ]] || exit 99\n'
         f"cat callback.json\nexit {playbook_rc}\n"
     )
