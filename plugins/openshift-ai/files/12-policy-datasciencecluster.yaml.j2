@@ -27,27 +27,23 @@ spec:
           compliant: 2h
           noncompliant: 45s
         object-templates:
-        # Create DataScienceCluster with KServe Only
+        # Use the API served by both RHOAI 3.5 and 3.6 during upgrades.
         - complianceType: mustonlyhave
           metadataComplianceType: musthave
           objectDefinition:
-            apiVersion: datasciencecluster.opendatahub.io/v1
+            apiVersion: datasciencecluster.opendatahub.io/v2
             kind: DataScienceCluster
             metadata:
               name: default-dsc
             spec:
               components:
-                codeflare:
-                  managementState: Removed
                 dashboard:
                   managementState: Removed
-                datasciencepipelines:
+                aipipelines:
                   managementState: Removed
                 kserve:
                   managementState: Managed
                 kueue:
-                  managementState: Removed
-                modelmeshserving:
                   managementState: Removed
                 ray:
                   managementState: Removed
