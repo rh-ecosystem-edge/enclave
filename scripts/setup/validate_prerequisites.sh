@@ -102,7 +102,9 @@ echo ""
 echo "2. Checking required commands..."
 check_command "virsh" "libvirt-client"
 check_command "virt-install" "virt-install"
-check_command "ansible" "ansible"
+# Scope the optional job-local Ansible directory to this lookup.
+PATH="${ENCLAVE_CI_PREREQUISITES_BIN:+${ENCLAVE_CI_PREREQUISITES_BIN}:}$PATH" \
+    check_command "ansible" "ansible"
 check_command "jq" "jq"
 check_command "git" "git"
 check_command "make" "make"
