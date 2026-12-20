@@ -37,7 +37,7 @@ on:
         type: boolean
         default: false
       enabled-plugins:
-        description: 'Comma-separated list of plugins to deploy (default: storage plugin only)'
+        description: 'Comma-separated plugins (default: storage only). Include clair-import to verify it on this manual run.'
         required: false
         type: string
         default: ''
