@@ -262,7 +262,7 @@ wheels = [
 
 [[package]]
 name = "certbot"
-version = "5.11.0"
+version = "5.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "acme" },
@@ -275,9 +275,9 @@ dependencies = [
     { name = "pyrfc3339" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/9d/98c4801e594b68a34f4604093ee9a16b0122aa137117c85b4cc6da43adba/certbot-5.11.0.tar.gz", hash = "sha256:c18e66171a8a0c2c7d8b4a48d25657c0c6e3df7d5924a3ecf2216ebe61408bd2", size = 713857, upload-time = "2026-12-09T00:29:04.577Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/1f/8dec7868252e6281f46083208dc627ac9205068291d89e0bfe272e91b912/certbot-5.12.0.tar.gz", hash = "sha256:e97419410ef125091882fbd8b14229d3a743c563724a354d682ad639a45fee96", size = 712306, upload-time = "2026-12-15T21:22:51.108Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/94/53ebb3aefd856991ea65823f5862aa3c64f6211e67689b08e43f3f1de63c/certbot-5.11.0-py3-none-any.whl", hash = "sha256:75740c60d13009386e36fa7696529b7374b9ee2a4d2ad54082bbb4b987765699", size = 784461, upload-time = "2026-12-09T00:28:51.783Z" },
+    { url = "https://files.pythonhosted.org/packages/18/91/7bc7e36212e7b3c59a69234b2e50bfd8443cdd06d90751d1783757c89617/certbot-5.12.0-py3-none-any.whl", hash = "sha256:77d3f9c7d618194ff3499ce0c971a4c0debae9226c3e23e9f8d64f858a2a1684", size = 785291, upload-time = "2026-12-15T21:22:33.932Z" },
 ]
 
 [[package]]
@@ -581,7 +581,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "certbot", specifier = "==5.11.0" },
+    { name = "certbot", specifier = "==5.12.0" },
     { name = "certbot-dns-hetzner", specifier = "==4.0.0" },
     { name = "click", specifier = "==8.5.1" },
     { name = "cryptography", specifier = "==50.0.2" },
