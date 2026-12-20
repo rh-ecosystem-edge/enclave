@@ -7,6 +7,10 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+
+        # dev-scripts installs its Ansible commands in the system local bin.
+        printf 'ENCLAVE_CI_DEVSCRIPTS_ADD_LOCAL_BIN=1\n' >> "$GITHUB_ENV"
+
         if command -v ansible >/dev/null; then
           exit 0
         fi
