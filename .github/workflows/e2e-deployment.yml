@@ -462,6 +462,18 @@ jobs:
         id: osac_smoke
         run: make -f Makefile.ci osac-smoke
 
+      # Temporary diagnostic for this baseline branch.
+      - name: Run Clair import baseline
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'test/clair-import-baseline-main' &&
+          inputs.mode == 'disconnected'
+        id: clair_import
+        env:
+          CLAIR_IMPORT_CHECK: 'true'
+        run: make -f Makefile.ci deploy-plugin PLUGIN=clair-import
+
       # Stop the in-flight sampler before post-mortem collection so its logs
       # under artifacts/inflight are flushed and shipped by Upload artifacts.
       - name: Stop resource sampler
@@ -696,6 +708,7 @@ jobs:
             ["deploy_amq_streams"]="Deploy amq-streams plugin"
             ["deploy_osac"]="Deploy osac plugin"
             ["osac_smoke"]="Run OSAC CLI smoke test"
+            ["clair_import"]="Run Clair import baseline"
           )
 
           step_order=(
@@ -726,6 +739,7 @@ jobs:
             deploy_amq_streams
             deploy_osac
             osac_smoke
+            clair_import
           )
 
           FAILED_STEP=""
