@@ -1509,10 +1509,12 @@ package gets the previous channel. The previous channel holds only
 mirrors ignore `upgradeFrom`. The PR operator catalog check fails when:
 
 - such a channel change leaves a package with a baseline pin uncovered, or
-  covers it with a channel or version other than the baseline pin;
+  covers it with a channel or version other than the baseline pin. This also
+  applies when the previous release mirrored the package for a
+  `csvMirror: true` operator and the package now has its own operator entry;
 - `upgradeFrom` covers a package that has no baseline pin;
 - the filtered catalog does not serve `upgradeFrom.version` in
-  `upgradeFrom.channel` for a covered package.
+  `upgradeFrom.channel` for a covered package;
 - a package that the previous release mirrored for a `csvMirror: true`
   operator is no longer in `csvNames`. Its existing Subscription would lose its
   catalog entry, so dropping a package is not supported.

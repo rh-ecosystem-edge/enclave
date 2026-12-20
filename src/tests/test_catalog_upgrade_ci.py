@@ -731,6 +731,43 @@ def test_csv_mirror_channel_change_requires_the_baseline_upgrade_from(
     assert _check_pin(tmp_path, "odf-dependencies", base, target) == ("FAIL", finding)
 
 
+@pytest.mark.parametrize(
+    ("upgrade_from", "result"),
+    [
+        (None, ("FAIL", MISSING_UPGRADE_FROM)),
+        (
+            ("stable-4.21", "4.21.18-rhodf"),
+            (
+                "PASS",
+                (
+                    "one feasible catalog route via skipRange: "
+                    "4.21.18-rhodf → 4.22.9-rhodf. OLM may select different hops."
+                ),
+            ),
+        ),
+    ],
+)
+def test_standalone_pin_replacing_a_csv_mirror_package_requires_upgrade_from(
+    tmp_path: Path, upgrade_from: tuple[str, str] | None, result: tuple[str, str]
+) -> None:
+    """A channel change from a csvMirror baseline pin needs upgradeFrom."""
+    _write_channels(
+        tmp_path,
+        "odf-dependencies",
+        {"stable-4.22": ["4.22.9-rhodf"], "stable-4.21": ["4.21.18-rhodf"]},
+    )
+    base = Pin(
+        "stable-4.21",
+        "4.21.18-rhodf",
+        "odf-dependencies",
+        requires_upgrade_from=True,
+    )
+    target = Pin(
+        "stable-4.22", "4.22.9-rhodf", "odf-dependencies", upgrade_from=upgrade_from
+    )
+    assert _check_pin(tmp_path, "odf-dependencies", base, target) == result
+
+
 def test_single_package_channel_change_does_not_require_upgrade_from(
     tmp_path: Path,
 ) -> None:

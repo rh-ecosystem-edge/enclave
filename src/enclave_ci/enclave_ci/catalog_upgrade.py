@@ -20,10 +20,10 @@
    range could not be evaluated, report an inconclusive warning.
 5. For a pin covered by `upgradeFrom` (all of the operator's packages, or
    those in `upgradeFrom.packages`), require a baseline pin and that version in
-   the `upgradeFrom` channel of the filtered catalog. When a `csvMirror` pin
-   changes channel, require `upgradeFrom` to cover it with the baseline channel
-   and version, so that Subscriptions still on the baseline channel stay
-   resolvable.
+   the `upgradeFrom` channel of the filtered catalog. When a pin changes channel
+   and its baseline or target pin belongs to a `csvMirror` operator, require
+   `upgradeFrom` to cover it with the baseline channel and version, so that
+   Subscriptions still on the baseline channel stay resolvable.
 6. Fail when a `csvMirror` package that the baseline mirrored is no longer
    mirrored, because its existing Subscription would stop resolving.
 """
@@ -340,7 +340,7 @@ def _upgrade_from_finding(
     """Explain why the pin's upgradeFrom cannot keep the previous channel served."""
     if (
         base is not None
-        and target.requires_upgrade_from
+        and (base.requires_upgrade_from or target.requires_upgrade_from)
         and base.channel != target.channel
         and target.upgrade_from != (base.channel, base.version)
     ):
