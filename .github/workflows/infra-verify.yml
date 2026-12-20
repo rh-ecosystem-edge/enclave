@@ -78,6 +78,15 @@ jobs:
           check-system-resources: 'true'
           check-libvirt: 'true'
 
+      # Temporary for PR #1260. Revert before merge.
+      - name: Setup temporary stable CI Ansible
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.number == 1260 &&
+          github.event.pull_request.base.ref == 'stable' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/setup-ci-ansible
+
       - name: Allocate unique subnet for cluster
         id: allocate_subnet
         uses: ./.github/actions/allocate-subnet

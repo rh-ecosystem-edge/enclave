@@ -366,7 +366,8 @@ environment: setup-dev-scripts
 	@echo "=========================================="
 	@echo ""
 	@echo "Step 1: Validating prerequisites..."
-	@./scripts/setup/validate_prerequisites.sh
+	@PATH="$${ENCLAVE_CI_PREREQUISITES_BIN:+$${ENCLAVE_CI_PREREQUISITES_BIN}:}$$PATH" \
+		./scripts/setup/validate_prerequisites.sh
 	@echo ""
 	@echo "Step 2: Configuring dev-scripts environment..."
 	@./scripts/setup/configure_devscripts.sh
