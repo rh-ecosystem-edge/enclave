@@ -366,8 +366,7 @@ environment: setup-dev-scripts
 	@echo "=========================================="
 	@echo ""
 	@echo "Step 1: Validating prerequisites..."
-	@PATH="$${ENCLAVE_CI_PREREQUISITES_BIN:+$${ENCLAVE_CI_PREREQUISITES_BIN}:}$$PATH" \
-		./scripts/setup/validate_prerequisites.sh
+	@./scripts/setup/validate_prerequisites.sh
 	@echo ""
 	@echo "Step 2: Configuring dev-scripts environment..."
 	@./scripts/setup/configure_devscripts.sh
@@ -375,8 +374,11 @@ environment: setup-dev-scripts
 	@echo "Step 3: Creating infrastructure (VMs, networks, BMC)..."
 	@echo "  (Using lock to prevent conflicts with parallel runners)"
 	@./scripts/utils/with_libvirt_lock.sh sh -c \
-	    "cd \"$(DEV_SCRIPTS_PATH)\" && CONFIG=$(CONFIG_NAME) make infra_only && \
-	     \"$(CURDIR)/scripts/infrastructure/configure_gpu_passthrough.sh\""
+	    'cd "$$1" && \
+	     PATH="$$PATH$${ENCLAVE_CI_DEVSCRIPTS_ADD_LOCAL_BIN:+:/usr/local/bin}" \
+	     CONFIG="$$2" make infra_only && "$$3"' \
+	    sh "$(DEV_SCRIPTS_PATH)" "$(CONFIG_NAME)" \
+	    "$(CURDIR)/scripts/infrastructure/configure_gpu_passthrough.sh"
 	@echo ""
 	@echo "Step 4: Verifying networks were created..."
 	@./scripts/infrastructure/verify_networks.sh
