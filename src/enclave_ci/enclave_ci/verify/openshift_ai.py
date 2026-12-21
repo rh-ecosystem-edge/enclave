@@ -113,6 +113,7 @@ def dsc_problems(dsc: Item | None) -> list[str]:
 
 
 def _items(cluster: Cluster, *args: str) -> tuple[list[Item], str | None]:
+    """List resources as JSON and return a diagnostic if the query fails."""
     result = cluster.oc("get", *args, "-o", "json")
     doc = parse_json(result)
     if doc is None:
@@ -152,6 +153,7 @@ def _report_state(
         compact_args: tuple[str, ...] | None = None,
         tail: int = 0,
     ) -> None:
+        """Report a command's output, using compact arguments for log-only output."""
         selected = compact_args if compact_args is not None and not summary else args
         report_command(cluster, report, title, *selected, tail=tail, summary=summary)
 
@@ -292,6 +294,7 @@ def _report_state(
 
 
 def _report_failure_diagnostics(sno: Cluster, report: Report) -> None:
+    """Report SNO InstallPlans, unhealthy pods, and recent events."""
     report_command(
         sno,
         report,

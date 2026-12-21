@@ -157,6 +157,7 @@ def conditions(item: Item) -> list[Condition]:
 
 
 def _name(item: Item) -> str:
+    """Read the resource name, defaulting to a question mark if it is missing."""
     return str(item.get("metadata", {}).get("name", "?"))
 
 
@@ -207,10 +208,12 @@ def _condition_problems(
 
 
 def _condition_not_true(cond: Condition, *types: str) -> bool:
+    """Match any of the given condition types whose status is not True."""
     return cond.get("type") in types and cond.get("status") != "True"
 
 
 def _condition_true(cond: Condition, *types: str) -> bool:
+    """Match any of the given condition types whose status is True."""
     return cond.get("type") in types and cond.get("status") == "True"
 
 

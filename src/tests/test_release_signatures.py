@@ -166,6 +166,7 @@ def test_pull_secret_authfile_missing_data(
 def _skopeo(
     stdout: str = "", returncode: int = 0, stderr: str = ""
 ) -> subprocess.CompletedProcess[str]:
+    """Build a fake skopeo result with the requested exit status and output."""
     return subprocess.CompletedProcess(["skopeo"], returncode, stdout, stderr)
 
 
@@ -287,6 +288,7 @@ def _patch_gate(
     """Stub oc for admin-gates, admin-acks and the admin-acks patch."""
 
     def fake_oc(args: list[str]) -> subprocess.CompletedProcess[str]:
+        """Return the matching ConfigMap data or the configured patch result."""
         if "admin-gates" in args:
             return oc_result(stdout=_configmap(gates))
         if "patch" in args:
@@ -297,6 +299,7 @@ def _patch_gate(
 
 
 def _patched(mock_oc: MagicMock) -> bool:
+    """Check whether the recorded oc calls include a patch."""
     return any("patch" in call.args[0] for call in mock_oc.call_args_list)
 
 
@@ -359,6 +362,7 @@ def _patch_reconcile(
     missing: list[MissingSignature],
     checked: int = 1,
 ) -> MagicMock:
+    """Stub registry reads and signature results, returning the gate acknowledgment mock."""
     mocker.patch(f"{MODULE}.get_release_mirrors", return_value=mirrors)
     mocker.patch(
         f"{MODULE}.pull_secret_authfile"

@@ -240,6 +240,7 @@ def _upstream_problems(sno: Cluster, expected: str) -> tuple[list[str], list[str
 def _report_update_service_diagnostics(
     hub: Cluster, sno: Cluster, name: str, report: Report
 ) -> None:
+    """Report hub policy placement and compliance alongside SNO configuration state."""
     replicated = f"{POLICY_NS}.{POLICY}"
     report.line("Diagnostics:")
     report_command(
@@ -303,6 +304,7 @@ def verify_sno_update_service(
     owners: list[str] = []
 
     def check() -> list[str]:
+        """Check policy compliance and the upstream URL, caching the expected URL."""
         nonlocal owners
         if "expected" not in state:
             expected, problem = _expected_upstream_from_hub(hub)

@@ -568,10 +568,12 @@ def test_get_cluster_operators_invalid_json_empty_stdout(
 
 
 def _make_operator(name: str, conditions: list[dict]) -> dict:
+    """Build a minimal ClusterOperator with the given status conditions."""
     return {"metadata": {"name": name}, "status": {"conditions": conditions}}
 
 
 def _healthy_conditions() -> list[dict]:
+    """Return conditions for an available, upgradeable, and non-degraded operator."""
     return [
         {"type": "Degraded", "status": "False"},
         {"type": "Available", "status": "True"},

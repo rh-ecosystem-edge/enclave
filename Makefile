@@ -53,7 +53,7 @@ help:
 	@echo "Development targets:"
 	@echo "  make dev-env                          - Install all Python dependencies (uv sync)"
 	@echo "  make python-format                    - Format and lint reconcile/ with ruff"
-	@echo "  make python-linter-test               - Check formatting and linting (no fixes)"
+	@echo "  make python-linter-test               - Check formatting, linting, and function docstrings"
 	@echo "  make python-unit-test                 - Run unit tests with coverage"
 	@echo "  make python-types-test                - Run mypy type checks"
 	@echo ""
@@ -148,6 +148,7 @@ python-format:
 python-linter-test:
 	uv run ruff check --no-fix src/
 	uv run ruff format --check src/
+	uv run python src/enclave_ci/enclave_ci/check_function_docstrings.py
 
 python-unit-test: ## Run unit tests
 	uv run --all-packages pytest --cov --cov-report=term-missing

@@ -56,11 +56,13 @@ def registry_auth(authfile: Path | None, pull_secret: str) -> Generator[Registry
 
 
 def _sha256(path: Path) -> str:
+    """Return the hex-encoded SHA-256 checksum of a file."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _download(url: str, checksum: str, archive: Path) -> None:
+    """Replace the destination archive only after verifying the downloaded checksum."""
     archive.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=archive.parent, delete_on_close=False) as download:
         with requests.get(url, stream=True, timeout=(15, 120)) as response:

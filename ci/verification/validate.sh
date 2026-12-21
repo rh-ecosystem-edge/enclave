@@ -285,6 +285,14 @@ validate_python() {
         failed=1
     fi
 
+    echo "Checking function docstrings..."
+    if python3 src/enclave_ci/enclave_ci/check_function_docstrings.py; then
+        print_success "Function docstring check passed"
+    else
+        print_error "Function docstring check failed"
+        failed=1
+    fi
+
     echo "Running mypy..."
     if mypy; then
         print_success "mypy check passed"

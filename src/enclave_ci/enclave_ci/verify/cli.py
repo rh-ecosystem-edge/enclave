@@ -19,6 +19,7 @@ _DNS1123_RE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 
 
 def _lz_ip(_ctx: click.Context, _param: click.Parameter, value: str) -> str:
+    """Validate and normalize the Landing Zone IP address."""
     try:
         return str(ipaddress.ip_address(value))
     except ValueError as err:
@@ -26,12 +27,14 @@ def _lz_ip(_ctx: click.Context, _param: click.Parameter, value: str) -> str:
 
 
 def _lz_user(_ctx: click.Context, _param: click.Parameter, value: str) -> str:
+    """Validate the Landing Zone login name."""
     if not _USER_RE.fullmatch(value):
         raise click.BadParameter(f"not a valid user name: {value!r}")
     return value
 
 
 def _sno_name(_ctx: click.Context, _param: click.Parameter, value: str) -> str:
+    """Require the SNO cluster name to be a DNS-1123 label."""
     if not _DNS1123_RE.fullmatch(value):
         raise click.BadParameter(f"not a DNS-1123 label: {value!r}")
     return value
@@ -107,6 +110,7 @@ def _sno_options(func: Callable[..., None]) -> Callable[..., None]:
 def _sno_clusters(
     lz_ip: str, lz_user: str, session_dir: str, sno_name: str
 ) -> tuple[Cluster, Cluster, Report]:
+    """Build hub and SNO clients on the same Landing Zone and initialize the report."""
     lz = LandingZone(lz_ip, lz_user)
     hub = Cluster(lz, session_dir, hub_kubeconfig(session_dir))
     sno = Cluster(lz, session_dir, f"{session_dir}/{sno_name}-kubeconfig")

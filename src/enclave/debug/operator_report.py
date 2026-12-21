@@ -14,6 +14,7 @@ def _catalog_subscription(report: JsonObject) -> JsonObject:
 
 
 def _selected_package(catalog: JsonObject) -> JsonObject | None:
+    """Find the package advertised by the selected CatalogSource."""
     return next(
         (
             package
@@ -26,6 +27,7 @@ def _selected_package(catalog: JsonObject) -> JsonObject | None:
 
 
 def _catalog_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
+    """Yield findings about CatalogSource health and advertised packages and channels."""
     catalog = report["catalog"]
     if not catalog:
         return
@@ -62,6 +64,7 @@ def _catalog_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
 
 
 def _plan_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
+    """Yield findings about InstallPlan status, approval, and target CSV coverage."""
     plans = report["install_plans"]
     if plans is None:
         return
@@ -97,6 +100,7 @@ def _plan_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
 
 
 def _graph_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
+    """Flag advertised targets that lack an upgrade path from the installed CSV."""
     graph = report["catalog_graph"]
     if graph is None:
         return
@@ -115,6 +119,7 @@ def _graph_findings(report: JsonObject) -> Iterator[tuple[str, str]]:
 
 
 def _findings(report: JsonObject) -> Iterator[tuple[str, str]]:
+    """Yield finding codes and messages from the collected upgrade evidence."""
     desired = report["desired_state"]
     subscription = report["subscription"]
     if not desired["install_on_management"]:
@@ -172,12 +177,14 @@ def findings(report: JsonObject) -> list[dict[str, str]]:
 
 
 def _value(value: object) -> str:
+    """Convert a value to display text, labeling falsey values as unset."""
     return str(value) if value else "unset"
 
 
 def _subscription_lines(
     subscription: JsonObject | None, unavailable: bool
 ) -> Iterator[str]:
+    """Render the Subscription state or indicate why no state can be shown."""
     yield "Subscription"
     if subscription is None:
         yield "  Unavailable" if unavailable else "  Absent"
@@ -198,6 +205,7 @@ def _subscription_lines(
 
 
 def _plan_lines(report: JsonObject) -> Iterator[str]:
+    """Render InstallPlan status and the state of each target CSV."""
     yield "InstallPlans and CSVs"
     plans = report["install_plans"]
     if not plans:
@@ -223,6 +231,7 @@ def _plan_lines(report: JsonObject) -> Iterator[str]:
 
 
 def _catalog_lines(catalog: JsonObject | None) -> Iterator[str]:
+    """Render the CatalogSource, its pod images, and advertised package channels."""
     yield "Catalog"
     if catalog is None:
         yield "  No Subscription catalog available."
@@ -255,6 +264,7 @@ def _catalog_lines(catalog: JsonObject | None) -> Iterator[str]:
 
 
 def _graph_lines(graph: JsonObject) -> Iterator[str]:
+    """Render the catalog graph's channel, targets, and upgrade edges."""
     yield "Catalog graph"
     yield f"  Image: {graph['image']}"
     if not graph["channel_present"]:

@@ -45,7 +45,7 @@ ci/docs/         CI-related documentation (runner setup, workflow guides, troubl
 ```bash
 # Python
 make python-unit-test     # pytest with coverage required (see pyproject.toml)
-make python-linter-test   # ruff formatting check
+make python-linter-test   # Ruff and function docstring checks
 make python-types-test    # mypy strict type checking
 make python-format        # auto-format Python code
 
@@ -100,8 +100,9 @@ including the `hatchling` build backend in each `[build-system] requires`. Membe
 dependencies live in the member's own `pyproject.toml`, not in a root group.
 
 **Style & types.** Strict mypy — every function needs type annotations. ruff with an
-88-char line limit, comprehensive linting and import sorting. Use the custom
-exception hierarchy with descriptive messages.
+88-char line limit, comprehensive linting and import sorting. Every function and
+method needs a docstring, including private and nested definitions. Use the
+custom exception hierarchy with descriptive messages.
 
 **Tests.** A single test tree in `src/tests/` covers every package, including the
 members (member tests import the member package, e.g.

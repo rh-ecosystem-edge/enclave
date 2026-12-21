@@ -23,6 +23,7 @@ class ChartResolutionError(Exception):
 
 
 def _prerelease_key(value: str) -> list[tuple[int, int, str]]:
+    """Build a sort key that ranks numeric identifiers before alphanumeric ones."""
     if not value:
         return []
     key: list[tuple[int, int, str]] = []

@@ -89,6 +89,7 @@ def is_excluded(ref: str, exclude_contains: list[str]) -> bool:
 
 
 def _parse_crictl_images_list(text: str) -> list[dict]:
+    """Decode the image list from command output that may contain leading noise."""
     match = re.search(r"\[\s*\{", text)
     if not match:
         return []
@@ -105,6 +106,7 @@ def _parse_crictl_images_list(text: str) -> list[dict]:
 
 
 def _refs_from_field(img: dict, keys: tuple[str, ...]) -> list[str]:
+    """Collect valid normalized digest references from the requested image fields."""
     refs: list[str] = []
     for key in keys:
         for repo_ref in img.get(key) or []:
@@ -115,6 +117,7 @@ def _refs_from_field(img: dict, keys: tuple[str, ...]) -> list[str]:
 
 
 def _dedupe_ordered(values: list[str]) -> list[str]:
+    """Remove duplicates while preserving the order of first occurrence."""
     unique: list[str] = []
     for value in values:
         if value not in unique:
@@ -123,6 +126,7 @@ def _dedupe_ordered(values: list[str]) -> list[str]:
 
 
 def _select_repo_digests(rd_vals: list[str]) -> list[str]:
+    """Keep only the last repository digest when multiple aliases are present."""
     if not rd_vals:
         return []
     # crictl can report multiple repoDigests for one image ID (same image mirrored under
@@ -135,9 +139,11 @@ def _digest_refs_from_image(
     excludes: list[str],
     seen: set[str],
 ) -> list[str]:
+    """Collect new digest references for an image, preferring its repo digest fields."""
     refs: list[str] = []
 
     def emit(out: str) -> None:
+        """Record a reference if it is neither excluded nor already seen."""
         if is_excluded(out, excludes) or out in seen:
             return
         seen.add(out)

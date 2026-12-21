@@ -96,6 +96,7 @@ print(json.dumps({{"items": response}}))
 
 
 def _run(name: str, *args: str) -> Result:
+    """Invoke the operator-upgrade command with the supplied options."""
     return CliRunner().invoke(cli, ["debug", "operator-upgrade", name, *args])
 
 
@@ -413,6 +414,7 @@ def graph_api(api: Path) -> tuple[Path, str, str]:
 
 
 def _write_graph_config(config: Path, work: Path, domain: str = "example.test") -> None:
+    """Write a minimal global config with a working directory and base domain."""
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(f"workingDir: {work}\nbaseDomain: {domain}\n", encoding="utf-8")
 
@@ -429,6 +431,7 @@ def mirror_credentials() -> dict[str, dict[str, str]]:
 def _write_registry_files(
     work: Path, credentials: dict[str, dict[str, str]]
 ) -> tuple[Path, Path]:
+    """Create an empty mirror CA file and a pull secret with fixture credentials."""
     ca = work / "data/quay-rootCA/rootCA.pem"
     ca.parent.mkdir(parents=True)
     ca.touch()

@@ -34,6 +34,7 @@ from tests.cert_helpers import (
 def _generate_intermediate_with_aia(
     tmp_path: Path, parent_cert_path: Path, parent_key_path: Path, aia_url: str
 ) -> str:
+    """Issue a test intermediate CA certificate with the given issuer URL."""
     key = tmp_path / "inter_aia.key"
     csr = tmp_path / "inter_aia.csr"
     cert = tmp_path / "inter_aia.crt"
@@ -103,6 +104,7 @@ def _generate_intermediate_with_aia(
 def _make_result(
     returncode: int = 0, stdout: str = "", stderr: str = ""
 ) -> CompletedProcess[str]:
+    """Build a fake subprocess result from the supplied status and output."""
     r: CompletedProcess[str] = CompletedProcess(args=[], returncode=returncode)
     r.stdout = stdout
     r.stderr = stderr
@@ -495,6 +497,7 @@ def _make_issue_cert_side_effect(san: str) -> object:
     """Return an issue_cert side_effect that creates a fake certbot live dir."""
 
     def side_effect(config_dir: Path, *_args: object, **_kwargs: object) -> None:
+        """Write placeholder certificate and key files for the requested SAN."""
         live_dir = config_dir / "live" / san
         live_dir.mkdir(parents=True, exist_ok=True)
         for fname in ("fullchain.pem", "privkey.pem", "chain.pem"):
@@ -507,6 +510,7 @@ class TestCliIngressApi:
     """Tests for the ingress-api command."""
 
     def _env(self) -> dict[str, str]:
+        """Return dummy Hetzner and ACME settings for the ingress-api tests."""
         return {
             "HETZNER_API_TOKEN": "tok",
             "ACME_EMAIL": "a@b.com",
@@ -587,6 +591,7 @@ class TestCliIronic:
     """Tests for the ironic command."""
 
     def _env(self) -> dict[str, str]:
+        """Return dummy Hetzner and ACME settings for the ironic tests."""
         return {
             "HETZNER_API_TOKEN": "tok",
             "ACME_EMAIL": "a@b.com",
