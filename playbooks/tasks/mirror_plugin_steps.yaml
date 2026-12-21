@@ -46,3 +46,16 @@
     - plugin.registries is defined
     - disconnected | default(true) | bool
   tags: mirror
+
+# Recorded only when this run mirrors the plugin itself (plugin_mirror).
+- name: "{{ plugin_name }} | Record mirror-plugin operation"
+  ansible.builtin.include_tasks:
+    file: tasks/enclave_operation/record.yaml
+    apply:
+      tags: mirror
+  vars:
+    enclave_operation: mirror-plugin
+    enclave_operation_details:
+      plugin: "{{ plugin.name }}"
+  when: plugin_mirror | default(false) | bool
+  tags: mirror

@@ -1,0 +1,175 @@
+"""Installation history: an append-only record of Enclave operations.
+
+The history lives at ``<workingDir>/enclave/history.jsonl``. It is a JSON Lines
+file: one JSON object per line, one line per completed Enclave modification
+operation (bootstrap, sync, upgrade, plugin mirror/deploy, ...). An entry
+looks like this (wrapped here for readability)::
+
+    {"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin",
+     "result": "success", "line": "4.21", "identity": "0.1.4",
+     "cluster_version": "4.21.32", "user": "cloud-user",
+     "log": "/home/cloud-user/logs/20261221_160000",
+     "details": {"plugin": "openshift-ai", "type": "addon"}}
+
+``v`` is the entry format version. ``details`` holds operation-specific data.
+``cluster_version`` and ``log`` are null when unknown. Readers must ignore
+fields they don't know, and entries whose ``result`` is not ``success``, so
+the format can grow without breaking older readers.
+
+The history is a log of what happened, not an inventory of the current state.
+
+Appends hold an exclusive ``flock`` on the file so concurrent operations
+cannot interleave lines, and are flushed with ``fsync`` before returning.
+Reads hold a shared lock and skip lines that are not valid JSON objects.
+"""
+
+import fcntl
+import getpass
+import json
+import logging
+import os
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from enclave.version.errors import HistoryError
+
+logger = logging.getLogger(__name__)
+
+HISTORY_RELATIVE_PATH = Path("enclave") / "history.jsonl"
+ENTRY_FORMAT_VERSION = 1
+RESULT_SUCCESS = "success"
+OPERATIONS = (
+    "bootstrap",
+    "sync",
+    "upgrade",
+    "deploy-cluster",
+    "mirror-plugin",
+    "deploy-plugin",
+)
+UNKNOWN_USER = "unknown"
+HISTORY_DIR_MODE = 0o755
+HISTORY_FILE_MODE = 0o644
+
+
+def history_path(working_dir: Path) -> Path:
+    """Return the installation history file path for ``working_dir``."""
+    return working_dir / HISTORY_RELATIVE_PATH
+
+
+def utc_timestamp() -> str:
+    """Return the current UTC time as an ISO 8601 string with a Z suffix."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def current_user() -> str:
+    """Return the name of the user running the operation, or ``unknown``."""
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return UNKNOWN_USER
+
+
+@dataclass(frozen=True)
+class HistoryEntry:
+    """One completed operation in the installation history."""
+
+    op: str
+    line: str
+    identity: str
+    cluster_version: str | None
+    user: str
+    log: str | None
+    ts: str
+    details: dict[str, Any] = field(default_factory=dict)
+    result: str = RESULT_SUCCESS
+
+    def to_json(self) -> str:
+        """Serialize the entry as a single JSON line (without the newline)."""
+        return json.dumps({
+            "v": ENTRY_FORMAT_VERSION,
+            "ts": self.ts,
+            "op": self.op,
+            "result": self.result,
+            "line": self.line,
+            "identity": self.identity,
+            "cluster_version": self.cluster_version,
+            "user": self.user,
+            "log": self.log,
+            "details": self.details,
+        })
+
+
+def _write_locked(path: Path, data: str) -> None:
+    """Append ``data`` to ``path`` under an exclusive lock and fsync it."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, HISTORY_FILE_MODE)
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def append_entry(path: Path, entry: HistoryEntry) -> None:
+    """Append ``entry`` to the history file at ``path``, creating it if needed.
+
+    Raises HistoryError when the file cannot be written.
+    """
+    try:
+        path.parent.mkdir(mode=HISTORY_DIR_MODE, parents=True, exist_ok=True)
+        _write_locked(path, f"{entry.to_json()}\n")
+    except OSError as exc:
+        raise HistoryError(f"Cannot write installation history {path}: {exc}") from exc
+
+
+def _read_locked(path: Path) -> list[str]:
+    """Return the lines of ``path``, read under a shared lock."""
+    with path.open(encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_SH)
+        try:
+            return fh.readlines()
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def read_entries(path: Path) -> list[dict[str, Any]]:
+    """Return every valid entry in the history file, oldest first.
+
+    A missing file yields an empty list. Blank lines are skipped; lines that
+    are not JSON objects are skipped with a warning. Raises HistoryError when
+    the file exists but cannot be read.
+    """
+    try:
+        lines = _read_locked(path)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise HistoryError(f"Cannot read installation history {path}: {exc}") from exc
+
+    entries: list[dict[str, Any]] = []
+    for number, raw in enumerate(lines, start=1):
+        if not raw.strip():
+            continue
+        try:
+            entry = json.loads(raw)
+        except json.JSONDecodeError:
+            entry = None
+        if not isinstance(entry, dict):
+            logger.warning(
+                "Skipping invalid installation history line %s:%d", path, number
+            )
+            continue
+        entries.append(entry)
+    return entries
+
+
+def last_success(path: Path) -> dict[str, Any] | None:
+    """Return the newest successful entry in the history file, or None."""
+    for entry in reversed(read_entries(path)):
+        if entry.get("result") == RESULT_SUCCESS:
+            return entry
+    return None

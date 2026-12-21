@@ -138,6 +138,71 @@ make -f Makefile.ci validate-migrations
 
 ---
 
+## Release Line and Installation History
+
+### Release line and identity
+
+Each Enclave release belongs to a **release line**: the management cluster OpenShift minor version
+it installs and upgrades to (e.g. `4.21`). It is read from the `default: true` entry of
+`openshift_versions` in the shipped `defaults/platforms.yaml`. Overrides in `config/platforms.yaml`
+don't change it.
+
+The **identity** names the exact code. It's the content of the `.version` file in release
+tarballs (a tag for tagged releases, a commit sha otherwise). In a git checkout without
+`.version` it's the `HEAD` commit sha, with a `-dirty` suffix if tracked files have local changes.
+
+`bootstrap.sh`, `sync.sh` and `upgrade.sh` print both at the start of every run, together with
+the last operation recorded for the installation:
+
+```
+Enclave release line 4.21 | identity 0.1.4 | last operation: sync at 2026-12-21T16:00:00Z (line 4.21, identity 0.1.4)
+```
+
+Print it at any time with:
+
+```sh
+enclave version show --working-dir <workingDir>             # one-line header
+enclave version show --working-dir <workingDir> --format json
+```
+
+### Installation history
+
+Every Enclave operation that completes successfully appends one entry to
+`<workingDir>/enclave/history.jsonl`. Failed runs are not recorded.
+
+| Operation | Recorded by |
+|---|---|
+| `bootstrap` | a full `bootstrap.sh` run (single-step runs are not recorded) |
+| `sync` | `sync.sh` |
+| `upgrade` | `upgrade.sh` (`playbooks/upgrade.yaml`) |
+| `deploy-cluster` | `make deploy-cluster` (`playbooks/main.yaml`) |
+| `mirror-plugin` | `make mirror-plugin`, and `make deploy-plugin`, which mirrors before deploying |
+| `deploy-plugin` | `make deploy-plugin`, and each plugin deployed by bootstrap or `deploy-cluster` |
+
+The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per line:
+
+```json
+{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000", "details": {"plugin": "openshift-ai", "type": "addon"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | Entry format version |
+| `ts` | Completion time (UTC) |
+| `op` | Operation name |
+| `result` | Always `success` for now |
+| `line`, `identity` | Release line and identity of the code that ran |
+| `cluster_version` | Newest completed OpenShift version of the management cluster, `null` if it couldn't be read |
+| `user` | User that ran the operation |
+| `log` | Log file of the run, `null` if unknown |
+| `details` | Operation-specific data (e.g. the plugin name) |
+
+The history is a log of what happened, not the current state. For example, the enabled plugins
+are still defined by `enabled_plugins` in `config/global.yaml`. Don't edit the file by hand.
+Tools that read it ignore unknown fields and entries whose `result` isn't `success`.
+
+---
+
 ## Resources
 
 - [Enclave Deployment Guide](DEPLOYMENT_GUIDE.md)

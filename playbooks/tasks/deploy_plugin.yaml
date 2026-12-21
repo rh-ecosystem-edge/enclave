@@ -167,3 +167,15 @@
         KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
   when: lookup('ansible.builtin.fileglob', plugin_dir ~ '/tasks/post-validate.yaml') | length > 0
   tags: post-validate
+
+- name: "{{ plugin_name }} | Record deploy-plugin operation"
+  ansible.builtin.include_tasks:
+    file: tasks/enclave_operation/record.yaml
+    apply:
+      tags: deploy
+  vars:
+    enclave_operation: deploy-plugin
+    enclave_operation_details:
+      plugin: "{{ plugin.name }}"
+      type: "{{ plugin.type }}"
+  tags: deploy

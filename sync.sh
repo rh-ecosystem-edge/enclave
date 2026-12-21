@@ -103,6 +103,8 @@ echo "Configuring environment .. "  | tee -a ${log}
     bash -e ./setup_ansible.sh 2>&1 | tee -a ${log}
 step_done
 
+enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
+
 echo "Validating Config .. " | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/validation/validate-schema.yaml -e fresh=false --tags validate-config
     bash ./validations.sh --skip-check-leftovers 2>&1 | tee -a "${log}"
@@ -135,4 +137,8 @@ step_done
 
 echo "ACM ClusterImageSets .." | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/06-day2.yaml -e fresh=false --tags acm-cis
+step_done
+
+echo "Recording sync in the installation history .." | tee -a "${log}"
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/record-operation.yaml -e fresh=false -e enclave_operation=sync
 step_done

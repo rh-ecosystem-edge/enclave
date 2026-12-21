@@ -123,3 +123,9 @@
           when:
             - upgrade_operators | default(true) | bool
             - plugin_operator_names | length > 0
+
+    - name: Record upgrade operation
+      ansible.builtin.include_tasks:
+        file: tasks/enclave_operation/record.yaml
+      vars:
+        enclave_operation: upgrade

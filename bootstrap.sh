@@ -280,15 +280,32 @@ step_write_migration_tasks() {
     step_done
 }
 
+# Print the release line and identity of this code, plus the last operation
+# recorded in the installation history. Never fails the run.
+print_enclave_version() {
+    if command -v enclave >/dev/null 2>&1; then
+        enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
+    fi
+}
+
+# Record the completed bootstrap in the installation history.
+record_bootstrap() {
+    echo "Recording bootstrap in the installation history .. " | tee -a "${log}"
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/record-operation.yaml $EXTRA_VARS -e enclave_operation=bootstrap
+    step_done
+}
+
 # --- Execution ---
 
 if [ -n "${run_step}" ]; then
     # Single step mode: convert step name to function name (e.g., download-content -> step_download_content)
     func_name="step_${run_step//-/_}"
+    print_enclave_version
     "$func_name"
 else
     # Full run mode: execute all steps sequentially
     step_setup
+    print_enclave_version
     step_validate
     step_download_content
     step_build_cache
@@ -300,6 +317,7 @@ else
     step_discovery
     step_partner_overlay
     step_write_migration_tasks
+    record_bootstrap
 fi
 
 # teardown / cleanout

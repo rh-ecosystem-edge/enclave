@@ -1,0 +1,160 @@
+"""Tests for the enclave.version.history installation history file."""
+
+import json
+import threading
+from pathlib import Path
+
+import pytest
+from pytest_mock import MockerFixture
+
+from enclave.version import history
+from enclave.version.errors import HistoryError
+from enclave.version.history import (
+    ENTRY_FORMAT_VERSION,
+    HistoryEntry,
+    append_entry,
+    history_path,
+    last_success,
+    read_entries,
+)
+
+
+def _entry(op: str = "upgrade", **overrides: object) -> HistoryEntry:
+    """Build a history entry with test defaults."""
+    values: dict[str, object] = {
+        "op": op,
+        "line": "4.21",
+        "identity": "0.1.4",
+        "cluster_version": "4.21.32",
+        "user": "cloud-user",
+        "log": "/logs/run",
+        "ts": "2026-12-21T16:00:00Z",
+    }
+    values.update(overrides)
+    return HistoryEntry(**values)  # type: ignore[arg-type]
+
+
+def test_history_path(tmp_path: Path) -> None:
+    """Place the history under <workingDir>/enclave/history.jsonl."""
+    assert history_path(tmp_path) == tmp_path / "enclave" / "history.jsonl"
+
+
+def test_entry_json_fields() -> None:
+    """Serialize every field, including the format version and details."""
+    data = json.loads(_entry(details={"plugin": "lvms"}).to_json())
+    assert data == {
+        "v": ENTRY_FORMAT_VERSION,
+        "ts": "2026-12-21T16:00:00Z",
+        "op": "upgrade",
+        "result": "success",
+        "line": "4.21",
+        "identity": "0.1.4",
+        "cluster_version": "4.21.32",
+        "user": "cloud-user",
+        "log": "/logs/run",
+        "details": {"plugin": "lvms"},
+    }
+
+
+def test_entry_json_is_single_line() -> None:
+    """Keep each entry on one line, even with newlines in values."""
+    assert "\n" not in _entry(details={"note": "a\nb"}).to_json()
+
+
+def test_append_creates_file_and_directory(tmp_path: Path) -> None:
+    """Create the parent directory and file on the first append."""
+    path = history_path(tmp_path)
+    append_entry(path, _entry())
+    assert path.is_file()
+    assert (path.stat().st_mode & 0o777) == history.HISTORY_FILE_MODE
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_append_keeps_order(tmp_path: Path) -> None:
+    """Append entries in order without rewriting earlier ones."""
+    path = history_path(tmp_path)
+    append_entry(path, _entry("bootstrap"))
+    append_entry(path, _entry("deploy-plugin"))
+    assert [entry["op"] for entry in read_entries(path)] == [
+        "bootstrap",
+        "deploy-plugin",
+    ]
+
+
+def test_concurrent_appends_do_not_interleave(tmp_path: Path) -> None:
+    """Concurrent appends each produce one complete, parseable line."""
+    path = history_path(tmp_path)
+    big = {"blob": "x" * 20000}
+    threads = [
+        threading.Thread(target=append_entry, args=(path, _entry(details=big)))
+        for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 8
+    assert all(json.loads(line)["details"] == big for line in lines)
+
+
+def test_append_unwritable_raises(tmp_path: Path) -> None:
+    """Raise HistoryError when the history location cannot be written."""
+    blocker = tmp_path / "enclave"
+    blocker.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(HistoryError, match="Cannot write"):
+        append_entry(history_path(tmp_path), _entry())
+
+
+def test_read_missing_file(tmp_path: Path) -> None:
+    """A missing history reads as empty."""
+    assert read_entries(history_path(tmp_path)) == []
+    assert last_success(history_path(tmp_path)) is None
+
+
+def test_read_skips_blank_and_invalid_lines(tmp_path: Path) -> None:
+    """Skip blank lines, invalid JSON and non-object lines."""
+    path = tmp_path / "history.jsonl"
+    path.write_text(
+        '{"op": "bootstrap"}\n\nnot json\n[1, 2]\n{"op": "sync"}\n', encoding="utf-8"
+    )
+    assert [entry["op"] for entry in read_entries(path)] == ["bootstrap", "sync"]
+
+
+def test_read_unreadable_raises(tmp_path: Path) -> None:
+    """Raise HistoryError when the history exists but cannot be read."""
+    path = tmp_path / "history.jsonl"
+    path.mkdir()
+    with pytest.raises(HistoryError, match="Cannot read"):
+        read_entries(path)
+
+
+def test_last_success_ignores_other_results(tmp_path: Path) -> None:
+    """Return the newest entry whose result is success."""
+    path = history_path(tmp_path)
+    append_entry(path, _entry("bootstrap"))
+    append_entry(path, _entry("sync"))
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"op": "upgrade", "result": "failure"}\n')
+    last = last_success(path)
+    assert last is not None
+    assert last["op"] == "sync"
+
+
+def test_current_user_fallback(mocker: MockerFixture) -> None:
+    """Return unknown when the user name cannot be determined."""
+    mocker.patch.object(history.getpass, "getuser", side_effect=OSError)
+    assert history.current_user() == history.UNKNOWN_USER
+
+
+def test_current_user() -> None:
+    """Return a non-empty user name in a normal environment."""
+    assert history.current_user()
+
+
+def test_utc_timestamp_format() -> None:
+    """Format timestamps as ISO 8601 UTC with a Z suffix."""
+    ts = history.utc_timestamp()
+    assert len(ts) == 20
+    assert ts.endswith("Z")
+    assert ts[10] == "T"
