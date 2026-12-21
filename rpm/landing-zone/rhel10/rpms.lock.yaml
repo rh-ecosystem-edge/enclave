@@ -1173,20 +1173,20 @@ arches:
     name: setup
     evr: 2.14.5-7.el10
     sourcerpm: setup-2.14.5-7.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/shadow-utils-4.15.0-13.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/shadow-utils-4.15.0-13.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 1413886
-    checksum: sha256:a3e7f56647fae40a6a5030d6a368148906ed60511754dbebe9427c4bb4f587ee
+    size: 1418374
+    checksum: sha256:cb16c8e32b97e7d4fb8903267b5857de671dad89aead8e1027702cc3b681c01b
     name: shadow-utils
-    evr: 2:4.15.0-13.el10
-    sourcerpm: shadow-utils-4.15.0-13.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/shadow-utils-subid-4.15.0-13.el10.x86_64.rpm
+    evr: 2:4.15.0-13.el10_3.1
+    sourcerpm: shadow-utils-4.15.0-13.el10_3.1.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/shadow-utils-subid-4.15.0-13.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 33343
-    checksum: sha256:faae431fedcbbad287d921cf6a5b8c208b352c8038c15a81a50b1af35c9ebdb0
+    size: 33125
+    checksum: sha256:8c37c70b614ef2b6738d893f2ede0e437cb666746cbd068b8b72bf48ca4500ab
     name: shadow-utils-subid
-    evr: 2:4.15.0-13.el10
-    sourcerpm: shadow-utils-4.15.0-13.el10.src.rpm
+    evr: 2:4.15.0-13.el10_3.1
+    sourcerpm: shadow-utils-4.15.0-13.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/sqlite-libs-3.46.1-7.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 768797
