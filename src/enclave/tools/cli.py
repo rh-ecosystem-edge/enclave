@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 def _load_certs_config(config_path: str) -> dict[str, Any]:
+    """Load the certificate settings as a YAML mapping and report errors through Click."""
     try:
         raw = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
     except OSError as exc:

@@ -19,6 +19,7 @@ class AddEnabledPluginError(RuntimeError):
 
 
 def _build_yaml() -> YAML:
+    """Configure a YAML round trip with preserved quotes and predictable indentation."""
     yaml = YAML()
     yaml.preserve_quotes = True
     yaml.indent(mapping=2, sequence=4, offset=2)

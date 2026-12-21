@@ -28,10 +28,12 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def _git(repo: Path, *args: str) -> None:
+    """Run Git in the test checkout and raise on failure."""
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
 def _write_yaml(path: Path, data: object) -> None:
+    """Write fixture data as YAML, creating parent directories as needed."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 

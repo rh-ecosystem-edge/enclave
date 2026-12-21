@@ -84,6 +84,7 @@ def lz_mirror_host(config: Item) -> str | None:
 
 
 def _curl_health(lz: Runner, url: str) -> CommandResult:
+    """Probe the URL from the Landing Zone and append the HTTP status to the output."""
     return lz.run(f"curl -sk -m 10 -w '\\n%{{http_code}}' {shlex.quote(url)}")
 
 

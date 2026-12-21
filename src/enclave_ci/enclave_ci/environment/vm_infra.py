@@ -653,6 +653,7 @@ def generate_macs(cfg: Config) -> dict[str, dict[str, str]]:
     seen: set = set()
 
     def assign(vm: str, nic: str) -> str:
+        """Reserve a MAC address for the NIC, increasing the salt on collisions."""
         salt = 0
         mac = _mac(cfg.cluster_name, vm, nic, salt)
         while mac in seen:

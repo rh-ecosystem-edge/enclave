@@ -87,6 +87,7 @@ def oc_result() -> OcResultFactory:
     def _make(
         stdout: str = "", returncode: int = 0, stderr: str = ""
     ) -> CompletedProcess[str]:
+        """Build a fake command result with the supplied status and output."""
         result: CompletedProcess[str] = CompletedProcess(args=[], returncode=returncode)
         result.stdout = stdout
         result.stderr = stderr
