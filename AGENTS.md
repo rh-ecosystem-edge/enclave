@@ -117,6 +117,10 @@ dependencies are importable.
 `make python-types-test` (mypy), `make python-linter-test` (ruff), `make
 python-format` (auto-format).
 
+**Documentation**
+- Every Python script and module must have a comprehensive module docstring
+  explaining what it does and how it works.
+
 ### Ansible (`playbooks/`)
 - Phase-based structure: numbered playbooks orchestrate reusable tasks from `playbooks/tasks/`
 - Tasks must be idempotent and re-runnable
@@ -152,6 +156,9 @@ warnings alone leaves ordinary module warnings visible.
   configs) must also be added to its matching schema file under `schemas/` (same base filename,
   e.g. `defaults/catalogs.yaml` → `schemas/catalogs.yaml`) in the same PR
 - Run `make -f Makefile.ci validate-json-schema` before opening a PR to catch missing schema entries
+- Avoid adding configuration properties that read values from external files.
+  For example, accept CA certificate contents directly instead of a path to a
+  certificate file.
 
 ### Makefiles
 
@@ -259,7 +266,7 @@ All PRs are automatically reviewed by CodeRabbit, configured per Red Hat Product
 - **Out-of-scope comments**: CodeRabbit may flag issues outside the scope of your PR. In such cases, create a separate PR to address them rather than expanding the current PR's scope
 - **Always mention `@coderabbitai`** when answering a comment, so the reply is routed back to the bot
 - **Always prefer replying in the comment's thread** over top-posting a new comment on the PR (top-post only when there is no thread to reply to, e.g. an outside-diff finding)
-- When all feedback is addressed, request approval: `@coderabbitai approve`
+- When all feedback is addressed and no coderabbit thread is unresolved, request approval: `@coderabbitai approve`.
 
 CodeRabbit's configuration enforces security best practices across injection prevention, cryptography, container hardening, supply chain security, and more. Comments should be taken seriously as they often flag real security or correctness issues.
 
