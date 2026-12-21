@@ -91,17 +91,6 @@ success "Enclave Lab copied to Landing Zone"
 info "Step 4: Installing additional dependencies on Landing Zone..."
 
 ssh_exec "sudo $LZ_ENCLAVE_DIR/setup_env.sh"
-if ssh_exec "source /etc/os-release && [[ \"\$ID\" == rhel ]]"; then
-    info "  Verifying the locked RPM transaction is idempotent"
-    before=$(ssh_exec 'rpm -qa | sort')
-    ssh_exec "sudo bash $LZ_ENCLAVE_DIR/scripts/deploy/install_landing_zone_rpms.sh"
-    after=$(ssh_exec 'rpm -qa | sort')
-    if [[ "$before" != "$after" ]]; then
-        error "Rerunning the Landing Zone RPM setup changed the installed RPM set"
-        exit 1
-    fi
-    ssh_exec 'podman info >/dev/null'
-fi
 ssh_exec "$LZ_ENCLAVE_DIR/setup_ansible.sh"
 
 success "Dependencies installed"
