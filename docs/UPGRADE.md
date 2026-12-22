@@ -172,12 +172,16 @@ Every Enclave operation that completes successfully appends one entry to
 
 | Operation | Recorded by |
 |---|---|
-| `bootstrap` | a full `bootstrap.sh` run (single-step runs are not recorded) |
+| `bootstrap` | the final `bootstrap.sh` step, `finalize` (run by a full `bootstrap.sh` or `--step finalize`) |
 | `sync` | `sync.sh` |
 | `upgrade` | `upgrade.sh` (`playbooks/upgrade.yaml`) |
 | `deploy-cluster` | `make deploy-cluster` (`playbooks/main.yaml`) |
 | `mirror-plugin` | `make mirror-plugin`, and `make deploy-plugin`, which mirrors before deploying |
 | `deploy-plugin` | `make deploy-plugin`, and each plugin deployed by bootstrap or `deploy-cluster` |
+
+The e2e CI deployments check the history at the end of every run (`make -f Makefile.ci
+verify-history`): it must hold exactly the operations the run performed, with the expected line,
+identity and plugin versions.
 
 The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per line:
 

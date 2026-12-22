@@ -27,7 +27,7 @@ usage() {
     echo "  day2                   Day-2 operations (Phase 6)"
     echo "  discovery              Discover nodes (Phase 7)"
     echo "  partner-overlay        Deploy partner overlay (optional)"
-    echo "  write-migration-tasks  Write migration tasks to disk"
+    echo "  finalize               Write migration tasks and record the bootstrap"
     exit "${1:-0}"
 }
 
@@ -61,7 +61,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Validate --step value if provided
-valid_steps="setup validate download-content build-cache acquire-hardware deploy post-install operators day2 discovery partner-overlay write-migration-tasks"
+valid_steps="setup validate download-content build-cache acquire-hardware deploy post-install operators day2 discovery partner-overlay finalize"
 if [ -n "$run_step" ]; then
     step_valid=false
     for s in $valid_steps; do
@@ -274,12 +274,6 @@ step_partner_overlay() {
     step_done
 }
 
-step_write_migration_tasks() {
-    echo "Writing migration tasks file .. " | tee -a ${log}
-    ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/write-migration-tasks.yaml $EXTRA_VARS
-    step_done
-}
-
 # Print the release line and identity of this code, plus the last operation
 # recorded in the installation history. Never fails the run.
 print_enclave_version() {
@@ -288,10 +282,10 @@ print_enclave_version() {
     fi
 }
 
-# Record the completed bootstrap in the installation history.
-record_bootstrap() {
-    echo "Recording bootstrap in the installation history .. " | tee -a "${log}"
-    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/record-operation.yaml $EXTRA_VARS -e enclave_operation=bootstrap
+step_finalize() {
+    echo "Writing migration tasks and recording the bootstrap .. " | tee -a "${log}"
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/finalize-bootstrap.yaml $EXTRA_VARS
+    print_enclave_version
     step_done
 }
 
@@ -316,8 +310,7 @@ else
     step_day2
     step_discovery
     step_partner_overlay
-    step_write_migration_tasks
-    record_bootstrap
+    step_finalize
 fi
 
 # teardown / cleanout

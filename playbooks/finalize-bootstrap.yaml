@@ -1,6 +1,6 @@
 ---
-# Bootstrap helper: seed the migration control file on a fresh install.
-# See playbooks/tasks/write_migration_tasks.yaml for the task logic.
+# Final bootstrap step: seed the migration control file on a fresh install,
+# then record the completed bootstrap in the installation history.
 
 - name: Write migration control file
   hosts: localhost
@@ -16,3 +16,8 @@
     - name: Seed migration control file
       ansible.builtin.include_tasks:
         file: tasks/write_migration_tasks.yaml
+
+- name: Record bootstrap operation
+  ansible.builtin.import_playbook: record-operation.yaml
+  vars:
+    enclave_operation: bootstrap

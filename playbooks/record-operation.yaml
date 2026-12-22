@@ -1,7 +1,7 @@
 ---
 # Record a completed Enclave operation in the installation history.
 #
-# Operations made of several playbook runs (bootstrap.sh, sync.sh) run this
+# Operations made of several playbook runs (bootstrap, sync) run or import this
 # playbook once all their steps have succeeded.
 #
 # Plugin versions: every enabled plugin is recorded as mirrored (disconnected

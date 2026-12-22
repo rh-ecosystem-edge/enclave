@@ -85,6 +85,17 @@ rsync -az --delete \
     "$ENCLAVE_DIR/" \
     "${LZ_SSH}:${LZ_ENCLAVE_DIR}/"
 
+# Release tarballs carry a .version file naming their code; the copy excludes
+# .git, so write the checkout's commit sha to give it the same identity.
+if [ ! -f "$ENCLAVE_DIR/.version" ]; then
+    if ENCLAVE_COMMIT=$(git -C "$ENCLAVE_DIR" rev-parse HEAD 2>/dev/null); then
+        ssh_exec "printf '%s' '$ENCLAVE_COMMIT' > $LZ_ENCLAVE_DIR/.version"
+        info "  Wrote .version: $ENCLAVE_COMMIT"
+    else
+        warning "  Cannot resolve the checkout commit; the copy has no .version"
+    fi
+fi
+
 success "Enclave Lab copied to Landing Zone"
 
 # Step 4: Install additional dependencies

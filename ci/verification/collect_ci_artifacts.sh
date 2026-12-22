@@ -453,6 +453,21 @@ collect_lz_deployment_logs() {
     fi
 }
 
+# Installation history and its consumer view, for debugging history verification.
+collect_lz_installation_history() {
+    local lz_ip="$1"
+
+    mkdir -p "${OUTPUT_DIR}/landing-zone/installation-history"
+    info "Collecting installation history from Landing Zone..."
+
+    scp_lz cloud-user@"$lz_ip":/home/cloud-user/sessions/1/enclave/history.jsonl \
+        "${OUTPUT_DIR}/landing-zone/installation-history/" 2>/dev/null \
+        || warn "No installation history found"
+    ssh_lz "$lz_ip" 'cd ~/enclave && PATH="$HOME/.local/bin:$PATH" enclave version show --working-dir ~/sessions/1 --format json' \
+        > "${OUTPUT_DIR}/landing-zone/installation-history/version-show.json" 2>/dev/null \
+        || warn "enclave version show failed"
+}
+
 collect_lz_pipeline_logs() {
     local lz_ip="$1"
 
@@ -1642,6 +1657,7 @@ collect_deployment() {
     collect_lz_rhsm "$lz_ip"
     collect_lz_deployment_logs "$lz_ip"
     collect_lz_pipeline_logs "$lz_ip"
+    collect_lz_installation_history "$lz_ip"
     collect_lz_config_files "$lz_ip"
     collect_lz_enclave_config "$lz_ip"
     collect_lz_helm_values "$lz_ip"
