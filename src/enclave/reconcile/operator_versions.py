@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import time
+from subprocess import CompletedProcess
 from typing import Any, Literal
 
 from enclave.utils import (
@@ -14,6 +15,34 @@ from enclave.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class OperatorVersionsError(RuntimeError):
+    """Base error for operator version reconciliation."""
+
+
+class OperatorCommandError(OperatorVersionsError):
+    """An oc command exited unsuccessfully."""
+
+
+class OperatorOutputError(OperatorVersionsError):
+    """An oc query returned unexpected output."""
+
+
+class OperatorInputError(OperatorVersionsError, ValueError):
+    """A Subscription reconciliation argument is invalid."""
+
+
+class OperatorTimeoutError(OperatorVersionsError, TimeoutError):
+    """An oc command or reconciliation wait timed out."""
+
+
+def _run_oc(args: list[str]) -> CompletedProcess[str]:
+    """Run an oc command and translate its timeout into an operator error."""
+    try:
+        return run_oc_command(args)
+    except TimeoutError as exc:
+        raise OperatorTimeoutError(str(exc)) from exc
 
 
 def csv_version_map(version: str, csv_names: list[str]) -> dict[str, str]:
@@ -37,9 +66,9 @@ def _update_subscription_channel(
     Returns a (changed, current_csv) tuple.
     """
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", channel) is None:
-        raise ValueError(f"Invalid operator channel {channel!r}")
+        raise OperatorInputError(f"Invalid operator channel {channel!r}")
 
-    result = run_oc_command([
+    result = _run_oc([
         "oc",
         "get",
         "subscription.operators.coreos.com",
@@ -55,7 +84,7 @@ def _update_subscription_channel(
             f"(exit {result.returncode})",
             result.stderr or "",
         )
-        raise RuntimeError(
+        raise OperatorCommandError(
             f"oc get subscription/{subscription_name} in {namespace} failed "
             f"(exit {result.returncode})"
         )
@@ -65,7 +94,7 @@ def _update_subscription_channel(
         current_channel = spec.get("channel")
         current_csv = (subscription.get("status") or {}).get("currentCSV")
     except (json.JSONDecodeError, AttributeError) as exc:
-        raise RuntimeError(
+        raise OperatorOutputError(
             f"oc get subscription/{subscription_name} in {namespace} "
             "returned unexpected output"
         ) from exc
@@ -90,7 +119,7 @@ def _update_subscription_channel(
     if dry_run:
         return True, current_csv
 
-    patch_result = run_oc_command([
+    patch_result = _run_oc([
         "oc",
         "patch",
         "subscription.operators.coreos.com",
@@ -108,7 +137,7 @@ def _update_subscription_channel(
             f"(exit {patch_result.returncode})",
             patch_result.stderr or "",
         )
-        raise RuntimeError(
+        raise OperatorCommandError(
             f"oc patch subscription/{subscription_name} in {namespace} failed "
             f"(exit {patch_result.returncode})"
         )
@@ -184,7 +213,7 @@ def _approve_plan(
     """Patch a single InstallPlan's spec.approved field to True.
 
     Logs the approval intent before acting. In dry-run mode the patch is
-    skipped. Raises RuntimeError if the oc patch command fails.
+    skipped. Raises OperatorCommandError if the oc patch command fails.
     """
     logger.info(
         "Approving InstallPlan %s for %s %s.",
@@ -194,7 +223,7 @@ def _approve_plan(
     )
     logger.info("[UPDATE] %s/%s:%s", namespace, csv_op_name, csv_version)
     if not dry_run:
-        patch_result = run_oc_command([
+        patch_result = _run_oc([
             "oc",
             "patch",
             "installplan.operators.coreos.com",
@@ -211,7 +240,7 @@ def _approve_plan(
                 f"oc patch installplan/{install_plan_name} failed (exit {patch_result.returncode})",
                 patch_result.stderr or "",
             )
-            raise RuntimeError(
+            raise OperatorCommandError(
                 f"oc patch installplan/{install_plan_name} failed (exit {patch_result.returncode})"
             )
         logger.info(
@@ -230,9 +259,7 @@ def _retry_install_plan_poll(
 ) -> None:
     """Sleep before retrying InstallPlan retrieval, or raise at the deadline."""
     if time.monotonic() >= deadline:
-        if cause is not None:
-            raise TimeoutError(timeout_message) from cause
-        raise TimeoutError(timeout_message)
+        raise OperatorTimeoutError(timeout_message) from cause
     logger.warning("%s; retrying in 10 seconds.", failure_message)
     time.sleep(10)
 
@@ -259,7 +286,7 @@ def _get_install_plans(
             ])
         except TimeoutError as exc:
             if deadline is None:
-                raise
+                raise OperatorTimeoutError(str(exc)) from exc
             _retry_install_plan_poll(
                 deadline,
                 f"oc get installplan in {namespace} timed out",
@@ -274,7 +301,7 @@ def _get_install_plans(
                 result.stderr or "",
             )
             if deadline is None:
-                raise RuntimeError(
+                raise OperatorCommandError(
                     f"oc get installplan in {namespace} failed "
                     f"(exit {result.returncode})"
                 )
@@ -289,7 +316,7 @@ def _get_install_plans(
         try:
             return json.loads(result.stdout)["items"]
         except (json.JSONDecodeError, KeyError) as exc:
-            raise RuntimeError(
+            raise OperatorOutputError(
                 f"oc get installplan in {namespace} returned unexpected output"
             ) from exc
 
@@ -348,7 +375,8 @@ def approve_install_plans(
     RequiresApproval phase whose CSVs are all known (present in
     approved_op_version_map) and do not exceed the desired version.
 
-    Raises RuntimeError on oc command failures or unexpected API output.
+    Raises OperatorVersionsError on oc command failures, timeouts, or
+    unexpected API output.
     """
     install_plans = _get_install_plans(namespace, None)
     _approve_pending_plans(dry_run, namespace, install_plans, approved_op_version_map)
@@ -368,7 +396,8 @@ def _approve_upgrade_path(
     an approved plan. The 30-minute deadline restarts whenever a plan is
     approved. Failed or timed-out queries are retried until the deadline.
 
-    Raises TimeoutError if no approvable progress is made within the deadline.
+    Raises OperatorTimeoutError if no approvable progress is made within the
+    deadline.
     """
     deadline = time.monotonic() + 30 * 60
     while True:
@@ -407,7 +436,7 @@ def _approve_upgrade_path(
 
 def _present_csvs(namespace: str) -> set[str]:
     """Return the names of the ClusterServiceVersions in a namespace."""
-    result = run_oc_command([
+    result = _run_oc([
         "oc",
         "get",
         "clusterserviceversion.operators.coreos.com",
@@ -421,14 +450,14 @@ def _present_csvs(namespace: str) -> set[str]:
             f"oc get clusterserviceversion failed (exit {result.returncode})",
             result.stderr or "",
         )
-        raise RuntimeError(
+        raise OperatorCommandError(
             f"oc get clusterserviceversion in {namespace} failed "
             f"(exit {result.returncode})"
         )
     try:
         return {csv["metadata"]["name"] for csv in json.loads(result.stdout)["items"]}
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise RuntimeError(
+        raise OperatorOutputError(
             f"oc get clusterserviceversion in {namespace} returned unexpected output"
         ) from exc
 
@@ -460,7 +489,9 @@ def reconcile(
     if channel is not None:
         name = subscription_name or (csv_names[0] if csv_names else "")
         if not name:
-            raise ValueError("A Subscription name is required when a channel is set")
+            raise OperatorInputError(
+                "A Subscription name is required when a channel is set"
+            )
         _update_subscription_channel(dry_run, namespace, name, channel)
         target_csvs = target_csv_names(op_version_map)
         if not dry_run:
@@ -479,15 +510,18 @@ def reconcile(
                 csv_version,
                 namespace,
             )
-            wait_for_resource_status(
-                "clusterserviceversion.operators.coreos.com",
-                f"{csv_name}.v{csv_version}",
-                "phase",
-                "Succeeded",
-                namespace=namespace,
-                timeout_minutes=30,
-                sleep_interval=10,
-            )
+            try:
+                wait_for_resource_status(
+                    "clusterserviceversion.operators.coreos.com",
+                    f"{csv_name}.v{csv_version}",
+                    "phase",
+                    "Succeeded",
+                    namespace=namespace,
+                    timeout_minutes=30,
+                    sleep_interval=10,
+                )
+            except TimeoutError as exc:
+                raise OperatorTimeoutError(str(exc)) from exc
             logger.info(
                 "CSV %s.v%s in namespace %s reached status.phase=Succeeded.",
                 csv_name,
