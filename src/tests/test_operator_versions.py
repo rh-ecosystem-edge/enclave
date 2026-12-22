@@ -34,6 +34,14 @@ def _plan(
     }
 
 
+def _plan_without_status(name: str, csv_names: list[str]) -> dict:
+    """Build an InstallPlan that OLM has created but not processed yet."""
+    return {
+        "metadata": {"name": name},
+        "spec": {"clusterServiceVersionNames": csv_names, "approved": True},
+    }
+
+
 def _plans(*plans: dict[str, Any]) -> str:
     """Serialize InstallPlans as `oc get installplan -o json` output."""
     return json.dumps({"items": list(plans)})
@@ -78,6 +86,32 @@ def test_approve_skips_non_requiring_approval(
     dry_run = False
     approve_install_plans(dry_run, "quay-enterprise", {"quay-operator": "3.15.3"})
     assert mock_run.call_count == 1
+
+
+@pytest.mark.parametrize("status", [None, {}])
+def test_approve_skips_plan_without_status_phase(
+    mocker: MockerFixture, oc_result: OcResultFactory, status: dict | None
+) -> None:
+    """Plans without a status phase are skipped; other plans are still approved."""
+    unprocessed = _plan_without_status("ip-new", ["quay-operator.v3.15.3"])
+    if status is not None:
+        unprocessed["status"] = status
+    pending = _plan("ip-abc", "RequiresApproval", ["quay-operator.v3.15.3"])
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=_plans(unprocessed, pending)),
+            oc_result(stdout="patched"),
+        ],
+    )
+    dry_run = False
+    approve_install_plans(dry_run, "quay-enterprise", {"quay-operator": "3.15.3"})
+    assert mock_run.call_count == 2
+    assert mock_run.call_args_list[1].args[0][1:4] == [
+        "patch",
+        "installplan.operators.coreos.com",
+        "ip-abc",
+    ]
 
 
 def test_approve_skips_unmanaged_csv(
@@ -326,6 +360,35 @@ def test_upgrade_path_approves_operator_plan_then_its_dependencies(
         if call.args[0][1] == "patch"
     ]
     assert patched == (["ip-odf"] if operator_approves else ["ip-odf", "ip-deps"])
+
+
+def test_upgrade_path_waits_for_a_plan_without_status(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A target plan without a status is not counted until OLM processes it."""
+    target_csv = ["openshift-gitops-operator.v1.22.3"]
+    unprocessed = _plan_without_status("ip-target", target_csv)
+    unprocessed["spec"]["approved"] = False
+    target = _plan("ip-target", "RequiresApproval", target_csv)
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=_plans(unprocessed)),
+            oc_result(stdout=_plans(target)),
+            oc_result(stdout="patched"),
+        ],
+    )
+    mock_sleep = mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+    mocker.patch("enclave.reconcile.operator_versions.time.monotonic", return_value=0.0)
+
+    _approve_upgrade_path(_GITOPS_NS, _GITOPS_MAP, _GITOPS_TARGET)
+
+    assert mock_sleep.call_count == 1
+    assert mock_run.call_args_list[2].args[0][1:4] == [
+        "patch",
+        "installplan.operators.coreos.com",
+        "ip-target",
+    ]
 
 
 def test_upgrade_path_returns_when_target_plan_already_approved(

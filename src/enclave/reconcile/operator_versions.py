@@ -329,15 +329,24 @@ def _approve_pending_plans(
 ) -> set[str]:
     """Approve RequiresApproval plans whose CSVs are within the approved range.
 
-    Plans in other phases, plans already approved, or plans with unmanaged /
-    too-new CSVs are skipped with an info log. Returns the CSV names of the
-    plans approved by this call.
+    Plans without a status phase, plans in other phases, plans already
+    approved, or plans with unmanaged / too-new CSVs are skipped with an info
+    log. OLM leaves a plan without a status until it first processes it, and
+    may abandon such a plan when it creates a replacement. Returns the CSV
+    names of the plans approved by this call.
     """
     approved_csvs: set[str] = set()
     for install_plan in install_plans:
         install_plan_name = install_plan["metadata"]["name"]
-        install_plan_status_phase = install_plan["status"]["phase"]
+        install_plan_status_phase = (install_plan.get("status") or {}).get("phase")
         install_plan_spec_csv_names = install_plan["spec"]["clusterServiceVersionNames"]
+        if install_plan_status_phase is None:
+            logger.info(
+                "Install plan %s has no status phase yet with csvNames %s",
+                install_plan_name,
+                install_plan_spec_csv_names,
+            )
+            continue
         if install_plan_status_phase != "RequiresApproval":
             logger.info(
                 "Install plan %s is in phase %s with csvNames %s",
