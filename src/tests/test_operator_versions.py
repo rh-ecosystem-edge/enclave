@@ -1,12 +1,15 @@
 """Unit tests for enclave.reconcile.operator_versions."""
 
 import json
+from subprocess import CompletedProcess
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
 
 from enclave.reconcile.operator_versions import (
+    RESTORE_APPROVAL_ANNOTATION,
     OperatorCommandError,
     OperatorInputError,
     OperatorOutputError,
@@ -1075,3 +1078,216 @@ def test_reconcile_multiple_csv_names(mocker: MockerFixture) -> None:
     called_names = [c.args[1] for c in mock_wait.call_args_list]
     assert "update-service-operator.v5.0.3" in called_names
     assert "another-csv.v5.0.3" in called_names
+
+
+# ---------------------------------------------------------------------------
+# Automatic approval window for csvMirror operators
+# ---------------------------------------------------------------------------
+
+ODF_NS = "openshift-storage"
+ODF_TARGET_CSV = "odf-operator.v4.21.18-rhodf"
+ODF_INSTALLED_CSV = "odf-operator.v4.20.7-rhodf"
+
+
+def odf_subscription(approval: str, restore_to: str | None = None) -> str:
+    """Serialize the odf-operator Subscription as `oc get -o json` output."""
+    annotations = (
+        {} if restore_to is None else {RESTORE_APPROVAL_ANNOTATION: restore_to}
+    )
+    return json.dumps({
+        "metadata": {"name": "odf-operator", "annotations": annotations},
+        "spec": {"channel": "stable-4.21", "installPlanApproval": approval},
+    })
+
+
+def approval_patches(mock_run: MagicMock) -> list[dict]:
+    """Return the JSON bodies of the oc patch calls made by the window."""
+    return [
+        json.loads(call.args[0][-1])
+        for call in mock_run.call_args_list
+        if call.args[0][1] == "patch"
+    ]
+
+
+def mock_odf_reconcile(
+    mocker: MockerFixture,
+    oc_result: OcResultFactory,
+    subscription: str,
+    present_csv: str,
+    *,
+    approve_error: Exception | None = None,
+) -> tuple[MagicMock, MagicMock]:
+    """Mock the calls reconcile makes for odf-operator; return (run_oc, events)."""
+    events = mocker.MagicMock()
+    mocker.patch(
+        "enclave.reconcile.operator_versions._update_subscription_channel",
+        return_value=(False, None),
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions._present_csvs",
+        return_value={present_csv},
+    )
+
+    def run_oc(argv: list[str]) -> CompletedProcess[str]:
+        if argv[1] == "patch":
+            events.patch(json.loads(argv[-1]))
+            return oc_result(stdout="patched")
+        return oc_result(stdout=subscription)
+
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command", side_effect=run_oc
+    )
+    events.attach_mock(
+        mocker.patch(
+            "enclave.reconcile.operator_versions._approve_upgrade_path",
+            side_effect=approve_error,
+        ),
+        "upgrade_path",
+    )
+    events.attach_mock(
+        mocker.patch("enclave.reconcile.operator_versions.approve_install_plans"),
+        "approve",
+    )
+    events.attach_mock(
+        mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status"),
+        "wait",
+    )
+    return mock_run, events
+
+
+def reconcile_odf(*, csv_mirror: bool = True, dry_run: bool = False) -> None:
+    """Reconcile odf-operator to 4.21.18 on stable-4.21."""
+    reconcile(
+        "4.21.18-rhodf",
+        ODF_NS,
+        ["odf-operator"],
+        dry_run,
+        channel="stable-4.21",
+        subscription_name="odf-operator",
+        csv_mirror=csv_mirror,
+    )
+
+
+AUTOMATIC_PATCH = {
+    "metadata": {"annotations": {RESTORE_APPROVAL_ANNOTATION: "Manual"}},
+    "spec": {"installPlanApproval": "Automatic"},
+}
+RESTORE_PATCH = {
+    "metadata": {"annotations": {RESTORE_APPROVAL_ANNOTATION: None}},
+    "spec": {"installPlanApproval": "Manual"},
+}
+
+
+def test_csv_mirror_upgrade_uses_automatic_approval_then_restores_manual(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A Manual csvMirror Subscription is Automatic only while the upgrade runs."""
+    mock_run, events = mock_odf_reconcile(
+        mocker, oc_result, odf_subscription("Manual"), ODF_INSTALLED_CSV
+    )
+    reconcile_odf()
+    assert [call[0] for call in events.mock_calls] == [
+        "patch",
+        "upgrade_path",
+        "wait",
+        "patch",
+    ]
+    assert approval_patches(mock_run) == [AUTOMATIC_PATCH, RESTORE_PATCH]
+
+
+def test_csv_mirror_subscription_already_automatic_is_left_alone(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """An Automatic Subscription without the restore annotation is not patched."""
+    mock_run, events = mock_odf_reconcile(
+        mocker, oc_result, odf_subscription("Automatic"), ODF_INSTALLED_CSV
+    )
+    reconcile_odf()
+    assert approval_patches(mock_run) == []
+    assert [call[0] for call in events.mock_calls] == ["upgrade_path", "wait"]
+
+
+def test_csv_mirror_restores_manual_left_by_an_interrupted_run(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A leftover restore annotation sets the Subscription back to Manual."""
+    mock_run, events = mock_odf_reconcile(
+        mocker, oc_result, odf_subscription("Automatic", "Manual"), ODF_TARGET_CSV
+    )
+    reconcile_odf()
+    assert [call[0] for call in events.mock_calls] == ["approve", "wait", "patch"]
+    assert approval_patches(mock_run) == [RESTORE_PATCH]
+
+
+def test_csv_mirror_restores_manual_when_the_upgrade_fails(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """Manual approval is restored even when the upgrade path raises."""
+    mock_run, _ = mock_odf_reconcile(
+        mocker,
+        oc_result,
+        odf_subscription("Manual"),
+        ODF_INSTALLED_CSV,
+        approve_error=TimeoutError("no plan"),
+    )
+    with pytest.raises(TimeoutError):
+        reconcile_odf()
+    assert approval_patches(mock_run) == [AUTOMATIC_PATCH, RESTORE_PATCH]
+
+
+@pytest.mark.parametrize(("csv_mirror", "dry_run"), [(False, False), (True, True)])
+def test_approval_window_needs_csv_mirror_and_a_real_run(
+    mocker: MockerFixture, oc_result: OcResultFactory, csv_mirror: bool, dry_run: bool
+) -> None:
+    """Without csvMirror, or in dry-run mode, the Subscription is not read or patched."""
+    mock_run, _ = mock_odf_reconcile(
+        mocker, oc_result, odf_subscription("Manual"), ODF_INSTALLED_CSV
+    )
+    reconcile_odf(csv_mirror=csv_mirror, dry_run=dry_run)
+    mock_run.assert_not_called()
+
+
+def test_approval_window_reports_subscription_read_failures(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A failed or unreadable Subscription query raises a typed error."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._update_subscription_channel",
+        return_value=(False, None),
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions._present_csvs",
+        return_value={ODF_INSTALLED_CSV},
+    )
+    run = mocker.patch("enclave.reconcile.operator_versions.run_oc_command")
+    errors: list[tuple[CompletedProcess[str], type[Exception], str]] = [
+        (oc_result(returncode=1, stderr="boom"), OperatorCommandError, "failed"),
+        (oc_result(stdout="[]"), OperatorOutputError, "unexpected output"),
+    ]
+    for result, error, message in errors:
+        run.return_value = result
+        with pytest.raises(error, match=message):
+            reconcile_odf()
+
+
+def test_approval_window_reports_patch_failures(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A failed approval patch raises OperatorCommandError."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._update_subscription_channel",
+        return_value=(False, None),
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions._present_csvs",
+        return_value={ODF_INSTALLED_CSV},
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=odf_subscription("Manual")),
+            oc_result(returncode=1, stderr="denied"),
+        ],
+    )
+    with pytest.raises(OperatorCommandError, match="oc patch subscription"):
+        reconcile_odf()

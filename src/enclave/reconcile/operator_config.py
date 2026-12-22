@@ -15,6 +15,7 @@ class OperatorEntry(NamedTuple):
     namespace: str
     csv_names: list[str]
     channel: str | None
+    csv_mirror: bool = False
 
 
 def read_operator_config(path: Path) -> dict[str, object]:
@@ -67,6 +68,12 @@ def validate_operator_entries(
                 f"{source}: operator entry {idx} has invalid 'csvNames': must be "
                 "a list of non-blank strings"
             )
+        csv_mirror = op.get("csvMirror", False)
+        if not isinstance(csv_mirror, bool):
+            raise click.ClickException(
+                f"{source}: operator entry {idx} has invalid 'csvMirror': "
+                f"{csv_mirror!r}"
+            )
         validated.append(
             OperatorEntry(
                 op["name"],
@@ -74,6 +81,7 @@ def validate_operator_entries(
                 op.get("namespace") or "",
                 csv_names or [op["name"]],
                 channel,
+                csv_mirror,
             )
         )
     return validated
