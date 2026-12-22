@@ -151,6 +151,7 @@ def _reconcile_operator_entries(entries: list[OperatorEntry], dry_run: bool) -> 
             dry_run,
             channel=entry.channel,
             subscription_name=entry.name,
+            csv_mirror=entry.csv_mirror,
         )
 
 
