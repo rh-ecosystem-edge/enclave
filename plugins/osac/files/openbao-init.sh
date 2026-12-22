@@ -1,8 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-# Bundled OpenBao bootstrap for OSAC (ported from osac-installer's osac-infra
-# bundled OpenBao). This is a dev/test secret store:
+# Bundled OpenBao bootstrap for OSAC. This is a dev/test secret store:
 # the unseal key and initial root token are persisted next to the data on the
 # PVC so the instance recovers after a restart. All dynamic values come from
 # the container environment so this script stays static (no templating):

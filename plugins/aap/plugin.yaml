@@ -5,7 +5,7 @@ order: 103
 
 operators:
   - name: ansible-automation-platform-operator
-    # Pre-Controller-4.7.17 build: newer ones reject OSAC's instance-group pod specs (osac-installer pins the same)
+    # Pre-Controller-4.7.17 build: newer ones reject OSAC's instance-group pod specs (the same build the OSAC chart pins)
     version: 2.6.0-0.1787258256
     channel: stable-2.6-cluster-scoped
     init_version: 2.6.0-0.1787258256

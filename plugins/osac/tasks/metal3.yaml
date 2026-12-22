@@ -1,0 +1,88 @@
+---
+# Metal3 inventory backend prerequisites.
+# Runs only when osacMetal3Enabled is true. The bare-metal fulfillment backend
+# registers BareMetalHosts in osacMetal3Namespace, so the cluster's
+# Provisioning resource must watch BareMetalHosts in every namespace instead of
+# only openshift-machine-api.
+#
+# If the resource does not exist, it is created with provisioningNetwork
+# Disabled (provisioning over the BMC virtual media, no separate provisioning
+# network). If it already exists, only spec.watchAllNamespaces is changed;
+# every other setting (provisioning network, interface, CIDR, TLS) is left
+# untouched. Enabling the "baremetal" cluster capability is required for the
+# Metal3 operators to run at all.
+
+- name: Check Metal3 CRDs are registered
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: "{{ item }}"
+  register: __r_metal3_crds
+  loop:
+    - baremetalhosts.metal3.io
+    - provisionings.metal3.io
+
+- name: Assert Metal3 CRDs are registered
+  ansible.builtin.assert:
+    that: >-
+      {{ item.resources | default([]) | length > 0 }}
+    fail_msg: >-
+      osacMetal3Enabled is true but the {{ item.item }} CRD is not registered.
+      Enable the "baremetal" cluster capability on the management cluster (it
+      is enabled by default unless disabled at install time) and re-run this
+      deployment.
+  loop: "{{ __r_metal3_crds.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Read Provisioning resource
+  kubernetes.core.k8s_info:
+    api_version: metal3.io/v1alpha1
+    kind: Provisioning
+    name: provisioning-configuration
+  register: __r_provisioning
+
+- name: Create Provisioning resource when missing
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: metal3.io/v1alpha1
+      kind: Provisioning
+      metadata:
+        name: provisioning-configuration
+      spec:
+        provisioningNetwork: Disabled
+        watchAllNamespaces: true
+  when: __r_provisioning.resources | default([]) | length == 0
+
+- name: Enable watchAllNamespaces on the existing Provisioning resource
+  kubernetes.core.k8s:
+    state: patched
+    definition:
+      apiVersion: metal3.io/v1alpha1
+      kind: Provisioning
+      metadata:
+        name: provisioning-configuration
+      spec:
+        watchAllNamespaces: true
+  when:
+    - __r_provisioning.resources | default([]) | length > 0
+    - not (__r_provisioning.resources[0].spec.watchAllNamespaces | default(false) | bool)
+
+- name: Read Provisioning resource after configuration
+  kubernetes.core.k8s_info:
+    api_version: metal3.io/v1alpha1
+    kind: Provisioning
+    name: provisioning-configuration
+  register: __r_provisioning_final
+
+- name: Assert Provisioning watchAllNamespaces is enabled
+  ansible.builtin.assert:
+    that:
+      - __r_provisioning_final.resources | default([]) | length > 0
+      - __r_provisioning_final.resources[0].spec.watchAllNamespaces | default(false) | bool
+    fail_msg: >-
+      Provisioning resource provisioning-configuration does not have
+      spec.watchAllNamespaces=true after configuration. The bare-metal
+      fulfillment backend cannot manage hosts outside openshift-machine-api
+      until this is enabled.

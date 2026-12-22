@@ -25,6 +25,7 @@
 #   14. Create config-as-code-manifest-ig secret (AAP license)
 #   15. Deploy the OpenBao secret store (via openbao.yaml)
 #   16. Provision the OSAC Kafka cluster (namespace, listener cert, Kafka CRs)
+#   17. Enable Metal3 watchAllNamespaces on the Provisioning resource (when osacMetal3Enabled)
 
 # =====================================================================
 # 1. Create osac namespace with ca-bundle label
@@ -936,6 +937,14 @@
 
 - name: Provision OSAC Kafka cluster
   ansible.builtin.include_tasks: kafka.yaml
+
+# =====================================================================
+# 17. Enable Metal3 watchAllNamespaces (when osacMetal3Enabled)
+# =====================================================================
+
+- name: Enable Metal3 watchAllNamespaces
+  ansible.builtin.include_tasks: metal3.yaml
+  when: osacMetal3Enabled | default(false) | bool
 
 # =====================================================================
 # Cleanup: remove CA bundle temp file

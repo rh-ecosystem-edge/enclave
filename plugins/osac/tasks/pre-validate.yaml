@@ -134,3 +134,29 @@
       Uninstall OSAC for a fresh install, or keep the Enclave revision that
       matches the installed chart. Set osacAllowChartVersionChange: true to
       proceed anyway.
+
+# 7. Metal3 inventory backend: Metal3 CRDs are registered (when osacMetal3Enabled)
+- name: Check Metal3 CRDs are registered (Metal3 inventory backend)
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: "{{ item }}"
+  register: __r_metal3_crds
+  loop:
+    - baremetalhosts.metal3.io
+    - provisionings.metal3.io
+  when: osacMetal3Enabled | default(false) | bool
+
+- name: Assert Metal3 CRDs are registered (Metal3 inventory backend)
+  ansible.builtin.assert:
+    that: >-
+      {{ item.resources | default([]) | length > 0 }}
+    fail_msg: >-
+      osacMetal3Enabled is true but the {{ item.item }} CRD is not registered.
+      Enable the "baremetal" cluster capability on the management cluster (it
+      is enabled by default unless disabled at install time) and re-run this
+      deployment.
+  loop: "{{ __r_metal3_crds.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: osacMetal3Enabled | default(false) | bool
