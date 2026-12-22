@@ -78,6 +78,13 @@
             - upgrade_operators | default(true) | bool
             - plugin_operator_names | length > 0
 
+        - name: Remember reconciled foundation plugins for the history
+          ansible.builtin.set_fact:
+            history_reconciled_plugins: "{{ history_reconciled_plugins | default([]) + plugin_operator_names }}"
+          when:
+            - upgrade_operators | default(true) | bool
+            - plugin_operator_names | length > 0
+
         - name: Print foundation plugin operator versions upgrade output
           ansible.builtin.debug:
             var: r_plugin_operator_versions_upgrade.stderr_lines
@@ -117,6 +124,13 @@
             - upgrade_operators | default(true) | bool
             - plugin_operator_names | length > 0
 
+        - name: Remember reconciled addon plugins for the history
+          ansible.builtin.set_fact:
+            history_reconciled_plugins: "{{ history_reconciled_plugins | default([]) + plugin_operator_names }}"
+          when:
+            - upgrade_operators | default(true) | bool
+            - plugin_operator_names | length > 0
+
         - name: Print addon plugin operator versions upgrade output
           ansible.builtin.debug:
             var: r_addon_plugin_operator_versions_upgrade.stderr_lines
@@ -129,3 +143,4 @@
         file: tasks/enclave_operation/record.yaml
       vars:
         enclave_operation: upgrade
+        enclave_operation_deployed_plugins: "{{ history_reconciled_plugins | default([]) }}"

@@ -53,6 +53,7 @@ def test_entry_json_fields() -> None:
         "user": "cloud-user",
         "log": "/logs/run",
         "details": {"plugin": "lvms"},
+        "plugins": {},
     }
 
 

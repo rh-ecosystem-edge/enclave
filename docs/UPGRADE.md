@@ -182,7 +182,7 @@ Every Enclave operation that completes successfully appends one entry to
 The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per line:
 
 ```json
-{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000", "details": {"plugin": "openshift-ai", "type": "addon"}}
+{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000", "details": {"plugin": "openshift-ai", "type": "addon"}, "plugins": {"openshift-ai": {"type": "addon", "target": "managed", "deployed": {"operators": {"rhods-operator": "3.5.6"}}}}}
 ```
 
 | Field | Meaning |
@@ -196,6 +196,37 @@ The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per 
 | `user` | User that ran the operation |
 | `log` | Log file of the run, `null` if unknown |
 | `details` | Operation-specific data (e.g. the plugin name) |
+| `plugins` | Versions of the plugins the operation mirrored or deployed (see below) |
+
+### Plugin versions
+
+`plugins` only holds the plugins that the operation touched. The versions come from the plugin
+descriptors (`plugins/<name>/plugin.yaml`) of the code that ran. Each plugin has:
+
+- `type`: `foundation` or `addon`.
+- `target`: where its operators run. `management` is the management cluster; `managed` means
+  managed clusters only (`installOperators: false`).
+- `mirrored`: the operator version range the operation mirrored, per operator package
+  (`channel`, `min`, `max`). A fresh mirror covers only each operator's `version`; other mirrors
+  start at its `init_version`.
+- `deployed`: the operator versions the operation deployed or reconciled, under `operators`.
+
+| Operation | `mirrored` | `deployed` |
+|---|---|---|
+| `bootstrap`, `deploy-cluster` | every enabled plugin | every enabled plugin |
+| `sync` | every enabled plugin | — |
+| `upgrade` | — | the plugins whose operators it reconciled |
+| `mirror-plugin` | that plugin | — |
+| `deploy-plugin` | — | that plugin |
+
+`mirrored` is only recorded in disconnected mode. For `managed` plugins, `deployed` is the version
+Enclave set when it applied the plugin; the versions running on each managed cluster are not
+recorded. Helm chart versions are not recorded.
+
+`enclave version show --working-dir <workingDir> --format json` reports the latest recorded
+`mirrored` and `deployed` parts of each plugin under `plugins`.
+
+### Reading the history
 
 The history is a log of what happened, not the current state. For example, the enabled plugins
 are still defined by `enabled_plugins` in `config/global.yaml`. Don't edit the file by hand.

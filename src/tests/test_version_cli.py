@@ -62,6 +62,7 @@ def test_show_after_record(tmp_path: Path) -> None:
     assert payload["line"] == "4.21"
     assert payload["identity"] == "0.1.4"
     assert payload["last_operation"]["op"] == "sync"
+    assert payload["plugins"] == {}
 
 
 @pytest.mark.usefixtures("fixed_code")
@@ -185,3 +186,35 @@ def test_record_write_error(tmp_path: Path) -> None:
     ])
     assert code == 1
     assert "Cannot write installation history" in output
+
+
+@pytest.mark.usefixtures("fixed_code")
+def test_record_plugins(tmp_path: Path) -> None:
+    """Record mirrored and deployed plugins from the shipped descriptors."""
+    wd = str(tmp_path)
+    code, _ = _invoke([
+        "history",
+        "record",
+        "--working-dir",
+        wd,
+        "--op",
+        "bootstrap",
+        "--mirrored-plugins",
+        "openshift-ai, lvms,,openshift-ai",
+        "--deployed-plugins",
+        "lvms",
+        "--fresh-mirror",
+    ])
+    assert code == 0
+    (entry,) = read_entries(history_path(tmp_path))
+    assert sorted(entry["plugins"]) == ["lvms", "openshift-ai"]
+    assert "deployed" in entry["plugins"]["lvms"]
+    assert "deployed" not in entry["plugins"]["openshift-ai"]
+    rhods = entry["plugins"]["openshift-ai"]["mirrored"]["rhods-operator"]
+    assert rhods["min"] == rhods["max"]
+
+    code, output = _invoke(["version", "show", "--working-dir", wd, "--format", "json"])
+    assert code == 0
+    plugins = json.loads(output)["plugins"]
+    assert plugins["openshift-ai"]["mirrored_ts"] == entry["ts"]
+    assert plugins["lvms"]["deployed"] == entry["plugins"]["lvms"]["deployed"]

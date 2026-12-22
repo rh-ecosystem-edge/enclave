@@ -9,9 +9,13 @@ looks like this (wrapped here for readability)::
      "result": "success", "line": "4.21", "identity": "0.1.4",
      "cluster_version": "4.21.32", "user": "cloud-user",
      "log": "/home/cloud-user/logs/20261221_160000",
-     "details": {"plugin": "openshift-ai", "type": "addon"}}
+     "details": {"plugin": "openshift-ai", "type": "addon"},
+     "plugins": {"openshift-ai": {"type": "addon", "target": "managed",
+                 "deployed": {"operators": {"rhods-operator": "3.5.6"}}}}}
 
 ``v`` is the entry format version. ``details`` holds operation-specific data.
+``plugins`` holds the plugin versions the operation mirrored or deployed (see
+:mod:`enclave.version.plugins`).
 ``cluster_version`` and ``log`` are null when unknown. Readers must ignore
 fields they don't know, and entries whose ``result`` is not ``success``, so
 the format can grow without breaking older readers.
@@ -83,6 +87,7 @@ class HistoryEntry:
     log: str | None
     ts: str
     details: dict[str, Any] = field(default_factory=dict)
+    plugins: dict[str, Any] = field(default_factory=dict)
     result: str = RESULT_SUCCESS
 
     def to_json(self) -> str:
@@ -98,6 +103,7 @@ class HistoryEntry:
             "user": self.user,
             "log": self.log,
             "details": self.details,
+            "plugins": self.plugins,
         })
 
 
@@ -167,9 +173,14 @@ def read_entries(path: Path) -> list[dict[str, Any]]:
     return entries
 
 
-def last_success(path: Path) -> dict[str, Any] | None:
-    """Return the newest successful entry in the history file, or None."""
-    for entry in reversed(read_entries(path)):
+def last_success_in(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the newest successful entry in ``entries`` (oldest first), or None."""
+    for entry in reversed(entries):
         if entry.get("result") == RESULT_SUCCESS:
             return entry
     return None
+
+
+def last_success(path: Path) -> dict[str, Any] | None:
+    """Return the newest successful entry in the history file, or None."""
+    return last_success_in(read_entries(path))

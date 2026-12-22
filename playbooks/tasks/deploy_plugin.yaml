@@ -178,4 +178,6 @@
     enclave_operation_details:
       plugin: "{{ plugin.name }}"
       type: "{{ plugin.type }}"
+    enclave_operation_deployed_plugins:
+      - "{{ plugin.name }}"
   tags: deploy

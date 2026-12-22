@@ -57,5 +57,7 @@
     enclave_operation: mirror-plugin
     enclave_operation_details:
       plugin: "{{ plugin.name }}"
+    enclave_operation_mirrored_plugins: >-
+      {{ [plugin.name] if (disconnected | default(true) | bool) else [] }}
   when: plugin_mirror | default(false) | bool
   tags: mirror

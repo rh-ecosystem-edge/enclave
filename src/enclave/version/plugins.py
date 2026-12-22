@@ -1,0 +1,166 @@
+"""Plugin versions recorded in the installation history.
+
+Each history entry has a ``plugins`` field holding only the plugins that its
+operation touched. A plugin is recorded with up to two parts:
+
+* ``mirrored``: the operator version range the operation mirrored, per
+  operator package (``channel``, ``min``, ``max``). The range runs from the
+  operator's ``init_version`` to its ``version``, or is just ``version`` for
+  fresh mirrors.
+* ``deployed``: the operator versions the operation deployed or reconciled,
+  per operator package, under ``operators``.
+
+The values come from the plugin descriptors (``plugins/<name>/plugin.yaml``)
+shipped with the running code. Helm chart versions are not recorded, because
+they can be templated from plugin configuration. ``target`` says where the
+plugin's operators run: ``management`` or ``managed`` (``installOperators:
+false``).
+
+:func:`plugin_state` folds a list of entries into the latest recorded
+``mirrored`` and ``deployed`` parts of each plugin.
+"""
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from enclave.utils import package_data_path
+from enclave.version.history import RESULT_SUCCESS
+
+logger = logging.getLogger(__name__)
+
+TARGET_MANAGEMENT = "management"
+TARGET_MANAGED = "managed"
+PLUGIN_PARTS = ("mirrored", "deployed")
+
+
+def _load_descriptor(plugins_dir: Path, name: str) -> dict[str, Any] | None:
+    """Return the descriptor of plugin ``name``, or None with a warning."""
+    path = plugins_dir / name / "plugin.yaml"
+    try:
+        descriptor = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        logger.warning("Not recording plugin %s: cannot load %s: %s", name, path, exc)
+        return None
+    if not isinstance(descriptor, dict):
+        logger.warning("Not recording plugin %s: %s is not a mapping", name, path)
+        return None
+    return descriptor
+
+
+def _operators(descriptor: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the descriptor's operator entries that have a name and a version."""
+    operators = descriptor.get("operators")
+    if not isinstance(operators, list):
+        return []
+    return [
+        op
+        for op in operators
+        if isinstance(op, dict)
+        and isinstance(op.get("name"), str)
+        and isinstance(op.get("version"), str)
+    ]
+
+
+def _mirrored(operators: list[dict[str, Any]], fresh_mirror: bool) -> dict[str, Any]:
+    """Return the mirrored version range of each operator."""
+    mirrored: dict[str, Any] = {}
+    for op in operators:
+        version = op["version"]
+        init_version = op.get("init_version")
+        minimum = version if fresh_mirror or not init_version else str(init_version)
+        mirrored[op["name"]] = {
+            "channel": op.get("channel"),
+            "min": minimum,
+            "max": version,
+        }
+    return mirrored
+
+
+def plugin_record(
+    name: str,
+    *,
+    mirrored: bool,
+    deployed: bool,
+    fresh_mirror: bool = False,
+    plugins_dir: Path | None = None,
+) -> dict[str, Any] | None:
+    """Build the history record of plugin ``name`` from its descriptor.
+
+    Returns None (and logs a warning) when the descriptor cannot be loaded, so
+    a recording problem never fails an operation that already succeeded.
+    """
+    descriptor = _load_descriptor(plugins_dir or package_data_path("plugins"), name)
+    if descriptor is None:
+        return None
+
+    operators = _operators(descriptor)
+    record: dict[str, Any] = {
+        "type": descriptor.get("type"),
+        "target": (
+            TARGET_MANAGED
+            if descriptor.get("installOperators") is False
+            else TARGET_MANAGEMENT
+        ),
+    }
+    if mirrored:
+        record["mirrored"] = _mirrored(operators, fresh_mirror)
+    if deployed:
+        record["deployed"] = {
+            "operators": {op["name"]: op["version"] for op in operators}
+        }
+    return record
+
+
+def plugins_field(
+    mirrored: list[str],
+    deployed: list[str],
+    *,
+    fresh_mirror: bool = False,
+    plugins_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Build the ``plugins`` field of a history entry.
+
+    ``mirrored`` and ``deployed`` list the plugins whose content the operation
+    mirrored and whose operators it deployed or reconciled.
+    """
+    field: dict[str, Any] = {}
+    for name in sorted(set(mirrored) | set(deployed)):
+        record = plugin_record(
+            name,
+            mirrored=name in mirrored,
+            deployed=name in deployed,
+            fresh_mirror=fresh_mirror,
+            plugins_dir=plugins_dir,
+        )
+        if record is not None:
+            field[name] = record
+    return field
+
+
+def plugin_state(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Return the latest recorded parts of each plugin across ``entries``.
+
+    ``entries`` are history entries, oldest first. Only successful entries
+    count. For each plugin, every part (``mirrored``, ``deployed``) comes from
+    the newest entry that recorded it; ``<part>_ts`` holds that entry's ``ts``.
+    """
+    state: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        plugins = entry.get("plugins")
+        if entry.get("result") != RESULT_SUCCESS or not isinstance(plugins, dict):
+            continue
+        for name, record in plugins.items():
+            if not isinstance(record, dict):
+                continue
+            current = state.setdefault(name, {})
+            for key in ("type", "target"):
+                if key in record:
+                    current[key] = record[key]
+            for part in PLUGIN_PARTS:
+                if part in record:
+                    current[part] = record[part]
+                    current[f"{part}_ts"] = entry.get("ts")
+    return state

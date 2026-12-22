@@ -3,13 +3,16 @@
 ``enclave version show`` prints the release line and identity of the running
 code and, given a working directory, the last successful operation recorded
 in its installation history. Scripts print it as a header so every log shows
-which code ran against which installation.
+which code ran against which installation. The JSON format also includes the
+latest recorded plugin versions.
 
 ``enclave history record`` appends an entry for a completed operation to the
 installation history. Playbooks call it as their last step, so only
 successful operations are recorded. The entry is filled with the release
 line, identity, the cluster's completed OpenShift version (best effort), the
-user, and the log file (``--log``, defaulting to ``$ANSIBLE_LOG_PATH``).
+user, the log file (``--log``, defaulting to ``$ANSIBLE_LOG_PATH``), and the
+versions of the plugins the operation mirrored or deployed
+(``--mirrored-plugins``, ``--deployed-plugins``).
 """
 
 import json
@@ -27,11 +30,13 @@ from enclave.version.history import (
     append_entry,
     current_user,
     history_path,
-    last_success,
+    last_success_in,
+    read_entries,
     utc_timestamp,
 )
 from enclave.version.identity import resolve_identity
 from enclave.version.line import release_line
+from enclave.version.plugins import plugin_state, plugins_field
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,15 @@ def _describe_entry(entry: dict[str, Any] | None) -> str:
         f"{entry.get('op', '?')} at {entry.get('ts', '?')} "
         f"(line {entry.get('line', '?')}, identity {entry.get('identity', '?')})"
     )
+
+
+def _split_names(raw: str) -> list[str]:
+    """Split a comma-separated list of names, dropping blanks and duplicates."""
+    names: list[str] = []
+    for name in (part.strip() for part in raw.split(",")):
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 def _parse_details(raw: str | None) -> dict[str, Any]:
@@ -73,7 +87,10 @@ def version() -> None:
     "--working-dir",
     type=WORKING_DIR_TYPE,
     default=None,
-    help="Enclave working directory; adds its last recorded operation.",
+    help=(
+        "Enclave working directory; adds its last recorded operation "
+        "(and plugin versions in JSON)."
+    ),
 )
 @click.option(
     "--format",
@@ -87,15 +104,17 @@ def show(working_dir: Path | None, output_format: str) -> None:
     """Print the release line and identity of the running code."""
     try:
         line = release_line()
-        last = last_success(history_path(working_dir)) if working_dir else None
+        entries = read_entries(history_path(working_dir)) if working_dir else []
     except VersionError as exc:
         raise click.ClickException(str(exc)) from exc
     identity = resolve_identity()
+    last = last_success_in(entries)
 
     if output_format == "json":
         payload: dict[str, Any] = {"line": line, "identity": identity}
         if working_dir is not None:
             payload["last_operation"] = last
+            payload["plugins"] = plugin_state(entries)
         click.echo(json.dumps(payload))
         return
 
@@ -130,6 +149,21 @@ def history() -> None:
     help='Operation details as a JSON object, e.g. \'{"plugin": "lvms"}\'.',
 )
 @click.option(
+    "--mirrored-plugins",
+    default="",
+    help="Comma-separated plugins whose operator content the operation mirrored.",
+)
+@click.option(
+    "--deployed-plugins",
+    default="",
+    help="Comma-separated plugins whose operators the operation deployed.",
+)
+@click.option(
+    "--fresh-mirror",
+    is_flag=True,
+    help="The mirror covered only each operator's version, not its init_version.",
+)
+@click.option(
     "--log",
     "log_file",
     envvar="ANSIBLE_LOG_PATH",
@@ -145,6 +179,9 @@ def record(
     working_dir: Path,
     operation: str,
     details: str | None,
+    mirrored_plugins: str,
+    deployed_plugins: str,
+    fresh_mirror: bool,
     log_file: str | None,
     no_cluster: bool,
 ) -> None:
@@ -161,6 +198,11 @@ def record(
             log=log_file or None,
             ts=utc_timestamp(),
             details=parsed_details,
+            plugins=plugins_field(
+                _split_names(mirrored_plugins),
+                _split_names(deployed_plugins),
+                fresh_mirror=fresh_mirror,
+            ),
         )
         append_entry(path, entry)
     except VersionError as exc:

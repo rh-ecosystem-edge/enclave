@@ -12,19 +12,23 @@
 #
 # Optional variables:
 #   enclave_operation_details: Mapping of operation details stored with the entry
+#   enclave_operation_mirrored_plugins: Plugins whose operator content was mirrored
+#   enclave_operation_deployed_plugins: Plugins whose operators were deployed
+#   enclave_operation_fresh_mirror: The mirror covered only each operator's
+#     version, not its init_version (default: false)
 
 - name: "History | Record {{ enclave_operation }} operation"
   ansible.builtin.command:
-    argv:
-      - enclave
-      - history
-      - record
-      - --working-dir
-      - "{{ workingDir }}"
-      - --op
-      - "{{ enclave_operation }}"
-      - --details
-      - "{{ enclave_operation_details | default({}) | to_json }}"
+    argv: >-
+      {{
+        ['enclave', 'history', 'record',
+         '--working-dir', workingDir,
+         '--op', enclave_operation,
+         '--details', enclave_operation_details | default({}) | to_json,
+         '--mirrored-plugins', enclave_operation_mirrored_plugins | default([]) | join(','),
+         '--deployed-plugins', enclave_operation_deployed_plugins | default([]) | join(',')]
+        + (['--fresh-mirror'] if (enclave_operation_fresh_mirror | default(false) | bool) else [])
+      }}
     chdir: "{{ (playbook_dir + '/..') | realpath }}"
   environment:
     PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
