@@ -650,7 +650,7 @@ def generate_macs(cfg: Config) -> dict[str, dict[str, str]]:
     Collisions (two NICs hashing to the same 24-bit tail) are resolved by
     re-salting so every MAC in the cluster is unique.
     """
-    seen: set = set()
+    seen: set[str] = set()
 
     def assign(vm: str, nic: str) -> str:
         """Reserve a MAC address for the NIC, increasing the salt on collisions."""
@@ -801,9 +801,9 @@ def _subnet_of_address(address: str) -> int | None:
     return None
 
 
-def _network_subnets(conn: libvirt.virConnect) -> set:
+def _network_subnets(conn: libvirt.virConnect) -> set[int]:
     """Third octets used by any defined libvirt network (active or inactive)."""
-    used: set = set()
+    used: set[int] = set()
     for net in conn.listAllNetworks():
         try:
             xml = net.XMLDesc(0)
@@ -816,7 +816,7 @@ def _network_subnets(conn: libvirt.virConnect) -> set:
     return used
 
 
-def _host_subnets() -> set:
+def _host_subnets() -> set[int]:
     """Third octets already present on host interfaces (leftover/non-libvirt bridges)."""
     try:
         out = subprocess.run(
@@ -829,7 +829,7 @@ def _host_subnets() -> set:
         # Fail closed: an empty set here would let selection pick a subnet already
         # on a host interface, creating overlapping libvirt networks.
         sys.exit(f"ERROR: failed to enumerate host interfaces via 'ip': {exc}")
-    used: set = set()
+    used: set[int] = set()
     for m in re.finditer(r"\binet (\d+\.\d+\.\d+\.\d+)/", out):
         sid = _subnet_of_address(m.group(1))
         if sid is not None:
@@ -1013,7 +1013,7 @@ def _cluster_env_lines(cfg: Config, macs: dict[str, dict[str, str]]) -> list[str
     downstream, so an unexpected character in a value must never become shell code.
     """
     lz = macs[cfg.lz_vm_name]
-    pairs: list[tuple] = [
+    pairs: list[tuple[str, str]] = [
         ("ENCLAVE_CLUSTER_NAME", cfg.cluster_name),
         ("ENCLAVE_BASE_DOMAIN", cfg.base_domain),
         ("ENCLAVE_DEPLOYMENT_MODE", cfg.deployment_mode),
@@ -1551,7 +1551,7 @@ def _pool_define_mtime(name: str) -> float | None:
         return None
 
 
-def _referenced_volume_paths(conn: libvirt.virConnect) -> tuple:
+def _referenced_volume_paths(conn: libvirt.virConnect) -> tuple[set[str], bool]:
     """Every disk/cdrom source path referenced by any defined domain.
 
     Also returns a "fully readable" flag.
@@ -1563,7 +1563,7 @@ def _referenced_volume_paths(conn: libvirt.virConnect) -> tuple:
     cannot be read — or a pool-backed source cannot be resolved — the set is
     incomplete, so the flag is False and the caller must not delete anything.
     """
-    referenced: set = set()
+    referenced: set[str] = set()
     all_readable = True
     for dom in conn.listAllDomains():
         try:
@@ -1696,7 +1696,7 @@ def _reap_orphan_pools(
     conn: libvirt.virConnect,
     threshold: float,
     now: float,
-    defined_clusters: set,
+    defined_clusters: set[str],
     dry_run: bool,
 ) -> int:
     """Remove CI storage pools with no defined domain and older than the threshold.

@@ -1,6 +1,7 @@
 """Unit tests for enclave.reconcile.operator_versions."""
 
 import json
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -24,7 +25,7 @@ fxt = Fixtures("operator_versions")
 
 def _plan(
     name: str, phase: str, csv_names: list[str], *, approved: bool = False
-) -> dict:
+) -> dict[str, Any]:
     """Build a minimal InstallPlan dict with the fields the approval code reads."""
     return {
         "metadata": {"name": name},
@@ -33,7 +34,7 @@ def _plan(
     }
 
 
-def _plans(*plans: dict) -> str:
+def _plans(*plans: dict[str, Any]) -> str:
     """Serialize InstallPlans as `oc get installplan -o json` output."""
     return json.dumps({"items": list(plans)})
 
