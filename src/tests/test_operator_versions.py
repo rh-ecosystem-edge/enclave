@@ -34,7 +34,7 @@ def _plan(
     }
 
 
-def _plan_without_status(name: str, csv_names: list[str]) -> dict:
+def _plan_without_status(name: str, csv_names: list[str]) -> dict[str, Any]:
     """Build an InstallPlan that OLM has created but not processed yet."""
     return {
         "metadata": {"name": name},
@@ -90,7 +90,7 @@ def test_approve_skips_non_requiring_approval(
 
 @pytest.mark.parametrize("status", [None, {}])
 def test_approve_skips_plan_without_status_phase(
-    mocker: MockerFixture, oc_result: OcResultFactory, status: dict | None
+    mocker: MockerFixture, oc_result: OcResultFactory, status: dict[str, Any] | None
 ) -> None:
     """Plans without a status phase are skipped; other plans are still approved."""
     unprocessed = _plan_without_status("ip-new", ["quay-operator.v3.15.3"])
