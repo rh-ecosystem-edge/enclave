@@ -1,14 +1,28 @@
 #!/bin/bash
 
-set -euo pipefail
+set -e
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for arg in "$@"; do
-    case "$arg" in
-        -h|--help) exec bash "$script_dir/scripts/deploy/install_landing_zone_rpms.sh" --help ;;
-    esac
-done
-bash "$script_dir/scripts/deploy/install_landing_zone_rpms.sh" "$@"
+# Install prerequisites
+# podman is held at 5.x: with podman 6 rootless commands fail because the run
+# root resolves to /run/containers/storage, which is not writable by the user.
+dnf install -y \
+    bind-utils \
+    curl \
+    jq \
+    httpd \
+    httpd-tools \
+    ipcalc \
+    lsof \
+    make \
+    nmstate \
+    openssl \
+    'podman-5.*' \
+    python3 \
+    rsync \
+    skopeo \
+    tar \
+    unzip \
+    vim-minimal
 
 # RHEL 10's containers-common package ships its default policy under /usr/share,
 # while Podman looks for the system policy under /etc/containers. Link the
