@@ -7,8 +7,9 @@ operation touched. A plugin is recorded with up to two parts:
   operator package (``channel``, ``min``, ``max``). The range runs from the
   operator's ``init_version`` to its ``version``, or is just ``version`` for
   fresh mirrors.
-* ``deployed``: the operator versions the operation deployed or reconciled,
-  per operator package, under ``operators``.
+* ``deployed``: the operator versions the operation set for the plugin, per
+  operator package, under ``operators``. They are the descriptor's targets,
+  not versions read from the cluster.
 
 The values come from the plugin descriptors (``plugins/<name>/plugin.yaml``)
 shipped with the running code. Helm chart versions are not recorded, because
@@ -21,6 +22,7 @@ false``).
 """
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +36,27 @@ logger = logging.getLogger(__name__)
 TARGET_MANAGEMENT = "management"
 TARGET_MANAGED = "managed"
 PLUGIN_PARTS = ("mirrored", "deployed")
+PLUGIN_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 def _load_descriptor(plugins_dir: Path, name: str) -> dict[str, Any] | None:
-    """Return the descriptor of plugin ``name``, or None with a warning."""
-    path = plugins_dir / name / "plugin.yaml"
+    """Return the descriptor of plugin ``name``, or None with a warning.
+
+    Names that are not plugin slugs, or whose descriptor resolves outside
+    ``plugins_dir``, are rejected.
+    """
+    if not PLUGIN_NAME_RE.fullmatch(name):
+        logger.warning("Not recording plugin %r: invalid plugin name", name)
+        return None
+    path = (plugins_dir / name / "plugin.yaml").resolve()
+    if not path.is_relative_to(plugins_dir.resolve()):
+        logger.warning(
+            "Not recording plugin %s: %s is outside %s", name, path, plugins_dir
+        )
+        return None
     try:
         descriptor = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         logger.warning("Not recording plugin %s: cannot load %s: %s", name, path, exc)
         return None
     if not isinstance(descriptor, dict):

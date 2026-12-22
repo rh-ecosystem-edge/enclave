@@ -140,18 +140,27 @@ def append_entry(path: Path, entry: HistoryEntry) -> None:
         raise HistoryError(f"Cannot write installation history {path}: {exc}") from exc
 
 
-def _read_locked(path: Path) -> list[str]:
-    """Return the lines of ``path``, read under a shared lock.
-
-    Undecodable bytes are replaced, so the damaged line fails JSON parsing and
-    is skipped like any other invalid line.
-    """
-    with path.open(encoding="utf-8", errors="replace") as fh:
+def _read_locked(path: Path) -> list[bytes]:
+    """Return the raw lines of ``path``, read under a shared lock."""
+    with path.open("rb") as fh:
         fcntl.flock(fh, fcntl.LOCK_SH)
         try:
             return fh.readlines()
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def _parse_line(raw: bytes) -> dict[str, Any] | None:
+    """Return the JSON object on ``raw``, or None if it is not valid UTF-8 JSON.
+
+    Lines are decoded strictly: replacing undecodable bytes could leave a line
+    that still parses with altered values.
+    """
+    try:
+        entry = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return entry if isinstance(entry, dict) else None
 
 
 def read_entries(path: Path) -> list[dict[str, Any]]:
@@ -172,11 +181,8 @@ def read_entries(path: Path) -> list[dict[str, Any]]:
     for number, raw in enumerate(lines, start=1):
         if not raw.strip():
             continue
-        try:
-            entry = json.loads(raw)
-        except json.JSONDecodeError:
-            entry = None
-        if not isinstance(entry, dict):
+        entry = _parse_line(raw)
+        if entry is None:
             logger.warning(
                 "Skipping invalid installation history line %s:%d", path, number
             )

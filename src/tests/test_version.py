@@ -117,6 +117,22 @@ def test_identity_git_timeout_is_unknown(mocker: MockerFixture, tmp_path: Path) 
     assert identity.resolve_identity(tmp_path) == identity.UNKNOWN_IDENTITY
 
 
+def test_identity_failed_status_marks_dirty(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A tree whose git status cannot be read is reported as dirty."""
+    sha = "a" * 40
+    mocker.patch.object(
+        identity.subprocess,
+        "run",
+        side_effect=[
+            subprocess.CompletedProcess(["git"], 0, stdout=f"{sha}\n", stderr=""),
+            subprocess.TimeoutExpired(cmd="git", timeout=10),
+        ],
+    )
+    assert identity.resolve_identity(tmp_path) == f"{sha}-dirty"
+
+
 # --- release line ---
 
 

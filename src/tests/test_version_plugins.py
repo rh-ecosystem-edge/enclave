@@ -51,6 +51,8 @@ def plugins_dir(tmp_path: Path) -> Path:
     ):
         (tmp_path / name).mkdir()
         (tmp_path / name / "plugin.yaml").write_text(content, encoding="utf-8")
+    (tmp_path / "undecodable").mkdir()
+    (tmp_path / "undecodable" / "plugin.yaml").write_bytes(b"name: \xff\n")
     return tmp_path
 
 
@@ -107,11 +109,28 @@ def test_record_plugin_without_operators(plugins_dir: Path) -> None:
     }
 
 
-@pytest.mark.parametrize("name", ["absent", "broken", "not-mapping"])
+@pytest.mark.parametrize(
+    "name",
+    ["absent", "broken", "not-mapping", "undecodable", "../lvms", "Lvms", ""],
+)
 def test_record_unloadable_descriptor(plugins_dir: Path, name: str) -> None:
     """Return None for missing or invalid descriptors."""
     assert (
         plugin_record(name, mirrored=True, deployed=True, plugins_dir=plugins_dir)
+        is None
+    )
+
+
+def test_record_rejects_descriptor_outside_plugins_dir(tmp_path: Path) -> None:
+    """Reject a plugin whose descriptor resolves outside the plugins directory."""
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "plugin.yaml").write_text(LVMS_DESCRIPTOR, encoding="utf-8")
+    (plugins / "escape").symlink_to(outside)
+    assert (
+        plugin_record("escape", mirrored=False, deployed=True, plugins_dir=plugins)
         is None
     )
 

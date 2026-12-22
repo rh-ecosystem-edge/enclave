@@ -184,3 +184,10 @@ def test_read_skips_undecodable_bytes(tmp_path: Path) -> None:
     path = tmp_path / "history.jsonl"
     path.write_bytes(b'{"op": "bootstrap"}\n\xff\xfe garbage\n{"op": "sync"}\n')
     assert [entry["op"] for entry in read_entries(path)] == ["bootstrap", "sync"]
+
+
+def test_read_skips_undecodable_bytes_inside_strings(tmp_path: Path) -> None:
+    """An invalid byte inside a JSON string drops the line, not just the byte."""
+    path = tmp_path / "history.jsonl"
+    path.write_bytes(b'{"op": "bootstrap"}\n{"op": "sy\xffnc"}\n{"op": "upgrade"}\n')
+    assert [entry["op"] for entry in read_entries(path)] == ["bootstrap", "upgrade"]

@@ -82,11 +82,15 @@ def _run_git(checkout: Path, *args: str) -> str | None:
 
 
 def _git_identity(checkout: Path) -> str | None:
-    """Return the HEAD commit sha of ``checkout``, suffixed when the tree is dirty."""
+    """Return the HEAD commit sha of ``checkout``, suffixed when the tree is dirty.
+
+    A tree whose status cannot be read is reported as dirty, since it cannot be
+    shown to match the commit.
+    """
     sha = _run_git(checkout, "rev-parse", "HEAD")
     if not sha:
         return None
     status = _run_git(checkout, "status", "--porcelain", "--untracked-files=no")
-    if status:
+    if status is None or status:
         return f"{sha}{DIRTY_SUFFIX}"
     return sha

@@ -176,7 +176,7 @@ Every Enclave operation that completes successfully appends one entry to
 | `sync` | `sync.sh` |
 | `upgrade` | `upgrade.sh` (`playbooks/upgrade.yaml`) |
 | `deploy-cluster` | `make deploy-cluster` (`playbooks/main.yaml`) |
-| `mirror-plugin` | `make mirror-plugin`, and `make deploy-plugin`, which mirrors before deploying |
+| `mirror-plugin` | `make mirror-plugin`, and `make deploy-plugin`, which mirrors before deploying; only when the run mirrored content (disconnected mode, plugin with operators or additional images) |
 | `deploy-plugin` | `make deploy-plugin`, and each plugin deployed by bootstrap or `deploy-cluster` |
 
 The e2e CI deployments check the history at the end of every run (`make -f Makefile.ci
@@ -213,7 +213,9 @@ descriptors (`plugins/<name>/plugin.yaml`) of the code that ran. Each plugin has
 - `mirrored`: the operator version range the operation mirrored, per operator package
   (`channel`, `min`, `max`). A fresh mirror covers only each operator's `version`; other mirrors
   start at its `init_version`.
-- `deployed`: the operator versions the operation deployed or reconciled, under `operators`.
+- `deployed`: the operator versions the operation set for the plugin, under `operators`. It is
+  the target from the descriptor, not a version read from the cluster: an operation that finds
+  the operator already subscribed still records it.
 
 | Operation | `mirrored` | `deployed` |
 |---|---|---|
