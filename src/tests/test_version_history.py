@@ -1,6 +1,7 @@
 """Tests for the enclave.version.history installation history file."""
 
 import json
+import os
 import threading
 from pathlib import Path
 
@@ -65,7 +66,11 @@ def test_entry_json_is_single_line() -> None:
 def test_append_creates_file_and_directory(tmp_path: Path) -> None:
     """Create the parent directory and file on the first append."""
     path = history_path(tmp_path)
-    append_entry(path, _entry())
+    previous_umask = os.umask(0o022)
+    try:
+        append_entry(path, _entry())
+    finally:
+        os.umask(previous_umask)
     assert path.is_file()
     assert (path.stat().st_mode & 0o777) == history.HISTORY_FILE_MODE
     assert len(path.read_text(encoding="utf-8").splitlines()) == 1
@@ -159,3 +164,23 @@ def test_utc_timestamp_format() -> None:
     assert len(ts) == 20
     assert ts.endswith("Z")
     assert ts[10] == "T"
+
+
+def test_append_after_truncated_line(tmp_path: Path) -> None:
+    """A truncated trailing line stays isolated and the new entry stays valid."""
+    path = history_path(tmp_path)
+    append_entry(path, _entry("bootstrap"))
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"op": "sy')
+    append_entry(path, _entry("deploy-plugin"))
+    assert [entry["op"] for entry in read_entries(path)] == [
+        "bootstrap",
+        "deploy-plugin",
+    ]
+
+
+def test_read_skips_undecodable_bytes(tmp_path: Path) -> None:
+    """Lines with invalid UTF-8 are skipped instead of failing the read."""
+    path = tmp_path / "history.jsonl"
+    path.write_bytes(b'{"op": "bootstrap"}\n\xff\xfe garbage\n{"op": "sync"}\n')
+    assert [entry["op"] for entry in read_entries(path)] == ["bootstrap", "sync"]

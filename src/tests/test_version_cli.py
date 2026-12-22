@@ -139,7 +139,12 @@ def test_record_no_cluster(mocker: MockerFixture, tmp_path: Path) -> None:
 @pytest.mark.usefixtures("fixed_code")
 @pytest.mark.parametrize(
     ("details", "message"),
-    [("not json", "not valid JSON"), ("[1]", "must be a JSON object")],
+    [
+        ("not json", "not valid JSON"),
+        ("[1]", "must be a JSON object"),
+        ('{"value": NaN}', "NaN or Infinity"),
+        ('{"nested": [1, Infinity]}', "NaN or Infinity"),
+    ],
 )
 def test_record_rejects_bad_details(tmp_path: Path, details: str, message: str) -> None:
     """Reject --details values that are not JSON objects."""

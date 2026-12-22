@@ -51,7 +51,7 @@ def _read_version_file(path: Path) -> str | None:
         content = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Cannot read %s: %s", path, exc)
         return None
     return content or None

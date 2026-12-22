@@ -94,6 +94,13 @@ def test_identity_unreadable_version_file_falls_back(tmp_path: Path) -> None:
     assert identity.resolve_identity(tmp_path) == identity.UNKNOWN_IDENTITY
 
 
+def test_identity_undecodable_version_file_falls_back(tmp_path: Path) -> None:
+    """A .version with invalid UTF-8 falls through to git."""
+    _git_repo(tmp_path)
+    (tmp_path / ".version").write_bytes(b"\xff\xfe")
+    assert identity.resolve_identity(tmp_path) == _head(tmp_path)
+
+
 def test_identity_git_missing_is_unknown(mocker: MockerFixture, tmp_path: Path) -> None:
     """A missing git binary falls through to unknown."""
     mocker.patch.object(identity.subprocess, "run", side_effect=FileNotFoundError)

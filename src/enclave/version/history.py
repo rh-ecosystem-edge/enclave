@@ -108,11 +108,19 @@ class HistoryEntry:
 
 
 def _write_locked(path: Path, data: str) -> None:
-    """Append ``data`` to ``path`` under an exclusive lock and fsync it."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, HISTORY_FILE_MODE)
+    """Append ``data`` to ``path`` under an exclusive lock and fsync it.
+
+    If the file ends without a newline (a previous write was cut short), a
+    newline is written first so the fragment stays on its own invalid line
+    instead of corrupting the new entry.
+    """
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, HISTORY_FILE_MODE)
     with os.fdopen(fd, "a", encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
+            size = os.fstat(fh.fileno()).st_size
+            if size and os.pread(fh.fileno(), 1, size - 1) != b"\n":
+                data = f"\n{data}"
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
@@ -133,8 +141,12 @@ def append_entry(path: Path, entry: HistoryEntry) -> None:
 
 
 def _read_locked(path: Path) -> list[str]:
-    """Return the lines of ``path``, read under a shared lock."""
-    with path.open(encoding="utf-8") as fh:
+    """Return the lines of ``path``, read under a shared lock.
+
+    Undecodable bytes are replaced, so the damaged line fails JSON parsing and
+    is skipped like any other invalid line.
+    """
+    with path.open(encoding="utf-8", errors="replace") as fh:
         fcntl.flock(fh, fcntl.LOCK_SH)
         try:
             return fh.readlines()

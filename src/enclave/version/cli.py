@@ -74,6 +74,12 @@ def _parse_details(raw: str | None) -> dict[str, Any]:
         ) from exc
     if not isinstance(details, dict):
         raise click.BadParameter("must be a JSON object", param_hint="--details")
+    try:
+        json.dumps(details, allow_nan=False)
+    except ValueError as exc:
+        raise click.BadParameter(
+            "must not contain NaN or Infinity", param_hint="--details"
+        ) from exc
     return details
 
 
