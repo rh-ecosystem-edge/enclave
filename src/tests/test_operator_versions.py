@@ -1100,13 +1100,40 @@ def odf_subscription(approval: str, restore_to: str | None = None) -> str:
     })
 
 
-def approval_patches(mock_run: MagicMock) -> list[dict]:
+ODF_GET_ARGV = [
+    "oc",
+    "get",
+    "subscription.operators.coreos.com",
+    "odf-operator",
+    "-n",
+    ODF_NS,
+    "-o",
+    "json",
+]
+ODF_PATCH_ARGV = [
+    "oc",
+    "patch",
+    "subscription.operators.coreos.com",
+    "odf-operator",
+    "-n",
+    ODF_NS,
+    "--type",
+    "merge",
+    "-p",
+]
+
+
+def approval_patches(mock_run: MagicMock) -> list[dict[str, Any]]:
     """Return the JSON bodies of the oc patch calls made by the window."""
-    return [
-        json.loads(call.args[0][-1])
-        for call in mock_run.call_args_list
-        if call.args[0][1] == "patch"
-    ]
+    patches = []
+    for call in mock_run.call_args_list:
+        argv = call.args[0]
+        if argv[1] == "patch":
+            assert argv[:-1] == ODF_PATCH_ARGV
+            patches.append(json.loads(argv[-1]))
+        else:
+            assert argv == ODF_GET_ARGV
+    return patches
 
 
 def mock_odf_reconcile(
@@ -1129,9 +1156,11 @@ def mock_odf_reconcile(
     )
 
     def run_oc(argv: list[str]) -> CompletedProcess[str]:
-        if argv[1] == "patch":
+        """Record approval patches and return the Subscription for gets."""
+        if argv[:-1] == ODF_PATCH_ARGV:
             events.patch(json.loads(argv[-1]))
             return oc_result(stdout="patched")
+        assert argv == ODF_GET_ARGV
         return oc_result(stdout=subscription)
 
     mock_run = mocker.patch(
@@ -1265,15 +1294,17 @@ def test_approval_window_reports_subscription_read_failures(
         (oc_result(stdout="[]"), OperatorOutputError, "unexpected output"),
     ]
     for result, error, message in errors:
+        run.reset_mock()
         run.return_value = result
         with pytest.raises(error, match=message):
             reconcile_odf()
+        run.assert_called_once_with(ODF_GET_ARGV)
 
 
-def test_approval_window_reports_patch_failures(
+def test_approval_window_restores_manual_when_the_automatic_patch_fails(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
-    """A failed approval patch raises OperatorCommandError."""
+    """A failed switch to Automatic raises and still restores Manual."""
     mocker.patch(
         "enclave.reconcile.operator_versions._update_subscription_channel",
         return_value=(False, None),
@@ -1282,12 +1313,42 @@ def test_approval_window_reports_patch_failures(
         "enclave.reconcile.operator_versions._present_csvs",
         return_value={ODF_INSTALLED_CSV},
     )
-    mocker.patch(
+    mock_run = mocker.patch(
         "enclave.reconcile.operator_versions.run_oc_command",
         side_effect=[
             oc_result(stdout=odf_subscription("Manual")),
+            oc_result(returncode=1, stderr="timed out"),
+            oc_result(stdout="patched"),
+        ],
+    )
+    approve = mocker.patch("enclave.reconcile.operator_versions._approve_upgrade_path")
+    with pytest.raises(OperatorCommandError, match="oc patch subscription"):
+        reconcile_odf()
+    approve.assert_not_called()
+    assert approval_patches(mock_run) == [AUTOMATIC_PATCH, RESTORE_PATCH]
+
+
+def test_approval_window_reports_restore_failures(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A failed restore to Manual raises OperatorCommandError."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._update_subscription_channel",
+        return_value=(False, None),
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions._present_csvs",
+        return_value={ODF_TARGET_CSV},
+    )
+    mocker.patch("enclave.reconcile.operator_versions.approve_install_plans")
+    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=odf_subscription("Automatic", "Manual")),
             oc_result(returncode=1, stderr="denied"),
         ],
     )
     with pytest.raises(OperatorCommandError, match="oc patch subscription"):
         reconcile_odf()
+    assert approval_patches(mock_run) == [RESTORE_PATCH]

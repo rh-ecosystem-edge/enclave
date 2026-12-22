@@ -559,20 +559,23 @@ def _automatic_approval_window(
     With open_window, a Manual Subscription is switched to Automatic and
     annotated with the approval to restore. On exit, a Subscription carrying
     the annotation, set here or left by an interrupted run, is set back to
-    Manual and the annotation is removed.
+    Manual and the annotation is removed. The restore also runs when the
+    switch to Automatic fails, since the API may have applied that patch.
     """
     approval, restore_to = _get_install_plan_approval(namespace, subscription_name)
-    restore = restore_to == "Manual"
-    if open_window and approval == "Manual":
-        logger.info(
-            "Switching Subscription %s in namespace %s to Automatic InstallPlan "
-            "approval until the upgrade completes.",
-            subscription_name,
-            namespace,
-        )
-        _set_install_plan_approval(namespace, subscription_name, "Automatic", "Manual")
-        restore = True
+    open_automatic = open_window and approval == "Manual"
+    restore = open_automatic or restore_to == "Manual"
     try:
+        if open_automatic:
+            logger.info(
+                "Switching Subscription %s in namespace %s to Automatic "
+                "InstallPlan approval until the upgrade completes.",
+                subscription_name,
+                namespace,
+            )
+            _set_install_plan_approval(
+                namespace, subscription_name, "Automatic", "Manual"
+            )
         yield
     finally:
         if restore:
