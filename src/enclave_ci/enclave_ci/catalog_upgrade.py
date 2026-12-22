@@ -18,6 +18,14 @@
 4. Report results per package. Fail on a missing target, a missing route, or a
    catalog collection or inspection error. If no route is found and a relevant
    range could not be evaluated, report an inconclusive warning.
+5. For a pin covered by `upgradeFrom` (all of the operator's packages, or
+   those in `upgradeFrom.packages`), require a baseline pin and that version in
+   the `upgradeFrom` channel of the filtered catalog. When a pin changes channel
+   and its baseline or target pin belongs to a `csvMirror` operator, require
+   `upgradeFrom` to cover it with the baseline channel and version, so that
+   Subscriptions still on the baseline channel stay resolvable.
+6. Fail when a `csvMirror` package that the baseline mirrored is no longer
+   mirrored, because its existing Subscription would stop resolving.
 """
 
 import json
@@ -71,6 +79,8 @@ class Pin:
     version: str
     csv_name: str
     requires_configured_csv: bool = True
+    upgrade_from: tuple[str, str] | None = None
+    requires_upgrade_from: bool = False
 
     @property
     def csv(self) -> str:
@@ -86,8 +96,17 @@ def _pins(descriptor: Document) -> dict[str, Pin]:
         package = operator["name"]
         names = operator.get("csvNames") or [package]
         packages = {package: names[0]}
-        if operator.get("csvMirror", False):
+        csv_mirror = bool(operator.get("csvMirror", False))
+        if csv_mirror:
             packages.update({name: name for name in names if name != package})
+        previous = operator.get("upgradeFrom") or {}
+        upgrade_from = (previous["channel"], previous["version"]) if previous else None
+        previous_packages = set(previous.get("packages") or packages)
+        if unknown := previous_packages - packages.keys():
+            raise ValueError(
+                f"upgradeFrom packages {sorted(unknown)} are not mirrored for "
+                f"operator {package}"
+            )
         for name, csv_name in packages.items():
             if name in pins:
                 raise ValueError(f"Multiple pins for package {name}")
@@ -96,6 +115,8 @@ def _pins(descriptor: Document) -> dict[str, Pin]:
                 operator["version"],
                 csv_name,
                 requires_configured_csv=installs_on_hub,
+                upgrade_from=upgrade_from if name in previous_packages else None,
+                requires_upgrade_from=csv_mirror,
             )
     return pins
 
@@ -313,6 +334,34 @@ def _assess_path(
     return "FAIL", f"no upgrade path{detail}"
 
 
+def _upgrade_from_finding(
+    catalog: Path, package: str, base: Pin | None, target: Pin
+) -> str | None:
+    """Explain why the pin's upgradeFrom cannot keep the previous channel served."""
+    if (
+        base is not None
+        and (base.requires_upgrade_from or target.requires_upgrade_from)
+        and base.channel != target.channel
+        and target.upgrade_from != (base.channel, base.version)
+    ):
+        return (
+            f"channel changes from {base.channel}; upgradeFrom must cover this "
+            f"package with channel {base.channel} and version {base.version} so "
+            f"that Subscriptions still on {base.channel} stay resolvable"
+        )
+    if target.upgrade_from is None:
+        return None
+    channel, version = target.upgrade_from
+    if channel == target.channel:
+        return f"upgradeFrom channel {channel} matches the target channel"
+    if base is None:
+        return f"{package} has no baseline pin; leave it out of upgradeFrom.packages"
+    previous = PackageGraph.load(catalog, package, channel)
+    if not any(previous.versions.get(csv) == version for csv in previous.entries):
+        return f"upgradeFrom version {version} is missing from channel {channel}"
+    return None
+
+
 def _check_pin(
     catalog: Path, package: str, base: Pin | None, target: Pin
 ) -> tuple[Outcome, str]:
@@ -334,11 +383,18 @@ def _check_pin(
             "FAIL",
             f"{required} is missing from channel {target.channel}",
         )
+    if finding := _upgrade_from_finding(catalog, package, base, target):
+        return "FAIL", finding
     if base is None:
         return "PASS", "new pin; target CSV present"
     if base.csv in target_csvs:
         return "PASS", "already at target; target CSV present"
-    if not target.requires_configured_csv and base == target:
+    if (
+        not target.requires_configured_csv
+        and not base.requires_configured_csv
+        and (base.channel, base.version, base.csv_name)
+        == (target.channel, target.version, target.csv_name)
+    ):
         return "PASS", "unchanged fleet pin; target bundle present"
     return _assess_path(graph, base, target_csvs)
 
@@ -389,6 +445,34 @@ def _changed_catalogs(
             report.line(f"- SKIP: {source}: pins and catalog selection unchanged")
             continue
         yield CatalogSelection(source, old_pins, pins, imageset)
+
+
+def _dropped_packages(old_pins: dict[str, Pin], pins: dict[str, Pin]) -> list[str]:
+    """Describe csvMirror packages that the baseline mirrored and the target drops."""
+    return [
+        f"{package} ({old.version}, {old.channel}): no longer mirrored; its "
+        "existing Subscription would stop resolving, so keep it in csvNames"
+        for package, old in sorted(old_pins.items())
+        if old.requires_upgrade_from and package not in pins
+    ]
+
+
+def _baseline_drops(repo: Path, base: str) -> list[str]:
+    """Describe dropped csvMirror packages across every baseline descriptor.
+
+    Covers descriptors that lost their last operator or were deleted, which
+    have no catalog selection to check.
+    """
+    current = dict(_inventory(repo))
+    findings: list[str] = []
+    for source, old in sorted(_base_descriptors(repo, base).items()):
+        new = current.get(source)
+        new_pins = _pins(new) if new is not None else {}
+        findings.extend(
+            f"{source}: {finding}"
+            for finding in _dropped_packages(_pins(old), new_pins)
+        )
+    return findings
 
 
 def _check_catalogs(
@@ -450,10 +534,13 @@ def _run_check(
         repo, "rev-parse", "--verify", "--end-of-options", f"{base_sha}^{{commit}}"
     ).strip()
     report.line(f"Checking operator catalog upgrade paths from `{base}`")
+    drops = _baseline_drops(repo, base)
+    for finding in drops:
+        report.line(f"- FAIL: {finding}")
     selections = list(_changed_catalogs(repo, base, report))
     if not selections:
         report.line("No operator catalog upgrades to check.")
-        return True
+        return not drops
     if authfile is None and not pull_secret:
         raise click.UsageError("Provide --authfile or set PULL_SECRET")
 
@@ -476,7 +563,8 @@ def _run_check(
             report.log,
         )
         with registry_auth(authfile, pull_secret) as auth:
-            return _check_catalogs(selections, binary, auth, work, report)
+            success = _check_catalogs(selections, binary, auth, work, report)
+    return success and not drops
 
 
 @click.command()

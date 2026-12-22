@@ -9,17 +9,24 @@ import sys
 import tarfile
 from pathlib import Path
 from textwrap import dedent
+from typing import Any
 
 import pytest
 import yaml
 from click.testing import CliRunner
+from jinja2 import FileSystemLoader
 
 from enclave_ci.catalog_upgrade import (
+    CORE_IMAGESET,
+    PLUGIN_IMAGESET,
     Pin,
     _changed_catalogs,
     _check_pin,
+    _dropped_packages,
+    _imageset,
     _pins,
     _range_matches,
+    _templates,
 )
 from enclave_ci.cli import cli
 from enclave_ci.verify.common import Report
@@ -532,3 +539,537 @@ def test_hub_pin_rejects_reachable_bundle_with_wrong_csv(
         "FAIL",
         "configured target CSV modern.v2.0.0 for bundle version 2.0.0 is missing from channel stable",
     )
+
+
+ODF_DESCRIPTOR: dict[str, Any] = {
+    "name": "odf",
+    "operators": [
+        {
+            "name": "odf-operator",
+            "version": "4.22.9-rhodf",
+            "channel": "stable-4.22",
+            "init_version": "4.22.0-rhodf",
+            "upgradeFrom": {"channel": "stable-4.21", "version": "4.21.18-rhodf"},
+            "csvMirror": True,
+            "csvNames": ["odf-operator", "odf-dependencies"],
+        }
+    ],
+}
+
+MISSING_UPGRADE_FROM = (
+    "channel changes from stable-4.21; upgradeFrom must cover this package with "
+    "channel stable-4.21 and version 4.21.18-rhodf so that Subscriptions still "
+    "on stable-4.21 stay resolvable"
+)
+
+
+def _write_channels(
+    catalog: Path, package: str, channels: dict[str, list[str]]
+) -> None:
+    """Write a filtered catalog whose channels each list the given versions."""
+    directory = catalog / package
+    directory.mkdir(parents=True)
+    records: list[dict[str, object]] = []
+    versions: set[str] = set()
+    for channel, channel_versions in channels.items():
+        entries: list[dict[str, object]] = []
+        for version in channel_versions:
+            entry: dict[str, object] = {"name": f"{package}.v{version}"}
+            if entries:
+                entry["replaces"] = entries[-1]["name"]
+            else:
+                entry["skipRange"] = f">=4.2.0 <{version}"
+            entries.append(entry)
+            versions.add(version)
+        records.append({
+            "schema": "olm.channel",
+            "package": package,
+            "name": channel,
+            "entries": entries,
+        })
+    records.extend(
+        {
+            "schema": "olm.bundle",
+            "package": package,
+            "name": f"{package}.v{version}",
+            "properties": [{"type": "olm.package", "value": {"version": version}}],
+        }
+        for version in sorted(versions)
+    )
+    (directory / "catalog.json").write_text(
+        "\n".join(map(json.dumps, records)), encoding="utf-8"
+    )
+
+
+def test_upgrade_from_applies_to_every_mirrored_csv_package() -> None:
+    """Each package of a csvMirror set carries the previous channel and version."""
+    pins = _pins(ODF_DESCRIPTOR)
+    assert set(pins) == {"odf-operator", "odf-dependencies"}
+    for pin in pins.values():
+        assert pin.upgrade_from == ("stable-4.21", "4.21.18-rhodf")
+        assert pin.requires_upgrade_from
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_imageset_keeps_the_previous_channel_only_for_upgrades(fresh: bool) -> None:
+    """Non-fresh mirrors add the previous channel pinned to the previous version."""
+    templates = _templates(FileSystemLoader(REPO / "templates"))
+    if fresh:
+        imageset = yaml.safe_load(
+            templates.get_template(PLUGIN_IMAGESET).render(
+                plugin=ODF_DESCRIPTOR,
+                catalog_image="registry.example.test/index",
+                catalog_version="v4.22",
+                catalog_mirror="index-odf",
+                fresh=True,
+            )
+        )
+    else:
+        catalogs = yaml.safe_load(
+            (REPO / "defaults/catalogs.yaml").read_text(encoding="utf-8")
+        )
+        imageset = _imageset(
+            templates, "plugins/odf/plugin.yaml", ODF_DESCRIPTOR, catalogs
+        )
+    (selection,) = imageset["mirror"]["operators"]
+    expected = [
+        {
+            "name": "stable-4.22",
+            "minVersion": "4.22.9-rhodf" if fresh else "4.22.0-rhodf",
+            "maxVersion": "4.22.9-rhodf",
+        }
+    ]
+    if not fresh:
+        expected.append({
+            "name": "stable-4.21",
+            "minVersion": "4.21.18-rhodf",
+            "maxVersion": "4.21.18-rhodf",
+        })
+    assert [package["name"] for package in selection["packages"]] == [
+        "odf-operator",
+        "odf-dependencies",
+    ]
+    for package in selection["packages"]:
+        assert package["defaultChannel"] == "stable-4.22"
+        assert package["channels"] == expected
+
+
+def test_core_imageset_keeps_the_previous_channel_for_foundation_plugins() -> None:
+    """The core template renders foundation plugin operators with upgradeFrom."""
+    templates = _templates(FileSystemLoader(REPO / "templates"))
+    catalogs = yaml.safe_load(
+        (REPO / "defaults/catalogs.yaml").read_text(encoding="utf-8")
+    )
+    imageset = yaml.safe_load(
+        templates.get_template(CORE_IMAGESET).render(
+            **catalogs,
+            catalog_operators={
+                "odf": {"operators": ODF_DESCRIPTOR["operators"], "catalog": "redhat"}
+            },
+            openshift_versions=[],
+            fresh=False,
+        )
+    )
+    (selection,) = imageset["mirror"]["operators"]
+    for package in selection["packages"]:
+        assert [channel["name"] for channel in package["channels"]] == [
+            "stable-4.22",
+            "stable-4.21",
+        ]
+        assert package["channels"][1]["minVersion"] == "4.21.18-rhodf"
+        assert package["channels"][1]["maxVersion"] == "4.21.18-rhodf"
+
+
+def test_imageset_ignores_upgrade_from_on_the_target_channel() -> None:
+    """An upgradeFrom channel equal to the target channel adds no entry."""
+    descriptor = {
+        "name": "odf",
+        "operators": [
+            {
+                **ODF_DESCRIPTOR["operators"][0],
+                "upgradeFrom": {"channel": "stable-4.22", "version": "4.22.0-rhodf"},
+            }
+        ],
+    }
+    templates = _templates(FileSystemLoader(REPO / "templates"))
+    catalogs = yaml.safe_load(
+        (REPO / "defaults/catalogs.yaml").read_text(encoding="utf-8")
+    )
+    imageset = _imageset(templates, "plugins/odf/plugin.yaml", descriptor, catalogs)
+    for package in imageset["mirror"]["operators"][0]["packages"]:
+        assert [channel["name"] for channel in package["channels"]] == ["stable-4.22"]
+
+
+@pytest.mark.parametrize(
+    ("upgrade_from", "finding"),
+    [
+        (
+            None,
+            MISSING_UPGRADE_FROM,
+        ),
+        (
+            ("stable-4.21", "4.21.15-rhodf"),
+            MISSING_UPGRADE_FROM,
+        ),
+    ],
+)
+def test_csv_mirror_channel_change_requires_the_baseline_upgrade_from(
+    tmp_path: Path, upgrade_from: tuple[str, str] | None, finding: str
+) -> None:
+    """A csvMirror channel change must keep the baseline pin in the old channel."""
+    _write_channels(
+        tmp_path,
+        "odf-dependencies",
+        {"stable-4.22": ["4.22.9-rhodf"], "stable-4.21": ["4.21.18-rhodf"]},
+    )
+    base = Pin("stable-4.21", "4.21.18-rhodf", "odf-dependencies")
+    target = Pin(
+        "stable-4.22",
+        "4.22.9-rhodf",
+        "odf-dependencies",
+        upgrade_from=upgrade_from,
+        requires_upgrade_from=True,
+    )
+    assert _check_pin(tmp_path, "odf-dependencies", base, target) == ("FAIL", finding)
+
+
+@pytest.mark.parametrize(
+    ("upgrade_from", "result"),
+    [
+        (None, ("FAIL", MISSING_UPGRADE_FROM)),
+        (
+            ("stable-4.21", "4.21.18-rhodf"),
+            (
+                "PASS",
+                (
+                    "one feasible catalog route via skipRange: "
+                    "4.21.18-rhodf → 4.22.9-rhodf. OLM may select different hops."
+                ),
+            ),
+        ),
+    ],
+)
+def test_standalone_pin_replacing_a_csv_mirror_package_requires_upgrade_from(
+    tmp_path: Path, upgrade_from: tuple[str, str] | None, result: tuple[str, str]
+) -> None:
+    """A channel change from a csvMirror baseline pin needs upgradeFrom."""
+    _write_channels(
+        tmp_path,
+        "odf-dependencies",
+        {"stable-4.22": ["4.22.9-rhodf"], "stable-4.21": ["4.21.18-rhodf"]},
+    )
+    base = Pin(
+        "stable-4.21",
+        "4.21.18-rhodf",
+        "odf-dependencies",
+        requires_upgrade_from=True,
+    )
+    target = Pin(
+        "stable-4.22", "4.22.9-rhodf", "odf-dependencies", upgrade_from=upgrade_from
+    )
+    assert _check_pin(tmp_path, "odf-dependencies", base, target) == result
+
+
+def test_single_package_channel_change_does_not_require_upgrade_from(
+    tmp_path: Path,
+) -> None:
+    """Pins outside a csvMirror set switch channels without upgradeFrom."""
+    _write_channels(tmp_path, "lvms-operator", {"stable-4.22": ["4.22.1"]})
+    base = Pin("stable-4.21", "4.21.2", "lvms-operator")
+    target = Pin("stable-4.22", "4.22.1", "lvms-operator")
+    assert _check_pin(tmp_path, "lvms-operator", base, target)[0] == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("previous_versions", "result"),
+    [
+        (
+            ["4.21.18-rhodf"],
+            (
+                "PASS",
+                (
+                    "one feasible catalog route via skipRange: "
+                    "4.21.18-rhodf → 4.22.9-rhodf. OLM may select different hops."
+                ),
+            ),
+        ),
+        (
+            ["4.21.15-rhodf"],
+            (
+                "FAIL",
+                "upgradeFrom version 4.21.18-rhodf is missing from channel stable-4.21",
+            ),
+        ),
+        (
+            [],
+            (
+                "FAIL",
+                "upgradeFrom version 4.21.18-rhodf is missing from channel stable-4.21",
+            ),
+        ),
+    ],
+)
+def test_upgrade_from_version_must_be_in_the_previous_channel(
+    tmp_path: Path, previous_versions: list[str], result: tuple[str, str]
+) -> None:
+    """The filtered catalog must serve upgradeFrom.version in upgradeFrom.channel."""
+    channels = {"stable-4.22": ["4.22.9-rhodf"]}
+    if previous_versions:
+        channels["stable-4.21"] = previous_versions
+    _write_channels(tmp_path, "odf-operator", channels)
+    base = Pin("stable-4.21", "4.21.18-rhodf", "odf-operator")
+    target = Pin(
+        "stable-4.22",
+        "4.22.9-rhodf",
+        "odf-operator",
+        upgrade_from=("stable-4.21", "4.21.18-rhodf"),
+        requires_upgrade_from=True,
+    )
+    assert _check_pin(tmp_path, "odf-operator", base, target) == result
+
+
+def test_unchanged_channel_accepts_upgrade_from_for_an_earlier_release(
+    tmp_path: Path,
+) -> None:
+    """upgradeFrom may name an older channel while the target channel is unchanged."""
+    _write_channels(
+        tmp_path,
+        "odf-operator",
+        {"stable-4.21": ["4.21.18-rhodf"], "stable-4.20": ["4.20.7-rhodf"]},
+    )
+    base = Pin("stable-4.21", "4.21.18-rhodf", "odf-operator")
+    target = Pin(
+        "stable-4.21",
+        "4.21.18-rhodf",
+        "odf-operator",
+        upgrade_from=("stable-4.20", "4.20.7-rhodf"),
+        requires_upgrade_from=True,
+    )
+    assert _check_pin(tmp_path, "odf-operator", base, target) == (
+        "PASS",
+        "already at target; target CSV present",
+    )
+
+
+def test_upgrade_from_on_the_target_channel_fails(tmp_path: Path) -> None:
+    """upgradeFrom must name a channel other than the target channel."""
+    _write_channels(tmp_path, "odf-operator", {"stable-4.22": ["4.22.9-rhodf"]})
+    target = Pin(
+        "stable-4.22",
+        "4.22.9-rhodf",
+        "odf-operator",
+        upgrade_from=("stable-4.22", "4.22.0-rhodf"),
+        requires_upgrade_from=True,
+    )
+    assert _check_pin(tmp_path, "odf-operator", None, target) == (
+        "FAIL",
+        "upgradeFrom channel stable-4.22 matches the target channel",
+    )
+
+
+def test_fleet_pin_with_only_upgrade_from_added_stays_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Adding upgradeFrom to a fleet pin does not count as a deployment change."""
+    _write_channels(
+        tmp_path,
+        "odf-operator",
+        {"stable-4.21": ["4.21.18-rhodf"], "stable-4.20": ["4.20.7-rhodf"]},
+    )
+    path = tmp_path / "odf-operator/catalog.json"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "odf-operator.v4.21.18-rhodf", "odf-operator.v4.21.18"
+        ),
+        encoding="utf-8",
+    )
+    operator = {
+        "name": "odf-operator",
+        "channel": "stable-4.21",
+        "version": "4.21.18-rhodf",
+        "csvMirror": True,
+        "csvNames": ["odf-operator"],
+    }
+    base = _pins({"installOperators": False, "operators": [operator]})["odf-operator"]
+    target = _pins({
+        "installOperators": False,
+        "operators": [
+            {
+                **operator,
+                "upgradeFrom": {"channel": "stable-4.20", "version": "4.20.7-rhodf"},
+            }
+        ],
+    })["odf-operator"]
+    assert base != target
+    assert _check_pin(tmp_path, "odf-operator", base, target) == (
+        "PASS",
+        "unchanged fleet pin; target bundle present",
+    )
+
+
+ODF_422_DESCRIPTOR: dict[str, Any] = {
+    "name": "odf",
+    "operators": [
+        {
+            "name": "odf-operator",
+            "version": "4.22.9-rhodf",
+            "channel": "stable-4.22",
+            "init_version": "4.22.0-rhodf",
+            "upgradeFrom": {
+                "channel": "stable-4.21",
+                "version": "4.21.18-rhodf",
+                "packages": ["odf-operator", "odf-dependencies"],
+            },
+            "csvMirror": True,
+            "csvNames": ["odf-operator", "odf-dependencies", "ocs-tls-profiles"],
+        }
+    ],
+}
+
+
+def test_upgrade_from_packages_limit_the_previous_pins() -> None:
+    """Only the listed packages carry the previous channel and version."""
+    pins = _pins(ODF_422_DESCRIPTOR)
+    assert pins["odf-operator"].upgrade_from == ("stable-4.21", "4.21.18-rhodf")
+    assert pins["odf-dependencies"].upgrade_from == ("stable-4.21", "4.21.18-rhodf")
+    assert pins["ocs-tls-profiles"].upgrade_from is None
+
+
+def test_upgrade_from_packages_must_be_mirrored() -> None:
+    """upgradeFrom.packages cannot name a package the operator does not mirror."""
+    operator = ODF_422_DESCRIPTOR["operators"][0]
+    descriptor = {
+        "operators": [
+            {
+                **operator,
+                "upgradeFrom": {**operator["upgradeFrom"], "packages": ["unknown"]},
+            }
+        ]
+    }
+    with pytest.raises(ValueError, match=r"\['unknown'\] are not mirrored"):
+        _pins(descriptor)
+
+
+@pytest.mark.parametrize("template", [CORE_IMAGESET, PLUGIN_IMAGESET])
+def test_imageset_keeps_the_previous_channel_only_for_listed_packages(
+    template: str,
+) -> None:
+    """A package new in the target channel gets only the target channel."""
+    templates = _templates(FileSystemLoader(REPO / "templates"))
+    catalogs = yaml.safe_load(
+        (REPO / "defaults/catalogs.yaml").read_text(encoding="utf-8")
+    )
+    if template == CORE_IMAGESET:
+        rendered = templates.get_template(CORE_IMAGESET).render(
+            **catalogs,
+            catalog_operators={
+                "odf": {
+                    "operators": ODF_422_DESCRIPTOR["operators"],
+                    "catalog": "redhat",
+                }
+            },
+            openshift_versions=[],
+            fresh=False,
+        )
+    else:
+        rendered = templates.get_template(PLUGIN_IMAGESET).render(
+            plugin=ODF_422_DESCRIPTOR,
+            catalog_image="registry.example.test/index",
+            catalog_version="v4.22",
+            catalog_mirror="index-odf",
+            fresh=False,
+        )
+    (selection,) = yaml.safe_load(rendered)["mirror"]["operators"]
+    channels = {
+        package["name"]: [channel["name"] for channel in package["channels"]]
+        for package in selection["packages"]
+    }
+    assert channels == {
+        "odf-operator": ["stable-4.22", "stable-4.21"],
+        "odf-dependencies": ["stable-4.22", "stable-4.21"],
+        "ocs-tls-profiles": ["stable-4.22"],
+    }
+
+
+def test_new_package_cannot_be_covered_by_upgrade_from(tmp_path: Path) -> None:
+    """A package without a baseline pin must stay out of upgradeFrom.packages."""
+    _write_channels(tmp_path, "ocs-tls-profiles", {"stable-4.22": ["4.22.9-rhodf"]})
+    covered = Pin(
+        "stable-4.22",
+        "4.22.9-rhodf",
+        "ocs-tls-profiles",
+        upgrade_from=("stable-4.21", "4.21.18-rhodf"),
+        requires_upgrade_from=True,
+    )
+    assert _check_pin(tmp_path, "ocs-tls-profiles", None, covered) == (
+        "FAIL",
+        "ocs-tls-profiles has no baseline pin; leave it out of upgradeFrom.packages",
+    )
+    uncovered = _pins(ODF_422_DESCRIPTOR)["ocs-tls-profiles"]
+    assert _check_pin(tmp_path, "ocs-tls-profiles", None, uncovered) == (
+        "PASS",
+        "new pin; target CSV present",
+    )
+
+
+def test_dropped_csv_mirror_package_is_reported() -> None:
+    """A csvMirror package the baseline mirrored cannot leave the mirror."""
+    old = _pins(ODF_DESCRIPTOR)
+    operator = ODF_DESCRIPTOR["operators"][0]
+    new = _pins({"operators": [{**operator, "csvNames": ["odf-operator"]}]})
+    assert _dropped_packages(old, new) == [
+        (
+            "odf-dependencies (4.22.9-rhodf, stable-4.22): no longer mirrored; its "
+            "existing Subscription would stop resolving, so keep it in csvNames"
+        )
+    ]
+    assert _dropped_packages(old, old) == []
+
+
+def test_removed_single_package_operator_is_not_reported() -> None:
+    """Removing an operator outside a csvMirror set is not a dropped dependency."""
+    old = _pins({
+        "operators": [
+            {"name": "lvms-operator", "version": "4.21.2", "channel": "stable-4.21"}
+        ]
+    })
+    assert _dropped_packages(old, {}) == []
+
+
+@pytest.mark.parametrize("removal", ["last-operator", "descriptor"])
+def test_removing_a_csv_mirror_operator_entirely_is_reported(
+    checkout: Path, removal: str
+) -> None:
+    """Dropped csvMirror packages fail even without a catalog selection to check."""
+    plugin = checkout / "plugins/odf/plugin.yaml"
+    _write_yaml(plugin, ODF_DESCRIPTOR)
+    _git(checkout, "add", ".")
+    _git(
+        checkout,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--no-verify",
+        "-qm",
+        "Add the ODF pins",
+    )
+    if removal == "descriptor":
+        plugin.unlink()
+    else:
+        _write_yaml(plugin, {"name": "odf", "operators": []})
+
+    result = CliRunner().invoke(
+        cli, ["operator-upgrade-check", "--base-sha", "HEAD"], env={"PULL_SECRET": None}
+    )
+
+    assert result.exit_code == 1, result.output
+    for package in ("odf-operator", "odf-dependencies"):
+        assert (
+            f"FAIL: plugins/odf/plugin.yaml: {package} (4.22.9-rhodf, stable-4.22): "
+            "no longer mirrored" in result.output
+        )
+    assert "No operator catalog upgrades to check." in result.output

@@ -1,0 +1,8 @@
+---
+operators:
+  - name: example-operator
+    version: 4.22.9
+    channel: stable-4.22
+    upgradeFrom:
+      channel: stable-4.21
+    namespace: example
