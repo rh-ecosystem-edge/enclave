@@ -18,27 +18,27 @@ arches:
     name: apr
     evr: 1.7.5-3.el10
     sourcerpm: apr-1.7.5-3.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/a/apr-util-1.6.3-23.el10_2.1.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/a/apr-util-1.6.3-25.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 106336
-    checksum: sha256:e715db5124ac3f11602a70371445f1b64cf625abacce80457f07b9807761b17c
+    size: 106405
+    checksum: sha256:974b2b993c4db6c6a9da1d51997c8fe014a2c0f7316894a528d7e5bec00d7d72
     name: apr-util
-    evr: 1.6.3-23.el10_2.1
-    sourcerpm: apr-util-1.6.3-23.el10_2.1.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/a/apr-util-lmdb-1.6.3-23.el10_2.1.x86_64.rpm
+    evr: 1.6.3-25.el10_3
+    sourcerpm: apr-util-1.6.3-25.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/a/apr-util-lmdb-1.6.3-25.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 19735
-    checksum: sha256:828d1b9054655bcd3d5ccfea75c58b22198d051217b2e62bddffe7101612c898
+    size: 19807
+    checksum: sha256:434193ee70b83d97b869996bc478f2a1f1314e53c7bbd241b930079cae3ad62f
     name: apr-util-lmdb
-    evr: 1.6.3-23.el10_2.1
-    sourcerpm: apr-util-1.6.3-23.el10_2.1.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/a/apr-util-openssl-1.6.3-23.el10_2.1.x86_64.rpm
+    evr: 1.6.3-25.el10_3
+    sourcerpm: apr-util-1.6.3-25.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/a/apr-util-openssl-1.6.3-25.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 21604
-    checksum: sha256:b4d257c53186c410bc6f41e4f520ba58885f3cb5794ba559ed10ddf1dbce6038
+    size: 21667
+    checksum: sha256:5600f4d80cb0f901fb3ab682c8c82e245145600290038f953e0551124e505d10
     name: apr-util-openssl
-    evr: 1.6.3-23.el10_2.1
-    sourcerpm: apr-util-1.6.3-23.el10_2.1.src.rpm
+    evr: 1.6.3-25.el10_3
+    sourcerpm: apr-util-1.6.3-25.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/b/bind-libs-9.18.33-30.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 1357278
@@ -88,27 +88,27 @@ arches:
     name: containers-common-extra
     evr: 6:6.1-2.el10_3
     sourcerpm: containers-common-6.1-2.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/c/criu-4.2-9.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/c/criu-4.2-10.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 604903
-    checksum: sha256:9a52e55de3de20acd84079d5c9450706566474d9607a1cf05f07491aece51c28
+    size: 606004
+    checksum: sha256:bc2c1a6695d3729921f82e34af5521e3fa8d1529ac7189d65b22775e759a111a
     name: criu
-    evr: 4.2-9.el10
-    sourcerpm: criu-4.2-9.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/c/criu-libs-4.2-9.el10.x86_64.rpm
+    evr: 4.2-10.el10_3
+    sourcerpm: criu-4.2-10.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/c/criu-libs-4.2-10.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 38087
-    checksum: sha256:150af80c4a5127c0cb39eee7e2ef28e615ab4da35579a89e6ae0b3437e8a991d
+    size: 38031
+    checksum: sha256:522436dd9ef736f703d8d61a238ffd6f375e099c70f16cd4008dec7c19b0fd54
     name: criu-libs
-    evr: 4.2-9.el10
-    sourcerpm: criu-4.2-9.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/c/crun-1.30.1-2.el10_2.x86_64.rpm
+    evr: 4.2-10.el10_3
+    sourcerpm: criu-4.2-10.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/c/crun-1.31-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 298741
-    checksum: sha256:3f10c9b1090f51dc03859e956373528b3367696602548552ae977e3ca66b39bb
+    size: 324281
+    checksum: sha256:220fce54b9c3d8f4b75c5b81cd7064d941f7195e1a45e272c855a17a9b09a904
     name: crun
-    evr: 1.30.1-2.el10_2
-    sourcerpm: crun-1.30.1-2.el10_2.src.rpm
+    evr: 1.31-1.el10_3
+    sourcerpm: crun-1.31-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/f/fstrm-0.6.1-12.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 31392
@@ -137,34 +137,34 @@ arches:
     name: geolite2-country
     evr: 20191217-14.el10
     sourcerpm: geolite2-20191217-14.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-2.4.63-13.el10_3.9.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-2.4.63-20.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 59029
-    checksum: sha256:621db2c1b04d33b8e966600837a25c1f41c8ae619c1ba0366daf840046ffa825
+    size: 59814
+    checksum: sha256:49343281c1fd3e6f58a727c1e638f1aa1c336283a0e8591198a3f47d3dc23dce
     name: httpd
-    evr: 2.4.63-13.el10_3.9
-    sourcerpm: httpd-2.4.63-13.el10_3.9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-core-2.4.63-13.el10_3.9.x86_64.rpm
+    evr: 2.4.63-20.el10_3.1
+    sourcerpm: httpd-2.4.63-20.el10_3.1.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-core-2.4.63-20.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 1590682
-    checksum: sha256:36c68e4db9ee1dd50ed9829e4b931437a90472175db500998eae61ef5330a9e9
+    size: 1593201
+    checksum: sha256:4fd620e2d4bf35d60348bfab7336f34e9bef65d976ad4ec923d3201a27ff0672
     name: httpd-core
-    evr: 2.4.63-13.el10_3.9
-    sourcerpm: httpd-2.4.63-13.el10_3.9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-filesystem-2.4.63-13.el10_3.9.noarch.rpm
+    evr: 2.4.63-20.el10_3.1
+    sourcerpm: httpd-2.4.63-20.el10_3.1.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-filesystem-2.4.63-20.el10_3.1.noarch.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 21775
-    checksum: sha256:de2488334577b2d33a97b2d56ed0af8388edd64f3359f05c3f2f06d6a3fcb6c7
+    size: 22545
+    checksum: sha256:fb81eb383393f6b37728e7ef934818648521c0b9800c36b20259aa46e1bc2d10
     name: httpd-filesystem
-    evr: 2.4.63-13.el10_3.9
-    sourcerpm: httpd-2.4.63-13.el10_3.9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-tools-2.4.63-13.el10_3.9.x86_64.rpm
+    evr: 2.4.63-20.el10_3.1
+    sourcerpm: httpd-2.4.63-20.el10_3.1.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/h/httpd-tools-2.4.63-20.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 92318
-    checksum: sha256:021299e85a44728af3d3eaaee4eb954915d8701867ae569ffd1fffd1831b1612
+    size: 94341
+    checksum: sha256:a38df5e6cc011580ec648268d48d515ae9d8590cdf49e0bce3408f6329d7f240
     name: httpd-tools
-    evr: 2.4.63-13.el10_3.9
-    sourcerpm: httpd-2.4.63-13.el10_3.9.src.rpm
+    evr: 2.4.63-20.el10_3.1
+    sourcerpm: httpd-2.4.63-20.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/l/libmaxminddb-1.9.1-4.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 47041
@@ -200,13 +200,13 @@ arches:
     name: mod_http2
     evr: 2.0.29-5.el10_3.2
     sourcerpm: mod_http2-2.0.29-5.el10_3.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/m/mod_lua-2.4.63-13.el10_3.9.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/m/mod_lua-2.4.63-20.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 68865
-    checksum: sha256:080eda6c81acf6c7c8756ec0f62d6b5df81ef3ff8835b621d4c4834ca52c87dd
+    size: 69654
+    checksum: sha256:077904518a78aa991be6072a49aeeb41e889470530218818130eb781005d6274
     name: mod_lua
-    evr: 2.4.63-13.el10_3.9
-    sourcerpm: httpd-2.4.63-13.el10_3.9.src.rpm
+    evr: 2.4.63-20.el10_3.1
+    sourcerpm: httpd-2.4.63-20.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/n/netavark-2.1.0-1.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 3596587
@@ -1187,13 +1187,13 @@ arches:
     name: shadow-utils-subid
     evr: 2:4.15.0-13.el10_3.1
     sourcerpm: shadow-utils-4.15.0-13.el10_3.1.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/sqlite-libs-3.46.1-7.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/sqlite-libs-3.46.1-8.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 768797
-    checksum: sha256:101ee400f1353eb8df844fe41487a0dbee0dfc1b2fc31a63cebc68db916c5e60
+    size: 768985
+    checksum: sha256:3f7ad532245bdd4404b74a54685bdb3dcb7699095e3a0c787267afb1a0890109
     name: sqlite-libs
-    evr: 3.46.1-7.el10_3
-    sourcerpm: sqlite-3.46.1-7.el10_3.src.rpm
+    evr: 3.46.1-8.el10_3
+    sourcerpm: sqlite-3.46.1-8.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/s/systemd-257-33.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 6088250
