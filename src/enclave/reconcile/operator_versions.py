@@ -552,10 +552,22 @@ def _automatic_approval_window(
     the annotation, set here or left by an interrupted run, is set back to
     Manual and the annotation is removed. The restore also runs when the
     switch to Automatic fails, since the API may have applied that patch.
+    When the body or the switch raises, a failed restore is logged and the
+    original exception propagates; otherwise a failed restore raises.
     """
     approval, restore_to = _get_install_plan_approval(namespace, subscription_name)
     open_automatic = open_window and approval == "Manual"
     restore = open_automatic or restore_to == "Manual"
+
+    def restore_manual() -> None:
+        """Set the Subscription back to Manual and remove the annotation."""
+        logger.info(
+            "Restoring Manual InstallPlan approval on Subscription %s in namespace %s.",
+            subscription_name,
+            namespace,
+        )
+        _set_install_plan_approval(namespace, subscription_name, "Manual", None)
+
     try:
         if open_automatic:
             logger.info(
@@ -568,15 +580,22 @@ def _automatic_approval_window(
                 namespace, subscription_name, "Automatic", "Manual"
             )
         yield
-    finally:
+    except BaseException:
         if restore:
-            logger.info(
-                "Restoring Manual InstallPlan approval on Subscription %s in "
-                "namespace %s.",
-                subscription_name,
-                namespace,
-            )
-            _set_install_plan_approval(namespace, subscription_name, "Manual", None)
+            try:
+                restore_manual()
+            except OperatorVersionsError:
+                logger.warning(
+                    "Manual InstallPlan approval was not restored on Subscription "
+                    "%s in namespace %s; the next reconcile retries it.",
+                    subscription_name,
+                    namespace,
+                    exc_info=True,
+                )
+        raise
+    else:
+        if restore:
+            restore_manual()
 
 
 def reconcile(
