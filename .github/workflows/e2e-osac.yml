@@ -4,6 +4,7 @@ name: E2E OSAC
 # Triggers on changes to OSAC-related plugins, manual dispatch, and the scheduled
 # dispatcher. Scheduled/auto dispatch rotates the configured OSAC chart release lines.
 # Calls the reusable e2e-deployment workflow with the OSAC plugin chain.
+# CI trigger: no-op change to exercise the E2E OSAC job on a PR.
 
 env:
   # OSAC release lines tested by the scheduled/auto dispatch. Add new lines here.
