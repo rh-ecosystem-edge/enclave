@@ -2,6 +2,10 @@
 # Migrate one Enclave-managed Subscription from a y-stream-named CatalogSource
 # to its stable alias. The alias copies the existing source spec so it keeps
 # using the mirrored catalog image already available in the cluster.
+# For a csvMirror operator, the Subscriptions of its other csvNames packages
+# in the same namespace (created by the operator, not by Enclave) are moved
+# to the alias too, so they keep resolving after the operator switches their
+# channel.
 
 - name: "Check {{ operator_name }} Subscription before catalog source migration"
   kubernetes.core.k8s_info:
@@ -15,10 +19,42 @@
 
 - name: Check whether {{ operator_name }} uses the expected legacy CatalogSource
   ansible.builtin.set_fact:
-    _catalog_source_migration_needed: >-
+    _catalog_source_primary_migration_needed: >-
       {{ r_alias_subscription.resources | length > 0 and
          r_alias_subscription.resources[0].spec.source | default('') == legacy_source and
          r_alias_subscription.resources[0].spec.sourceNamespace | default('openshift-marketplace') == 'openshift-marketplace' }}
+
+- name: "List {{ operator_namespace }} Subscriptions for {{ operator_name }} csvMirror packages"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ operator_namespace }}"
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  register: r_alias_csv_mirror_subscriptions
+  when: operator.csvMirror | default(false) | bool
+
+- name: Select {{ operator_name }} csvMirror package Subscriptions on the legacy CatalogSource
+  vars:
+    _csv_mirror_packages: "{{ operator.csvNames | default([]) }}"
+  ansible.builtin.set_fact:
+    _catalog_source_dependency_subscriptions: >-
+      {%- set selected = [] -%}
+      {%- for sub in r_alias_csv_mirror_subscriptions.resources | default([]) -%}
+      {%- if sub.metadata.name != operator_name
+            and sub.spec.name | default('') in _csv_mirror_packages
+            and sub.spec.source | default('') == legacy_source
+            and sub.spec.sourceNamespace | default('openshift-marketplace') == 'openshift-marketplace' -%}
+      {%- set _ = selected.append(sub.metadata.name) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ selected }}
+
+- name: Check whether {{ operator_name }} needs a catalog source migration
+  ansible.builtin.set_fact:
+    _catalog_source_migration_needed: >-
+      {{ (_catalog_source_primary_migration_needed | bool) or
+         (_catalog_source_dependency_subscriptions | length > 0) }}
 
 - name: "Read legacy CatalogSource for {{ operator_name }}"
   kubernetes.core.k8s_info:
@@ -104,4 +140,20 @@
         source: "{{ stable_source }}"
   environment:
     KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
-  when: _catalog_source_migration_needed | bool
+  when: _catalog_source_primary_migration_needed | bool
+
+- name: Migrate {{ operator_name }} csvMirror package Subscriptions to stable CatalogSource alias
+  kubernetes.core.k8s:
+    state: patched
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    name: "{{ dependency_subscription }}"
+    namespace: "{{ operator_namespace }}"
+    definition:
+      spec:
+        source: "{{ stable_source }}"
+  environment:
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  loop: "{{ _catalog_source_dependency_subscriptions }}"
+  loop_control:
+    loop_var: dependency_subscription
