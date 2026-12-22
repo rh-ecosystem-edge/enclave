@@ -6,6 +6,10 @@ import pytest
 from pytest_mock import MockerFixture
 
 from enclave.reconcile.operator_versions import (
+    OperatorCommandError,
+    OperatorInputError,
+    OperatorOutputError,
+    OperatorTimeoutError,
     _approve_upgrade_path,
     _update_subscription_channel,
     approve_install_plans,
@@ -159,20 +163,40 @@ def test_approve_older_version_is_approved(
 def test_approve_get_failure_raises(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
-    """A non-zero exit code from oc get installplan raises RuntimeError."""
+    """A non-zero exit code from oc get installplan raises OperatorCommandError."""
     mocker.patch(
         "enclave.reconcile.operator_versions.run_oc_command",
         return_value=oc_result(stdout="", returncode=1, stderr="connection refused"),
     )
     dry_run = False
-    with pytest.raises(RuntimeError, match="oc get installplan"):
+    with pytest.raises(OperatorCommandError, match="oc get installplan") as exc_info:
         approve_install_plans(dry_run, "ns", {"quay-operator": "3.15.3"})
+    assert isinstance(exc_info.value, RuntimeError)
+
+
+def test_approve_get_timeout_raises(mocker: MockerFixture) -> None:
+    """Preserve the command timeout and fail immediately on a one-shot query."""
+    timeout = TimeoutError("oc timed out")
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command", side_effect=timeout
+    )
+
+    with pytest.raises(OperatorTimeoutError, match="oc timed out") as exc_info:
+        approve_install_plans(
+            dry_run=False,
+            namespace="ns",
+            approved_op_version_map={"quay-operator": "3.15.3"},
+        )
+
+    assert isinstance(exc_info.value, TimeoutError)
+    assert exc_info.value.__cause__ is timeout
+    mock_run.assert_called_once()
 
 
 def test_approve_patch_failure_raises(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
-    """A non-zero exit code from oc patch installplan raises RuntimeError."""
+    """A non-zero exit code from oc patch installplan raises OperatorCommandError."""
     plan = _plan("ip-abc", "RequiresApproval", ["quay-operator.v3.15.3"])
     mocker.patch(
         "enclave.reconcile.operator_versions.run_oc_command",
@@ -182,7 +206,7 @@ def test_approve_patch_failure_raises(
         ],
     )
     dry_run = False
-    with pytest.raises(RuntimeError, match="oc patch installplan"):
+    with pytest.raises(OperatorCommandError, match="oc patch installplan"):
         approve_install_plans(dry_run, "quay-enterprise", {"quay-operator": "3.15.3"})
 
 
@@ -342,7 +366,9 @@ def test_upgrade_path_ignores_approved_plan_still_requiring_approval(
         side_effect=[0.0, 1.0, 1800.0],
     )
 
-    with pytest.raises(TimeoutError, match="No InstallPlan containing target CSVs"):
+    with pytest.raises(
+        OperatorTimeoutError, match="No InstallPlan containing target CSVs"
+    ):
         _approve_upgrade_path(_GITOPS_NS, _GITOPS_MAP, _GITOPS_TARGET)
 
     assert mock_run.call_count == 2
@@ -363,7 +389,9 @@ def test_upgrade_path_does_not_approve_newer_than_target(
         side_effect=[0.0, 1800.0],
     )
 
-    with pytest.raises(TimeoutError, match="No InstallPlan containing target CSVs"):
+    with pytest.raises(
+        OperatorTimeoutError, match="No InstallPlan containing target CSVs"
+    ):
         _approve_upgrade_path(_GITOPS_NS, _GITOPS_MAP, _GITOPS_TARGET)
 
     assert all(call.args[0][1] != "patch" for call in mock_run.call_args_list)
@@ -382,7 +410,9 @@ def test_upgrade_path_times_out_without_target_plan(
         side_effect=[0.0, 1800.0],
     )
 
-    with pytest.raises(TimeoutError, match="No InstallPlan containing target CSVs"):
+    with pytest.raises(
+        OperatorTimeoutError, match="No InstallPlan containing target CSVs"
+    ):
         _approve_upgrade_path(_GITOPS_NS, _GITOPS_MAP, _GITOPS_TARGET)
 
 
@@ -400,7 +430,7 @@ def test_upgrade_path_times_out_after_retrieval_timeout(
     )
     mocker.patch("enclave.reconcile.operator_versions.time.sleep")
 
-    with pytest.raises(TimeoutError, match=r"oc get installplan.*timed out"):
+    with pytest.raises(OperatorTimeoutError, match=r"oc get installplan.*timed out"):
         _approve_upgrade_path(_GITOPS_NS, _GITOPS_MAP, _GITOPS_TARGET)
 
     mock_run.assert_called_once()
@@ -488,13 +518,16 @@ def test_update_subscription_channel_rejects_invalid_channel(
     """Reject shell metacharacters before running any oc command."""
     mock_run = mocker.patch("enclave.reconcile.operator_versions.run_oc_command")
 
-    with pytest.raises(ValueError, match="Invalid operator channel"):
+    with pytest.raises(
+        OperatorInputError, match="Invalid operator channel"
+    ) as exc_info:
         _update_subscription_channel(
             dry_run=False,
             namespace="quay-enterprise",
             subscription_name="quay-operator",
             channel="stable-3.15;id",
         )
+    assert isinstance(exc_info.value, ValueError)
     mock_run.assert_not_called()
 
 
@@ -507,7 +540,7 @@ def test_update_subscription_channel_get_failure_raises(
         return_value=oc_result(stdout="", returncode=1, stderr="not found"),
     )
 
-    with pytest.raises(RuntimeError, match="oc get subscription"):
+    with pytest.raises(OperatorCommandError, match="oc get subscription"):
         _update_subscription_channel(
             dry_run=False,
             namespace="quay-enterprise",
@@ -528,7 +561,7 @@ def test_update_subscription_channel_patch_failure_raises(
         ],
     )
 
-    with pytest.raises(RuntimeError, match="oc patch subscription"):
+    with pytest.raises(OperatorCommandError, match="oc patch subscription"):
         _update_subscription_channel(
             dry_run=False,
             namespace="quay-enterprise",
@@ -836,7 +869,7 @@ def test_reconcile_present_csv_query_failure_raises(
         ],
     )
 
-    with pytest.raises(RuntimeError, match="clusterserviceversion"):
+    with pytest.raises(OperatorCommandError, match="clusterserviceversion"):
         reconcile(
             "4.22.9-rhodf",
             "openshift-storage",
@@ -864,7 +897,7 @@ def test_reconcile_present_csv_unexpected_output_raises(
     )
 
     with pytest.raises(
-        RuntimeError, match=r"clusterserviceversion .* unexpected output"
+        OperatorOutputError, match=r"clusterserviceversion .* unexpected output"
     ):
         reconcile(
             "4.22.9-rhodf",
@@ -920,6 +953,21 @@ def test_reconcile_dry_run_skips_wait(mocker: MockerFixture) -> None:
     )
     reconcile("3.15.3", "quay-enterprise", ["quay-operator"], dry_run=True)
     mock_wait.assert_not_called()
+
+
+def test_reconcile_csv_wait_timeout_raises(mocker: MockerFixture) -> None:
+    """Report a CSV status timeout as an operator reconciliation error."""
+    mocker.patch("enclave.reconcile.operator_versions.approve_install_plans")
+    timeout = TimeoutError("CSV did not reach status.phase=Succeeded")
+    mocker.patch(
+        "enclave.reconcile.operator_versions.wait_for_resource_status",
+        side_effect=timeout,
+    )
+
+    with pytest.raises(OperatorTimeoutError, match=str(timeout)) as exc_info:
+        reconcile("3.15.3", "quay-enterprise", ["quay-operator"], dry_run=False)
+
+    assert exc_info.value.__cause__ is timeout
 
 
 def test_reconcile_replaces_plus_in_version(mocker: MockerFixture) -> None:
