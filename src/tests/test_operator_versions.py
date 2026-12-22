@@ -1352,3 +1352,35 @@ def test_approval_window_reports_restore_failures(
     with pytest.raises(OperatorCommandError, match="oc patch subscription"):
         reconcile_odf()
     assert approval_patches(mock_run) == [RESTORE_PATCH]
+
+
+def test_approval_window_failed_restore_keeps_the_upgrade_error(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """A failed restore during a failed upgrade is logged; the upgrade error raises."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._update_subscription_channel",
+        return_value=(False, None),
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions._present_csvs",
+        return_value={ODF_INSTALLED_CSV},
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions._approve_upgrade_path",
+        side_effect=TimeoutError("no plan"),
+    )
+    mock_run = mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        side_effect=[
+            oc_result(stdout=odf_subscription("Manual")),
+            oc_result(stdout="patched"),
+            oc_result(returncode=1, stderr="denied"),
+        ],
+    )
+    warning = mocker.patch("enclave.reconcile.operator_versions.logger.warning")
+    with pytest.raises(TimeoutError, match="no plan"):
+        reconcile_odf()
+    assert approval_patches(mock_run) == [AUTOMATIC_PATCH, RESTORE_PATCH]
+    warning.assert_called_once()
+    assert "was not restored" in warning.call_args.args[0]
