@@ -160,7 +160,7 @@ def test_collect_node_image_digests_calls_oc(mocker: MockerFixture) -> None:
 
 
 def test_reconcile_emits_refs(
-    mocker: MockerFixture, capsys: pytest.CaptureFixture
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Collected refs are printed to stdout."""
     mocker.patch(
@@ -172,7 +172,7 @@ def test_reconcile_emits_refs(
 
 
 def test_reconcile_emits_raw_on_empty_refs(
-    mocker: MockerFixture, capsys: pytest.CaptureFixture
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """With no refs, the raw crictl output goes to stderr."""
     mocker.patch(
@@ -187,7 +187,7 @@ def test_reconcile_emits_raw_on_empty_refs(
 
 def test_reconcile_writes_raw_output_file_on_empty_refs(
     mocker: MockerFixture,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
 ) -> None:

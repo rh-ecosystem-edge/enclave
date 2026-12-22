@@ -567,12 +567,12 @@ def test_get_cluster_operators_invalid_json_empty_stdout(
 # ---------------------------------------------------------------------------
 
 
-def _make_operator(name: str, conditions: list[dict]) -> dict:
+def _make_operator(name: str, conditions: list[dict[str, str]]) -> dict[str, Any]:
     """Build a minimal ClusterOperator with the given status conditions."""
     return {"metadata": {"name": name}, "status": {"conditions": conditions}}
 
 
-def _healthy_conditions() -> list[dict]:
+def _healthy_conditions() -> list[dict[str, str]]:
     """Return conditions for an available, upgradeable, and non-degraded operator."""
     return [
         {"type": "Degraded", "status": "False"},
