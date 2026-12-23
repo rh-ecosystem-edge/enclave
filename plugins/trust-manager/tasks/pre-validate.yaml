@@ -25,3 +25,6 @@
   when: >
     __r_cert_manager_deploy.resources | length == 0 or
     __r_cert_manager_deploy.resources[0].status.availableReplicas | default(0) | int == 0
+
+- name: Validate Bundle CRD ownership before deploying the chart
+  ansible.builtin.include_tasks: bundle-crd.yaml
