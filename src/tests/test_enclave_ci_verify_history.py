@@ -23,7 +23,8 @@ from enclave_ci.verify.common import CommandResult, Report
 CHECKOUT = Path(__file__).resolve().parents[2]
 IDENTITY = "0123456789abcdef0123456789abcdef01234567"
 BOOTSTRAP = ("lvms",)
-DAY2 = ("openshift-ai", "rhbk")
+# trust-manager has nothing to mirror: no operators, no images, a repo chart.
+DAY2 = ("openshift-ai", "rhbk", "trust-manager")
 
 
 def _expectation(mode: str) -> verify.Expectation:
@@ -58,8 +59,17 @@ def _record(wd: Path, op: str, *args: str) -> None:
     assert result.exit_code == 0, result.output
 
 
+def _has_mirror_content(name: str) -> bool:
+    """Whether the mirror step records ``name``: it has operators or images."""
+    descriptor = verify.load_descriptors(CHECKOUT, [name])[name]
+    return bool(descriptor.get("operators") or descriptor.get("additionalImages"))
+
+
 def _e2e_history(wd: Path, mode: str) -> None:
-    """Write the history of an e2e run, as its playbooks record it."""
+    """Write the history of an e2e run, as its playbooks record it.
+
+    Mirrors use the playbooks' default ``fresh`` (true).
+    """
     disconnected = mode == "disconnected"
     for name in BOOTSTRAP:
         _record(
@@ -81,9 +91,15 @@ def _e2e_history(wd: Path, mode: str) -> None:
     )
     for name in DAY2:
         details = json.dumps({"plugin": name})
-        if disconnected:
+        if disconnected and _has_mirror_content(name):
             _record(
-                wd, "mirror-plugin", "--details", details, "--mirrored-plugins", name
+                wd,
+                "mirror-plugin",
+                "--details",
+                details,
+                "--mirrored-plugins",
+                name,
+                "--fresh-mirror",
             )
         _record(wd, "deploy-plugin", "--details", details, "--deployed-plugins", name)
 
@@ -200,7 +216,12 @@ def test_plugin_version_mismatch(
 ) -> None:
     """A deployed version that differs from the descriptor fails."""
     entries = copy.deepcopy(good[0])
-    operators = entries[-1]["plugins"]["rhbk"]["deployed"]["operators"]
+    deploy = next(
+        e
+        for e in entries
+        if e["op"] == "deploy-plugin" and e["details"]["plugin"] == "rhbk"
+    )
+    operators = deploy["plugins"]["rhbk"]["deployed"]["operators"]
     operators[next(iter(operators))] = "0.0.1"
     assert any(p.startswith("#") and "plugin rhbk is" in p for p in _problems(entries))
 
@@ -319,7 +340,7 @@ def test_verify_history_success(
         FakeLandingZone(CommandResult(0, text, ""), CommandResult(0, show, ""))
     )
     assert ok
-    assert lines[-1].startswith("✅ Installation history: 6 entries")
+    assert lines[-1].startswith("✅ Installation history: 7 entries")
 
 
 def test_verify_history_unreadable() -> None:
@@ -435,3 +456,54 @@ def test_load_descriptor_not_mapping(tmp_path: Path) -> None:
     (tmp_path / "plugins" / "x" / "plugin.yaml").write_text("- a\n", encoding="utf-8")
     with pytest.raises(TypeError, match="not a mapping"):
         verify.load_descriptors(tmp_path, ["x"])
+
+
+def test_day2_mirrored_only_with_content() -> None:
+    """Only day-2 plugins with content to mirror expect a mirror entry."""
+    assert _expectation("disconnected").day2_mirrored == ("openshift-ai", "rhbk")
+    assert _expectation("connected").day2_mirrored == ()
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "expected"),
+    [
+        ({"operators": [{"name": "a", "version": "1.0.0"}]}, True),
+        ({"additionalImages": ["quay.io/a/b:1"]}, True),
+        ({"helm": [{"release": "a", "extractImages": True}]}, True),
+        (
+            {"helm": [{"release": "a", "repo": "https://x", "extractImages": True}]},
+            False,
+        ),
+        ({"helm": [{"release": "a"}]}, False),
+        ({"operators": [], "additionalImages": []}, False),
+    ],
+)
+def test_mirrors_content(descriptor: dict[str, Any], expected: bool) -> None:
+    """A plugin mirrors content when it has operators, images or extracted charts."""
+    assert verify.mirrors_content(descriptor) is expected
+
+
+def test_missing_day2_mirror(
+    good: tuple[list[dict[str, Any]], dict[str, Any]],
+) -> None:
+    """A missing mirror entry for a plugin with mirror content fails."""
+    entries = [
+        e
+        for e in good[0]
+        if not (e["op"] == "mirror-plugin" and e["details"]["plugin"] == "rhbk")
+    ]
+    assert any("after bootstrap" in p for p in _problems(entries))
+
+
+def test_day2_mirror_range_is_fresh(
+    good: tuple[list[dict[str, Any]], dict[str, Any]],
+) -> None:
+    """A day-2 mirror entry with an init_version range fails."""
+    entries = copy.deepcopy(good[0])
+    mirror = next(e for e in entries if e["op"] == "mirror-plugin")
+    name = mirror["details"]["plugin"]
+    descriptor = verify.load_descriptors(CHECKOUT, [name])[name]
+    mirror["plugins"][name]["mirrored"] = verify.expected_mirrored(
+        descriptor, fresh=False
+    )
+    assert any("mirror-plugin" in p for p in _problems(entries))

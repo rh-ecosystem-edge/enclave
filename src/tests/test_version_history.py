@@ -191,3 +191,18 @@ def test_read_skips_undecodable_bytes_inside_strings(tmp_path: Path) -> None:
     path = tmp_path / "history.jsonl"
     path.write_bytes(b'{"op": "bootstrap"}\n{"op": "sy\xffnc"}\n{"op": "upgrade"}\n')
     assert [entry["op"] for entry in read_entries(path)] == ["bootstrap", "upgrade"]
+
+
+def test_append_syncs_new_directories(tmp_path: Path, mocker: MockerFixture) -> None:
+    """Creating the file and its directories syncs each parent directory."""
+    spy = mocker.spy(history, "_fsync_dir")
+    path = tmp_path / "a" / "b" / "history.jsonl"
+    append_entry(path, _entry("bootstrap"))
+    assert [call.args[0] for call in spy.call_args_list] == [
+        tmp_path / "a" / "b",
+        tmp_path / "a",
+        tmp_path,
+    ]
+    spy.reset_mock()
+    append_entry(path, _entry("sync"))
+    spy.assert_not_called()

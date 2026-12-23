@@ -128,14 +128,38 @@ def _write_locked(path: Path, data: str) -> None:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+def _fsync_dir(path: Path) -> None:
+    """Flush the entries of directory ``path`` to disk."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _append(path: Path, data: str) -> None:
+    """Append ``data`` to ``path``, creating the file and directories if needed.
+
+    When the file or its directories are created, their parent directories are
+    synced too, so the new entries survive a crash.
+    """
+    new_dirs = [d for d in (path.parent, *path.parent.parents) if not d.exists()]
+    path.parent.mkdir(mode=HISTORY_DIR_MODE, parents=True, exist_ok=True)
+    new_file = not path.exists()
+    _write_locked(path, data)
+    if new_file:
+        _fsync_dir(path.parent)
+    for directory in new_dirs:
+        _fsync_dir(directory.parent)
+
+
 def append_entry(path: Path, entry: HistoryEntry) -> None:
     """Append ``entry`` to the history file at ``path``, creating it if needed.
 
     Raises HistoryError when the file cannot be written.
     """
     try:
-        path.parent.mkdir(mode=HISTORY_DIR_MODE, parents=True, exist_ok=True)
-        _write_locked(path, f"{entry.to_json()}\n")
+        _append(path, f"{entry.to_json()}\n")
     except OSError as exc:
         raise HistoryError(f"Cannot write installation history {path}: {exc}") from exc
 

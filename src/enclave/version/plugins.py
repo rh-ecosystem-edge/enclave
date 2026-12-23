@@ -48,15 +48,16 @@ def _load_descriptor(plugins_dir: Path, name: str) -> dict[str, Any] | None:
     if not PLUGIN_NAME_RE.fullmatch(name):
         logger.warning("Not recording plugin %r: invalid plugin name", name)
         return None
-    path = (plugins_dir / name / "plugin.yaml").resolve()
-    if not path.is_relative_to(plugins_dir.resolve()):
-        logger.warning(
-            "Not recording plugin %s: %s is outside %s", name, path, plugins_dir
-        )
-        return None
+    path = plugins_dir / name / "plugin.yaml"
     try:
-        descriptor = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(plugins_dir.resolve()):
+            logger.warning(
+                "Not recording plugin %s: %s is outside %s", name, resolved, plugins_dir
+            )
+            return None
+        descriptor = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+    except (OSError, RuntimeError, UnicodeDecodeError, yaml.YAMLError) as exc:
         logger.warning("Not recording plugin %s: cannot load %s: %s", name, path, exc)
         return None
     if not isinstance(descriptor, dict):

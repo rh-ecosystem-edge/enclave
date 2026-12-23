@@ -135,6 +135,17 @@ def test_record_rejects_descriptor_outside_plugins_dir(tmp_path: Path) -> None:
     )
 
 
+def test_record_descriptor_symlink_loop(tmp_path: Path) -> None:
+    """A descriptor symlink loop is skipped instead of failing the record."""
+    (tmp_path / "loop").mkdir()
+    descriptor = tmp_path / "loop" / "plugin.yaml"
+    descriptor.symlink_to(descriptor)
+    assert (
+        plugin_record("loop", mirrored=False, deployed=True, plugins_dir=tmp_path)
+        is None
+    )
+
+
 def test_record_shipped_plugin() -> None:
     """Resolve descriptors from the shipped plugins directory by default."""
     record = plugin_record("openshift-ai", mirrored=False, deployed=True)

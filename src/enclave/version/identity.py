@@ -14,6 +14,7 @@ next one.
 """
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 
@@ -25,6 +26,24 @@ VERSION_FILE = ".version"
 UNKNOWN_IDENTITY = "unknown"
 DIRTY_SUFFIX = "-dirty"
 GIT_TIMEOUT_SECONDS = 10
+# Variables that point git at another repository (git rev-parse --local-env-vars).
+GIT_LOCATION_VARS = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+)
 
 
 def resolve_identity(root: Path | None = None) -> str:
@@ -57,16 +76,25 @@ def _read_version_file(path: Path) -> str | None:
     return content or None
 
 
+def git_env() -> dict[str, str]:
+    """Return the current environment without git repository-location variables."""
+    return {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS}
+
+
 def _run_git(checkout: Path, *args: str) -> str | None:
     """Run a git command in ``checkout`` and return its stripped stdout.
 
     Returns None when git is unavailable, times out, or exits non-zero.
+    Undecodable output bytes are replaced: callers only use a hex sha and
+    whether the output is empty.
     """
     try:
         result = subprocess.run(
             ["git", "-C", str(checkout), *args],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=git_env(),
             timeout=GIT_TIMEOUT_SECONDS,
             check=False,
         )

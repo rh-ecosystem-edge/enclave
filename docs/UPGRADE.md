@@ -167,8 +167,8 @@ enclave version show --working-dir <workingDir> --format json
 
 ### Installation history
 
-Every Enclave operation that completes successfully appends one entry to
-`<workingDir>/enclave/history.jsonl`. Failed runs are not recorded.
+Successful operations are recorded in `<workingDir>/enclave/history.jsonl` as described
+below. Failed runs are not recorded.
 
 | Operation | Recorded by |
 |---|---|

@@ -38,11 +38,14 @@ def test_identity_uses_active_checkout(mocker: MockerFixture, tmp_path: Path) ->
 def _git_repo(path: Path) -> None:
     """Create a git repository with one committed file at ``path``."""
     env_args = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    env = identity.git_env()
+    subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
     (path / "file.txt").write_text("one\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(path), "add", "file.txt"], check=True)
+    subprocess.run(["git", "-C", str(path), "add", "file.txt"], check=True, env=env)
     subprocess.run(
-        ["git", "-C", str(path), *env_args, "commit", "-q", "-m", "init"], check=True
+        ["git", "-C", str(path), *env_args, "commit", "-q", "-m", "init"],
+        check=True,
+        env=env,
     )
 
 
@@ -53,6 +56,7 @@ def _head(path: Path) -> str:
         check=True,
         capture_output=True,
         text=True,
+        env=identity.git_env(),
     ).stdout.strip()
 
 
@@ -131,6 +135,39 @@ def test_identity_failed_status_marks_dirty(
         ],
     )
     assert identity.resolve_identity(tmp_path) == f"{sha}-dirty"
+
+
+def test_identity_ignores_inherited_git_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """GIT_DIR pointing at another repository does not change the identity."""
+    ours, other = tmp_path / "ours", tmp_path / "other"
+    _git_repo(ours)
+    _git_repo(other)
+    (other / "file.txt").write_text("changed\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    assert identity.resolve_identity(ours) == _head(ours)
+
+
+def test_identity_undecodable_status_marks_dirty(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Git output that is not valid UTF-8 still yields the sha, marked dirty."""
+    sha = "b" * 40
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_git = bin_dir / "git"
+    fake_git.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$3" = rev-parse ]; then echo {sha}; else printf " M \\377\\n"; fi\n',
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    assert identity.resolve_identity(checkout) == f"{sha}-dirty"
 
 
 # --- release line ---

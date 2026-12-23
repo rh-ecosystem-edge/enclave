@@ -7,14 +7,16 @@ the Landing Zone (``<workingDir>/enclave/history.jsonl``) must hold exactly:
 1. One ``deploy-plugin`` entry per plugin deployed during bootstrap (the storage
    plugin), in any order.
 2. One ``bootstrap`` entry.
-3. Per day-2 plugin, one ``deploy-plugin`` entry, preceded by one ``mirror-plugin``
-   entry in disconnected mode only. Day-2 plugins may interleave.
+3. Per day-2 plugin, one ``deploy-plugin`` entry. In disconnected mode it is
+   preceded by one ``mirror-plugin`` entry if the plugin has content to mirror
+   (operators, additional images, or local Helm charts with ``extractImages``).
+   Day-2 plugins may interleave.
 
 Every entry must be valid JSON with format version 1 and result ``success``, name
 the expected release line and identity, and carry a completed cluster version on
 that line. Its ``plugins`` field must hold exactly the plugins of that operation,
 with the operator versions (``deployed``) and mirrored ranges (``mirrored``) of
-their descriptors.
+their descriptors. Mirrors are fresh, so each range covers only ``version``.
 
 The history is also checked through its consumer: ``enclave version show
 --format json`` on the Landing Zone must report the same line, identity, last
@@ -58,6 +60,17 @@ class Expectation:
     def disconnected(self) -> bool:
         """Whether the run mirrored content to the Landing Zone registry."""
         return self.mode == "disconnected"
+
+    @property
+    def day2_mirrored(self) -> tuple[str, ...]:
+        """The day-2 plugins whose content the run mirrored."""
+        if not self.disconnected:
+            return ()
+        return tuple(
+            name
+            for name in self.day2_plugins
+            if mirrors_content(self.descriptors[name])
+        )
 
 
 def minor_of(version: object) -> str | None:
@@ -107,6 +120,22 @@ def _operators(descriptor: Item) -> list[Item]:
         and isinstance(op.get("name"), str)
         and isinstance(op.get("version"), str)
     ]
+
+
+def mirrors_content(descriptor: Item) -> bool:
+    """Whether mirroring the plugin has anything to mirror.
+
+    True when the descriptor lists operators or additional images, or has a
+    local Helm chart (no ``repo``) whose images are extracted for mirroring.
+    """
+    if descriptor.get("operators") or descriptor.get("additionalImages"):
+        return True
+    return any(
+        isinstance(chart, dict)
+        and chart.get("extractImages") is True
+        and "repo" not in chart
+        for chart in descriptor.get("helm") or []
+    )
 
 
 def expected_deployed(descriptor: Item) -> Item:
@@ -205,7 +234,7 @@ def _expected_plugins(entry: Item, exp: Expectation) -> Item | None:
         deployed = expected_deployed(exp.descriptors[plugin])
         return {plugin: _plugin_record(plugin, {"deployed": deployed}, exp)}
     if op == "mirror-plugin" and plugin in exp.descriptors:
-        mirrored = expected_mirrored(exp.descriptors[plugin], fresh=False)
+        mirrored = expected_mirrored(exp.descriptors[plugin], fresh=True)
         return {plugin: _plugin_record(plugin, {"mirrored": mirrored}, exp)}
     return None
 
@@ -256,20 +285,16 @@ def _sequence_problems(entries: list[Item], exp: Expectation) -> list[str]:
     after = ops[split + 1 :]
     expected_after = sorted(
         [("deploy-plugin", name) for name in exp.day2_plugins]
-        + (
-            [("mirror-plugin", name) for name in exp.day2_plugins]
-            if exp.disconnected
-            else []
-        )
+        + [("mirror-plugin", name) for name in exp.day2_mirrored]
     )
     if sorted(after, key=str) != sorted(expected_after, key=str):
         problems.append(
             f"after bootstrap: expected {expected_after}, found {sorted(after, key=str)}"
         )
-    elif exp.disconnected:
+    else:
         problems.extend(
             f"{name}: mirror-plugin recorded after deploy-plugin"
-            for name in exp.day2_plugins
+            for name in exp.day2_mirrored
             if after.index(("mirror-plugin", name))
             > after.index(("deploy-plugin", name))
         )
@@ -298,8 +323,8 @@ def _expected_state(exp: Expectation) -> Item:
     for name in exp.day2_plugins:
         descriptor = exp.descriptors[name]
         state[name] = {"deployed": expected_deployed(descriptor)}
-        if exp.disconnected:
-            state[name]["mirrored"] = expected_mirrored(descriptor, fresh=False)
+        if name in exp.day2_mirrored:
+            state[name]["mirrored"] = expected_mirrored(descriptor, fresh=True)
     return state
 
 
