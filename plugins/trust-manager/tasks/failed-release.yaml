@@ -1,0 +1,63 @@
+---
+- name: Require a failed Trust Manager revision on the deployment kubeconfig
+  ansible.builtin.assert:
+    that:
+      - __trust_manager_release.name == __trust_manager_chart.release
+      - __trust_manager_release.namespace == __trust_manager_chart.namespace
+      - __trust_manager_release.version is integer and __trust_manager_release.version > 0
+      - lookup('ansible.builtin.env', 'HELM_DRIVER') in ['', 'secret', 'secrets']
+      - query('ansible.builtin.env', 'HELM_KUBECONTEXT', 'HELM_KUBEAPISERVER') == ['', '']
+    fail_msg: Cannot verify the failed Trust Manager release with the default Helm Secret storage and deployment kubeconfig.
+
+- name: Read the Trust Manager release history
+  ansible.builtin.command:
+    argv:
+      - "{{ workingDir }}/bin/helm"
+      - history
+      - "{{ __trust_manager_chart.release }}"
+      - --namespace
+      - "{{ __trust_manager_chart.namespace }}"
+      - --output
+      - json
+  register: __r_trust_manager_history
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+# Helm finds deployed revisions by Secret labels. History decodes release
+# payloads, so compare both views before relying on the failed revision.
+- name: Read the storage records for the Trust Manager release
+  ansible.builtin.command:
+    argv:
+      - "{{ workingDir }}/bin/oc"
+      - get
+      - --raw
+      - "/api/v1/namespaces/{{ __trust_manager_chart.namespace }}/secrets?labelSelector=name%3D{{ __trust_manager_chart.release }}%2Cowner%3Dhelm"
+  register: __r_trust_manager_release_storage
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Check that both Helm history and storage contain only failed install attempts
+  vars:
+    __trust_manager_history: "{{ __r_trust_manager_history.stdout | from_json }}"
+    __trust_manager_storage: "{{ __r_trust_manager_release_storage.stdout | from_json }}"
+    __trust_manager_revisions: "{{ range(1, __trust_manager_release.version + 1) | list }}"
+    __trust_manager_expected_chart: "{{ __trust_manager_chart.chart ~ '-' ~ __trust_manager_chart.version }}"
+    __trust_manager_secret_prefix: "sh.helm.release.v1.{{ __trust_manager_chart.release }}.v"
+  ansible.builtin.set_fact:
+    __trust_manager_failed_history_valid: >-
+      {{ (__trust_manager_history | length) == __trust_manager_release.version
+         and (__trust_manager_history | map(attribute='revision') | list) == __trust_manager_revisions
+         and (__trust_manager_history | rejectattr('status', 'equalto', 'failed') | list | length == 0)
+         and (__trust_manager_history | rejectattr('chart', 'equalto', __trust_manager_expected_chart) | list | length == 0)
+         and __trust_manager_storage.kind == 'SecretList'
+         and (__trust_manager_storage['items'] | map(attribute='metadata.name') | sort | list)
+             == (__trust_manager_revisions | map('regex_replace', '^', __trust_manager_secret_prefix) | sort | list)
+         and (__trust_manager_storage['items'] | rejectattr('metadata.labels.status', 'equalto', 'failed') | list | length == 0) }}
+  no_log: true
+
+- name: Allow retry only for an uninterrupted history of failed install attempts
+  ansible.builtin.assert:
+    that: __trust_manager_failed_history_valid
+    fail_msg: Cannot retry Trust Manager because Helm history and storage do not show only failed revisions starting at revision one.

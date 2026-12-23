@@ -20,6 +20,7 @@
     __trust_manager_bundle_labels: "{{ __trust_manager_bundle.metadata.labels | default({}) }}"
     __trust_manager_bundle_annotations: "{{ __trust_manager_bundle.metadata.annotations | default({}) }}"
     __trust_manager_fresh_install: "{{ __r_trust_manager_release.rc != 0 }}"
+    __trust_manager_release: "{{ {} if __trust_manager_fresh_install else (__r_trust_manager_release.stdout | from_json) }}"
   block:
     - name: Require a valid Bundle CRD list
       ansible.builtin.assert:
@@ -47,7 +48,7 @@
       when: __trust_manager_bundle_items | length > 0
 
     # Helm 3.17 status JSON includes the stored manifest and user values from the
-    # latest revision. Require a deployed revision so upgrade uses that same record.
+    # latest revision. Upgrade uses that record when deployed or when no deployed revision exists.
     - name: Read the stored Trust Manager Helm release
       ansible.builtin.command:
         argv:
@@ -73,12 +74,11 @@
 
     - name: Check the stored release manifest and CRD value
       vars:
-        __trust_manager_release: "{{ {} if __trust_manager_fresh_install else (__r_trust_manager_release.stdout | from_json) }}"
         __trust_manager_release_objects: "{{ __trust_manager_release.manifest | default('') | from_yaml_all | reject('none') | list }}"
       ansible.builtin.set_fact:
-        __trust_manager_release_deployed: >-
-          {{ (__trust_manager_release.info.status | default('')) == 'deployed'
-             and (__trust_manager_release_objects | length > 0)
+        __trust_manager_release_status: "{{ __trust_manager_release.info.status | default('') }}"
+        __trust_manager_release_manifest_valid: >-
+          {{ (__trust_manager_release_objects | length > 0)
              and (__trust_manager_release_objects | reject('mapping') | list | length == 0) }}
         __trust_manager_release_bundle_count: >-
           {{ __trust_manager_release_objects | select('mapping')
@@ -90,12 +90,17 @@
     - name: Require unambiguous Bundle CRD ownership in an existing Helm release
       ansible.builtin.assert:
         that:
-          - __trust_manager_release_deployed
+          - __trust_manager_release_status in ['deployed', 'failed']
+          - __trust_manager_release_manifest_valid
           - __trust_manager_release_bundle_count in [0, 1]
           - __trust_manager_release_crds_enabled is boolean
           - __trust_manager_release_crds_enabled == (__trust_manager_release_bundle_count == 1)
-        fail_msg: Trust Manager needs a deployed Helm release with matching Bundle CRD manifest and values.
+        fail_msg: Trust Manager needs a deployed release or a retryable failed install with matching Bundle CRD manifest and values.
       when: not __trust_manager_fresh_install
+
+    - name: Verify that Helm can retry the failed initial Trust Manager install
+      ansible.builtin.include_tasks: failed-release.yaml
+      when: __trust_manager_release_status == 'failed'
 
     - name: Preserve ownership for a release that manages the Bundle CRD
       ansible.builtin.assert:
