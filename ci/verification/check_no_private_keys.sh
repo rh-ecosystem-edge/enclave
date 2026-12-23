@@ -29,8 +29,11 @@ for path in "$@"; do
     fi
 done
 
-# -I skips binary files; -l prints only the names of files with matches.
-MATCHES=$(grep -rIlE -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' -- "$@" 2>/dev/null || true)
+# -a scans binary files too (a NUL byte must not hide a key); -l prints only
+# file names, never key material. Status 0 = match, 1 = none, >1 = scan error.
+SCAN_STATUS=0
+MATCHES=$(LC_ALL=C grep -rlaE -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "$@") \
+    || SCAN_STATUS=$?
 
 if [ -n "$MATCHES" ]; then
     error "PEM private key material found in (truncated):"
@@ -40,6 +43,11 @@ if [ -n "$MATCHES" ]; then
     done <<< "$MATCHES"
     error "Refusing to continue: private keys must never reach CI logs or artifacts."
     exit 1
+fi
+
+if [ "$SCAN_STATUS" -gt 1 ]; then
+    error "Private key scan incomplete (grep exit ${SCAN_STATUS}); treating as unsafe."
+    exit 2
 fi
 
 success "No PEM private key material found in: $*"
