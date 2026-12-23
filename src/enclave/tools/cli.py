@@ -13,6 +13,10 @@ from enclave.tools.add_enabled_plugin import (
     add_enabled_plugin as add_enabled_plugin_helper,
 )
 from enclave.tools.cert_utils import pem_blocks
+from enclave.tools.check_certificate_authority import (
+    CertificateAuthorityError,
+    check_certificate_authority as check_certificate_authority_helper,
+)
 from enclave.tools.check_certificate_chains import (
     CertificateValidationError,
     check_certificate_chains as check_certificate_chains_helper,
@@ -133,20 +137,73 @@ def collect_node_image_digests(
     "--hostname",
     "hostnames",
     multiple=True,
-    required=True,
-    help="Hostname the cert must cover (exact or wildcard). Repeat for multiple names.",
+    required=False,
+    help="Hostname the cert must cover (exact or wildcard). Repeat for multiple names. Required for api/ingress/ironic.",
 )
 def check_certificate_chains(
     cert_type: str,
     config: str,
     hostnames: tuple[str, ...],
 ) -> None:
-    """Check certificate expiry, SAN coverage, and (for api/ingress) chain completeness."""
+    """Check certificate expiry, SAN coverage, and chain completeness.
+
+    api/ingress verify chain completeness; ironic does leaf checks only.
+    """
     try:
         check_certificate_chains_helper(
             config, cert_type=cert_type, hostnames=list(hostnames)
         )
     except CertificateValidationError as exc:
+        logger.error("%s", exc)  # ruff: ignore[error-instead-of-exception] — traceback is unwanted for user-facing errors
+        sys.exit(1)
+
+
+@cli.command("check-certificate-authority")
+@click.option(
+    "--ca-pem",
+    default=None,
+    help="Inline PEM CA certificate or bundle to validate.",
+)
+@click.option(
+    "--file",
+    "config_path",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="YAML config file holding the PEM CA bundle (used with --key).",
+)
+@click.option(
+    "--key",
+    default=None,
+    help="Config key holding the PEM CA bundle (used with --file).",
+)
+def check_certificate_authority(
+    ca_pem: str | None, config_path: str | None, key: str | None
+) -> None:
+    """Check that a CA certificate or bundle is valid (parses, unexpired, CA:TRUE)."""
+    if ca_pem is not None:
+        if config_path is not None or key is not None:
+            raise click.UsageError("--ca-pem cannot be combined with --file or --key")
+        if not ca_pem.strip():
+            raise click.BadParameter("must not be empty", param_hint="--ca-pem")
+        pem, field = ca_pem.strip(), "ca-pem"
+    else:
+        if config_path is None or key is None:
+            raise click.UsageError(
+                "either --ca-pem or both --file and --key are required"
+            )
+        raw = _load_certs_config(config_path)
+        value = raw.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            logger.info("%s: no certificate configured; skipping", key)
+            return
+        if not isinstance(value, str):
+            raise click.ClickException(
+                f"{key}: expected a string value, got {type(value).__name__}"
+            )
+        pem, field = value.strip(), key
+    try:
+        check_certificate_authority_helper(field, pem)
+    except CertificateAuthorityError as exc:
         logger.error("%s", exc)  # ruff: ignore[error-instead-of-exception] — traceback is unwanted for user-facing errors
         sys.exit(1)
 
@@ -258,6 +315,7 @@ def add_enabled_plugin(config: str, plugin: str) -> None:
 
 
 check_certificate_chains.no_kubeconfig = True  # type: ignore[attr-defined]
+check_certificate_authority.no_kubeconfig = True  # type: ignore[attr-defined]
 get_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
 check_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
 add_enabled_plugin.no_kubeconfig = True  # type: ignore[attr-defined]

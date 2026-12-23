@@ -160,6 +160,21 @@ The OSAC plugin reconciles the `osac` realm to the OSAC realm contract:
 
 The `osac-ui` redirect URIs and web origins are derived from the cluster ingress domain. The `osac-csi-driver` service account is mapped to the `osac-csi-driver` realm role. The `osac-ui-backend` client backs the UI proxy’s authenticated gRPC reflection and internal service calls; Enclave reconciles that client and stores its credentials in the `osac-ui-backend-credentials` Secret. Client-scope protocol mappers and default/optional client-scope assignments are reconciled idempotently, including moving a scope between those classifications.
 
+### External tenant OIDC IdP CA trust
+
+RHBK requires the trust-manager plugin (order 100) to be deployed first; the shared `ca-bundle` ConfigMap trust-manager distributes is Keycloak's outbound truststore. To trust a private-CA external tenant OIDC IdP, set `rhbk_oidc_idp_ca_pem` in `config/plugins/rhbk.yaml` as a YAML block scalar (the same format as the certificates.yaml fields) before deploying RHBK:
+
+```yaml
+rhbk_oidc_idp_ca_pem: |
+  -----BEGIN CERTIFICATE-----
+  ...
+  -----END CERTIFICATE-----
+```
+
+Every PEM block must be an unexpired CA certificate (basicConstraints CA:TRUE). Pre-validation fails the deployment if the bundle is malformed, expired, or not a CA; post-validation checks the CA reached the bundle mounted by Keycloak. Enclave merges the bundle into the shared trust-manager bundle and removes it when the setting is unset. Rerun the RHBK deployment after changing the setting; the RHBK operator rolls Keycloak automatically when the bundle rotates. Keycloak uses the bundle for outbound TLS to the IdP.
+
+To validate the bundle manually before deploying: `enclave tools check-certificate-authority --file config/plugins/rhbk.yaml --key rhbk_oidc_idp_ca_pem`.
+
 ### Experience Bundle
 
 The `osac` experience defines the complete plugin stack:
@@ -566,6 +581,9 @@ After deployment, hub registration and tenant creation require manual steps:
 | Issue | Check | Fix |
 |-------|-------|-----|
 | pre-validate fails on ClusterIssuer | `oc get clusterissuer default-ca` | Deploy trust-manager plugin first |
+| pre-validate fails on trust-manager Bundle | `oc get bundle.trust.cert-manager.io ca-bundle` | Deploy trust-manager plugin first |
+| pre-validate fails on `rhbk_oidc_idp_ca_pem` | `enclave tools check-certificate-authority --file config/plugins/rhbk.yaml --key rhbk_oidc_idp_ca_pem` on the Landing Zone | Fix the PEM: blocks must parse, be unexpired, and carry basicConstraints CA:TRUE |
+| External tenant IdP TLS fails in Keycloak | `oc get configmap ca-bundle -n keycloak -o jsonpath='{.data.bundle\.pem}'` and check the `keycloak-oidc-idp-ca` Secret in `cert-manager` has label `osac.openshift.io/ca-bundle=additional` | Rerun the RHBK deployment so the shared bundle is updated |
 | pre-validate fails on Keycloak | `oc get keycloak -n keycloak` | Deploy rhbk plugin first |
 | pre-validate fails on AAP CRD | `oc get crd ansibleautomationplatforms.aap.ansible.com` | Deploy aap plugin first |
 | AAP gateway not becoming available | `oc get pods -n osac -l app.kubernetes.io/component=aap-gateway` | AAP takes 30+ minutes; check operator logs |

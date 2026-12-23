@@ -14,3 +14,11 @@
 
 # PVC size for the PostgreSQL data volume.
 # rhbk_db_size: 5Gi
+
+# Optional: inline PEM CA bundle for external tenant OIDC IdPs
+# (YAML block scalar, same format as the certificates.yaml fields),
+# merged into the shared trust-manager bundle.
+# rhbk_oidc_idp_ca_pem: |
+#   -----BEGIN CERTIFICATE-----
+#   ...
+#   -----END CERTIFICATE-----

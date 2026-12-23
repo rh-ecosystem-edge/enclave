@@ -169,6 +169,29 @@ OSAC_EOF
     fi
 fi
 
+# Generate RHBK plugin config on LZ if absent: mint a throwaway self-signed CA
+# so the tenant OIDC IdP CA path is exercised end to end.
+if [ "$PLUGIN_NAME" = "rhbk" ]; then
+    # shellcheck disable=SC2086  # SSH_OPTS needs word splitting
+    if ! ssh $SSH_OPTS "$LZ_SSH" "test -f $LZ_ENCLAVE_DIR/config/plugins/rhbk.yaml"; then
+        info "Generating config/plugins/rhbk.yaml on Landing Zone with a self-signed tenant IdP CA"
+        CERT_DIR=$(mktemp -d)
+        # shellcheck disable=SC2064  # expand CERT_DIR now for the trap
+        trap "rm -rf '$CERT_DIR'" EXIT
+        openssl req -x509 -newkey rsa:2048 -keyout "$CERT_DIR/ca.key" -out "$CERT_DIR/ca.crt" \
+            -days 3650 -nodes -subj "/CN=Enclave E2E OIDC IdP CA" \
+            -addext "basicConstraints=critical,CA:TRUE" 2>/dev/null
+        # shellcheck disable=SC2086,SC2087  # SSH_OPTS needs word splitting, we want client-side expansion
+        ssh $SSH_OPTS "$LZ_SSH" "mkdir -p $LZ_ENCLAVE_DIR/config/plugins && cat > $LZ_ENCLAVE_DIR/config/plugins/rhbk.yaml" <<RHBK_EOF
+---
+rhbk_oidc_idp_ca_pem: |
+$(sed 's/^/  /' "$CERT_DIR/ca.crt")
+RHBK_EOF
+        rm -rf "$CERT_DIR"
+        trap - EXIT
+    fi
+fi
+
 # Create the extra vars file on Landing Zone
 # shellcheck disable=SC2087,SC2086  # We want client-side expansion of $EXTRA_VARS_CONTENT
 ssh $SSH_OPTS "$LZ_SSH" "cat > $LZ_ENCLAVE_DIR/phase_vars.yaml" <<EOF
