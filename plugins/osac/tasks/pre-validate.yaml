@@ -134,3 +134,14 @@
       Uninstall OSAC for a fresh install, or keep the Enclave revision that
       matches the installed chart. Set osacAllowChartVersionChange: true to
       proceed anyway.
+
+# 7. Fail on collision with the connected smoke reader (name syntax and
+#    duplicates are enforced by the config schema).
+- name: Fail if a metering reader collides with the connected smoke reader
+  ansible.builtin.fail:
+    msg: >-
+      osacMetering.readers contains 'enclave-smoke-reader', which is reserved
+      for the connected smoke check. Pick another name for this reader.
+  when:
+    - not (disconnected | default(true) | bool)
+    - "'enclave-smoke-reader' in ((osacMetering | default({})).get('readers', []) | map(attribute='name') | list)"

@@ -1,0 +1,8 @@
+---
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacMetering:
+  m360Adapter:
+    enabled: true
+    m360:
+      apiUrl: "https://m360.example.com/usage"
+      apiKeySecret: m360-api-key

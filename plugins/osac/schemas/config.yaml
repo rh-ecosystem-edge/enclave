@@ -261,6 +261,131 @@ properties:
     type: string
     minLength: 1
     description: "Host class identifier for Metal3 inventory (default: metal3)"
+  osacMetering:
+    type: object
+    description: >-
+      Metering identities for the OSAC metering service. Rendered into the
+      Helm metering values. Fixed at installation; changing readers or the
+      adapter later re-renders and re-applies on the next deploy.
+    additionalProperties: false
+    properties:
+      readers:
+        type: array
+        description: >-
+          Outside systems that read every tenant's heartbeat topics with
+          their own credentials. Each entry names one reader and no tenant;
+          the reader name is also its KafkaUser name and consumer group. One
+          KafkaUser with a read ACL on the osac.metering.heartbeat. topic
+          prefix and on a same-named consumer group is rendered per reader.
+          Grant and revoke by editing this list and re-deploying.
+        uniqueItems: true
+        items:
+          type: object
+          additionalProperties: false
+          required: [name]
+          properties:
+            name:
+              type: string
+              description: >-
+                Reader name, also its KafkaUser name and consumer group.
+                Lowercase DNS name; names starting with osac- or osac. and the
+                name fulfillment-service are reserved for OSAC-managed
+                KafkaUsers.
+              pattern: "^(?!osac[-.])[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+              maxLength: 253
+              allOf:
+                - not:
+                    enum:
+                      - fulfillment-service
+      m360Adapter:
+        type: object
+        description: >-
+          Monetize360 (m360) metering adapter. The adapter consumes the
+          heartbeat topics and forwards usage to the Monetize360 Usage API.
+          The API key is referenced by Secret name; create that Secret before
+          deploying with the adapter enabled.
+        additionalProperties: false
+        properties:
+          enabled:
+            type: boolean
+            description: Enable the m360 adapter.
+          image:
+            type: object
+            description: >-
+              Adapter image override. When unset, the Helm chart's built-in
+              image reference is used.
+            additionalProperties: false
+            required: [repository, tag]
+            properties:
+              repository:
+                type: string
+                minLength: 1
+              tag:
+                type: string
+                minLength: 1
+              pullPolicy:
+                type: string
+                enum: [Always, IfNotPresent, Never]
+          m360:
+            type: object
+            additionalProperties: false
+            required: [apiUrl, apiKeySecret]
+            properties:
+              apiUrl:
+                type: string
+                minLength: 1
+                description: Monetize360 Usage API endpoint.
+              apiKeySecret:
+                type: string
+                minLength: 1
+                description: >-
+                  Name of the Kubernetes Secret in the osac namespace that
+                  holds the Monetize360 API key.
+              apiVersion:
+                type: string
+                minLength: 1
+                description: Monetize360 API version (default v1).
+        allOf:
+          - if:
+              required: [enabled]
+              properties:
+                enabled:
+                  const: true
+            then:
+              required: [m360]
+      kafkaExporter:
+        type: object
+        description: >-
+          Strimzi's Kafka Exporter reports consumer-group lag per group and
+          topic. Enabling it creates the exporter and the consumer-lag
+          PodMonitor when the PodMonitor CRD exists. The consumer-lag alert
+          is a separate opt-in (lagAlert). Disabling removes the exporter
+          spec and the monitoring resources. Off by default.
+        additionalProperties: false
+        properties:
+          enabled:
+            type: boolean
+            description: Enable the Kafka Exporter and the consumer-lag PodMonitor.
+          lagAlert:
+            type: object
+            description: >-
+              The MeteringConsumerLag rule, evaluated by a Prometheus instance.
+              Only meaningful when the exporter is enabled and the
+              PrometheusRule CRD exists.
+            additionalProperties: false
+            properties:
+              enabled:
+                type: boolean
+                description: >-
+                  Create the MeteringConsumerLag rule. Disabling it removes
+                  the rule and keeps the exporter and PodMonitor.
+      lagThreshold:
+        type: integer
+        minimum: 1
+        description: >-
+          Heartbeat records a consumer may fall behind before the
+          MeteringConsumerLag alert fires. Defaults to 15. Used only when
+          kafkaExporter.lagAlert.enabled is true.
   osacNetboxEnabled:
     type: boolean
     description: "Enable NetBox inventory backend for bare metal fulfillment"

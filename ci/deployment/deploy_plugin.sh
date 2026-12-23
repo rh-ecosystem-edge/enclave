@@ -158,6 +158,13 @@ if [ -n "${AAP_LICENSE_FILE:-}" ] && { [ "$PLUGIN_NAME" = "aap" ] || [ "$PLUGIN_
 osacAapLicenseFile: "${LZ_AAP_LICENSE}"
 ${OSAC_CHART_VERSION:+osacChartVersion: "${OSAC_CHART_VERSION}"}
 osacTestUsers: true
+# Connected CI installs the exporter and the lag alert (it is inert without a
+# Prometheus to evaluate it).
+osacMetering:
+  kafkaExporter:
+    enabled: true
+    lagAlert:
+      enabled: true
 OSAC_EOF
     fi
 fi

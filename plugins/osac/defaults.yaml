@@ -31,6 +31,17 @@ osacNetworking:
   provisioningEnabled: false
   fabricManager: "netris"
 
+# OSAC metering: outside systems reading the heartbeat topics with their
+# own credentials (one KafkaUser per entry). See docs/OSAC_DEPLOYMENT.md,
+# "Metering readers and lag monitoring", for kafkaExporter, lagAlert and
+# lagThreshold. Empty by default.
+osacMetering:
+  readers: []
+  kafkaExporter:
+    enabled: false
+    lagAlert:
+      enabled: false
+
 # BCM inventory backend
 osacBcmEnabled: false
 
