@@ -4,11 +4,12 @@
 # Scans the given files/directories (default: artifacts/) for PEM private key
 # blocks ("-----BEGIN ... PRIVATE KEY-----"). Offending files are truncated
 # and the script exits non-zero, listing them: 1 = keys found and removed,
-# 2 = scan incomplete. When GITHUB_OUTPUT is set it records scan_complete so
-# the workflow uploads only fully scanned artifacts. Used on artifacts/ before
-# upload and on $GITHUB_ENV after generate_ironic_cert.sh, so key material
-# never reaches the env block GitHub prints in every later step's log.
-# Compressed archives are not inspected.
+# 2 = unsafe (scan incomplete or a file could not be emptied). When
+# GITHUB_OUTPUT is set it records upload_safe, written once at the end, so the
+# workflow uploads only fully scanned and sanitized artifacts. Used on
+# artifacts/ before upload and on $GITHUB_ENV after generate_ironic_cert.sh,
+# so key material never reaches the env block GitHub prints in every later
+# step's log. Compressed archives are not inspected.
 #
 # Usage: ./check_no_private_keys.sh [path ...]
 
@@ -36,26 +37,34 @@ SCAN_STATUS=0
 MATCHES=$(LC_ALL=C grep -rlaE -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "$@") \
     || SCAN_STATUS=$?
 
-SCAN_COMPLETE=true
-if [ "$SCAN_STATUS" -gt 1 ]; then
-    SCAN_COMPLETE=false
-fi
-# Lets the workflow skip uploading artifacts that were not fully scanned.
-if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    echo "scan_complete=${SCAN_COMPLETE}" >> "$GITHUB_OUTPUT"
-fi
-
+# Empty each matching file; a file that cannot be emptied keeps its key.
+SANITIZE_FAILED=false
 if [ -n "$MATCHES" ]; then
-    error "PEM private key material found in (truncated):"
+    error "PEM private key material found in:"
     while IFS= read -r file; do
-        : > "$file"
-        error "  ${file}"
+        if : 2>/dev/null > "$file"; then
+            error "  ${file} (emptied)"
+        else
+            error "  ${file} (could NOT be emptied)"
+            SANITIZE_FAILED=true
+        fi
     done <<< "$MATCHES"
     error "Refusing to continue: private keys must never reach CI logs or artifacts."
 fi
 
-if [ "$SCAN_COMPLETE" = false ]; then
+UPLOAD_SAFE=true
+if [ "$SCAN_STATUS" -gt 1 ] || [ "$SANITIZE_FAILED" = true ]; then
+    UPLOAD_SAFE=false
+fi
+# Written only after sanitization so the workflow never sees a premature true.
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "upload_safe=${UPLOAD_SAFE}" >> "$GITHUB_OUTPUT"
+fi
+
+if [ "$SCAN_STATUS" -gt 1 ]; then
     error "Private key scan incomplete (grep exit ${SCAN_STATUS}); treating as unsafe."
+fi
+if [ "$UPLOAD_SAFE" = false ]; then
     exit 2
 fi
 
