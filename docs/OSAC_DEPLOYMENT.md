@@ -11,8 +11,9 @@ This guide describes how to deploy the Open Sovereign AI Cloud (OSAC) stack as d
 5. [Verification](#verification)
 6. [BYO Database](#byo-database)
 7. [Profiles](#profiles)
-8. [Post-Install Steps](#post-install-steps)
-9. [Troubleshooting](#troubleshooting)
+8. [CaaS prerequisites](#caas-prerequisites-osacclusterversions)
+9. [Post-Install Steps](#post-install-steps)
+10. [Troubleshooting](#troubleshooting)
 
 ## Overview
 
@@ -100,6 +101,8 @@ osacAapLicenseFile: "/home/<user>/aap-license.zip"
 | `osacChartVersion` | string | No | `0.4.0` | OSAC Helm chart version to deploy |
 | `osacAllowChartVersionChange` | boolean | No | `false` | Allow upgrading an installed OSAC release to a different chart version (unsupported: OSAC supports fresh installs only) |
 | `osacProfilesList` | list | No | `[caas, bmaas]` | Enabled service profiles: `vmaas`, `caas`, `bmaas` |
+| `osacClusterVersions` | list | No | `[]` | OpenShift versions offered to tenants for HostedClusters (requires `caas`; see [CaaS prerequisites](#caas-prerequisites-osacclusterversions)) |
+| `osacAgentServiceConfig` | map | No | `{}` | Assisted Service `AgentServiceConfig` overrides (storage sizes; `osImages` on connected hubs) |
 | `osacBYODatabase` | boolean | No | `false` | Use an external database instead of the built-in dev postgres |
 | `osacDatabaseUrl` | string | No | — | Connection URL for external database (requires `osacBYODatabase: true`) |
 | `osac_aap_project_git_uri` | string | No | Chart default | Development-only override for the AAP config-as-code project Git URI |
@@ -132,9 +135,9 @@ make deploy-plugin PLUGIN=osac
 
 The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
 
-1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists
+1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists, and the CaaS ClusterVersions/Assisted Service overrides are well formed
 2. **mirror** — mirrors images (disconnected environments only)
-3. **post-operators** — creates the OSAC Keycloak realm, the `osac-ui-backend` client and credentials, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
+3. **post-operators** — when `caas` is enabled, configures the MCE Assisted Service prerequisites (see [CaaS prerequisites](#caas-prerequisites-osacclusterversions)); then creates the OSAC Keycloak realm, the `osac-ui-backend` client and credentials, PostgreSQL, secrets, the OpenBao secret store in `osac-infra` (waits for bootstrap to complete), and the `osac-kafka` Kafka cluster (waits for it to be Ready)
 4. **helm deploy** — installs the OSAC Helm chart
 5. **deploy** — waits for AAP, creates access token, patches the OSAC operator
 6. **post-validate** — verifies the OSAC UI, metering, and core components are healthy
@@ -332,7 +335,7 @@ service-mapped controllers below are derived by the chart from
 
 | Profile | Service-mapped controller | Extra Prerequisites |
 |---------|---------------------------|---------------------|
-| `caas`  | clusterOrder | MCE; must be paired with `vmaas` or `bmaas` (chart requirement) |
+| `caas`  | clusterOrder | MCE Assisted Service (see [CaaS prerequisites](#caas-prerequisites-osacclusterversions)); must be paired with `vmaas` or `bmaas` (chart requirement) |
 | `vmaas` | computeInstance | `cnv` plugin on the target cluster |
 | `bmaas` | bareMetalInstance | MCE; optionally a bare-metal inventory backend (BCM, Metal3, or NetBox) |
 
@@ -439,6 +442,82 @@ part of `osacNetworking`, and Enclave does not set them; see
 [network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md)
 for the chart keys.
 
+## CaaS prerequisites (`osacClusterVersions`)
+
+CaaS lets OSAC order HostedClusters for tenants. Before OSAC can serve those
+orders the hub needs two prerequisites. Enclave configures them for any
+deployment with `caas` in `osacProfilesList`, at in-install time and on
+day-2 (`make deploy-plugin PLUGIN=osac`).
+
+> **Note:** OSAC on a disconnected Enclave hub is not supported yet, so the
+> settings below describe a connected hub. The disconnected
+> `AgentServiceConfig` that Enclave configures for its own managed clusters
+> is unchanged by OSAC.
+
+### MCE Assisted Service
+
+The Assisted Service (part of Multicluster Engine) installs tenant cluster
+nodes. It is configured via an `AgentServiceConfig` (a cluster-scoped
+singleton named `agent`). Enclave:
+
+1. Creates the `MultiClusterEngine` custom resource if missing and waits
+   until it becomes Available — MCE deploys Assisted Service only once this
+   CR exists.
+2. Applies the `AgentServiceConfig`: 10 Gi database, 20 Gi filesystem and
+   50 Gi image-service storage (RWO), and no `osImages` (the Assisted Image
+   Service resolves RHCOS). All four can be overridden with
+   `osacAgentServiceConfig` (`databaseStorage`, `filesystemStorage`,
+   `imageStorage`, `osImages`).
+3. Waits until the `assisted-service` Deployment in the
+   `multicluster-engine` namespace is Available before continuing with the
+   rest of the deployment.
+
+Enclave does not set MCE's
+`installer.multicluster.openshift.io/image-overrides-configmap` annotation.
+Upstream's hook points it at an `osac-infra` ConfigMap that Enclave does not
+deploy, and writing it would discard an override an administrator set.
+
+### Seeding ClusterVersions
+
+`osacClusterVersions` lists the OpenShift versions tenants may order as
+HostedClusters. Setting it enables the chart's `seed-cluster-versions`
+hook (post-install and post-upgrade), which creates shared DiskImages and
+the ClusterVersion records after the fulfillment service starts:
+
+```yaml
+# config/plugins/osac.yaml
+osacClusterVersions:
+  - version: "4.20.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
+  - version: "4.22.0"     # the default (at most one entry may be default)
+    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+    default: true
+    diskImage:
+      name: rhcos-4-22    # DiskImage created if absent; retained otherwise
+      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+      architecture:
+        - ARCHITECTURE_AMD64
+```
+
+- `version` is a SemVer string; `image` is the OpenShift release image
+  pullspec. The DiskImage `sourceRef` is the bootable registry disk
+  artifact, not the release image. `architecture` defaults to
+  `[ARCHITECTURE_AMD64]`; ARM64 and S390X are also supported.
+- A version marked `default: true` must carry a `diskImage` — the plugin
+  rejects a default without one at pre-validate time and the chart schema
+  enforces the same at render time. Non-default versions may omit it.
+- Seeding is idempotent: HTTP 409 retains existing named records without
+  updating their image or default selection. Choose a new DiskImage `name`
+  to change immutable image parameters; use the API to change existing
+  references or the default selection.
+- The example `sourceRef` is a development/CI artifact, not a production
+  default. Supply your own compatible artifact (an OCI-accessible,
+  bootable RHCOS disk image).
+- Requires `caas` in `osacProfilesList`.
+- Enclave does not check that the release image and the DiskImage
+  `sourceRef` are pullable: an unreachable artifact surfaces when a tenant
+  orders the version.
+
 ## Post-Install Steps
 
 After deployment, hub registration and tenant creation require manual steps:
@@ -456,6 +535,7 @@ After deployment, hub registration and tenant creation require manual steps:
 | pre-validate fails on ClusterIssuer | `oc get clusterissuer default-ca` | Deploy trust-manager plugin first |
 | pre-validate fails on Keycloak | `oc get keycloak -n keycloak` | Deploy rhbk plugin first |
 | pre-validate fails on AAP CRD | `oc get crd ansibleautomationplatforms.aap.ansible.com` | Deploy aap plugin first |
+| pre-validate fails on cluster versions | config error in `osacClusterVersions` | Default entries require a `diskImage`; at most one entry may be the default; `caas` must be in `osacProfilesList` |
 | AAP gateway not becoming available | `oc get pods -n osac -l app.kubernetes.io/component=aap-gateway` | AAP takes 30+ minutes; check operator logs |
 | Helm chart install fails | `helm status osac -n osac` | Check post-operators secrets exist: `oc get secrets -n osac` |
 | PostgreSQL not starting | `oc logs deployment/postgres -n osac` | Check PVC bound (`oc get pvc -n osac`), cert-manager certs issued (`oc get certificates -n osac`) |

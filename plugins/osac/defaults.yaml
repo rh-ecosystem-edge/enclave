@@ -22,6 +22,13 @@ osacProfilesList:
   - caas
   - bmaas
 
+# CaaS: OpenShift versions offered to tenants. Non-empty enables the chart's
+# seed-cluster-versions hook. See docs/OSAC_DEPLOYMENT.md.
+osacClusterVersions: []
+
+# CaaS: AgentServiceConfig overrides; empty keeps the defaults.
+osacAgentServiceConfig: {}
+
 # Test users (opt-in for dev/test environments)
 osacTestUsers: false
 

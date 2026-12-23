@@ -1,0 +1,27 @@
+---
+# Fixture: CaaS cluster versions + AgentServiceConfig overrides
+# Expected: valid
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacProfilesList:
+  - caas
+  - bmaas
+osacClusterVersions:
+  - version: "4.20.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.20.0-multi"
+  - version: "4.22.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+    default: true
+    diskImage:
+      name: rhcos-4-22
+      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+      architecture:
+        - ARCHITECTURE_AMD64
+osacAgentServiceConfig:
+  databaseStorage: "15Gi"
+  filesystemStorage: "25Gi"
+  imageStorage: "60Gi"
+  osImages:
+    - openshiftVersion: "4.22"
+      version: "9.8.20260428-0"
+      url: "https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rhcos/4.22/4.22.0/rhcos-4.22.0-x86_64-live-iso.x86_64.iso"
+      cpuArchitecture: x86_64

@@ -305,6 +305,121 @@ properties:
     description: >-
       Passthrough to bmf.netbox.allowInsecureHTTP (default false). URL scheme
       policy is enforced by the OSAC chart / installer, not by Enclave.
+  osacAgentServiceConfig:
+    type: object
+    additionalProperties: false
+    description: >-
+      Assisted Service AgentServiceConfig overrides (config/plugins/osac.yaml).
+      Defaults are 10/20/50 Gi RWO storage and an empty osImages list.
+      Applies when the Assisted Service bootstrap runs (caas profile
+      enabled); OSAC is supported on connected hubs only.
+    properties:
+      databaseStorage:
+        type: string
+        pattern: "^[0-9]+(\\.[0-9]+)?(Mi|Gi|Ti)$"
+        description: >-
+          Assisted Service database PVC size (default: 10Gi)
+      filesystemStorage:
+        type: string
+        pattern: "^[0-9]+(\\.[0-9]+)?(Mi|Gi|Ti)$"
+        description: >-
+          Assisted Service filesystem PVC size (default: 20Gi)
+      imageStorage:
+        type: string
+        pattern: "^[0-9]+(\\.[0-9]+)?(Mi|Gi|Ti)$"
+        description: >-
+          Assisted Service image-service PVC size (default: 50Gi)
+      osImages:
+        type: array
+        description: >-
+          RHCOS images offered by Assisted Service. Empty by default: the
+          Assisted Image Service resolves RHCOS from the release images.
+        items:
+          type: object
+          additionalProperties: false
+          required: [openshiftVersion, url, version]
+          properties:
+            cpuArchitecture:
+              type: string
+              enum: [x86_64, aarch64, ppc64le, s390x]
+              default: x86_64
+              description: "CPU architecture (default: x86_64)"
+            openshiftVersion:
+              type: string
+              pattern: "^[0-9]+\\.[0-9]+$"
+              description: "Minor OpenShift version, e.g. 4.20"
+            version:
+              type: string
+              minLength: 1
+              description: >-
+                RHCOS ISO version string (as published on mirror.openshift.com)
+            url:
+              type: string
+              pattern: "^https?://\\S+$"
+              description: "URL of the RHCOS live ISO"
+  osacClusterVersions:
+    type: array
+    description: >-
+      OpenShift versions offered to tenants for HostedClusters. Requires the
+      caas profile. A non-empty list seeds the records in the fulfillment
+      service after install (the chart's seed-cluster-versions hook).
+      Existing named ClusterVersion/DiskImage records are retained without
+      updates; see docs/OSAC_DEPLOYMENT.md ("CaaS prerequisites").
+    items:
+      type: object
+      additionalProperties: false
+      required: [version, image]
+      properties:
+        version:
+          type: string
+          pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+          description: "SemVer version string (e.g. 4.20.8)"
+        image:
+          type: string
+          minLength: 1
+          description: "OCI release image pullspec"
+        default:
+          type: boolean
+          default: false
+          description: >-
+            Mark as the default cluster version; requires a diskImage
+        diskImage:
+          type: object
+          additionalProperties: false
+          required: [name, sourceRef]
+          description: >-
+            Seed a shared DiskImage before this ClusterVersion. Required
+            for the default version; existing named records are retained
+            without updates.
+          properties:
+            name:
+              type: string
+              minLength: 1
+              pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              description: "Name of the shared DiskImage to create and reference"
+            sourceRef:
+              type: string
+              pattern: "^oci://\\S+$"
+              description: >-
+                OCI disk image artifact URL (oci://registry/repository:tag or
+                @digest), not the OpenShift release image
+            architecture:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              default: ["ARCHITECTURE_AMD64"]
+              description: "CPU architectures supported by the disk image"
+              items:
+                type: string
+                enum: [ARCHITECTURE_AMD64, ARCHITECTURE_ARM64, ARCHITECTURE_S390X]
+      allOf:
+        - if:
+            required: [default]
+            properties:
+              default:
+                const: true
+          then:
+            required: [diskImage]
 required:
   - osacAapLicenseFile
 allOf:
@@ -354,6 +469,22 @@ allOf:
           const: false
         osacMetal3Enabled:
           const: false
+  # ClusterVersions seeding is a CaaS capability: the fulfillment service
+  # orders HostedClusters through them. Enclave-level guard; the chart
+  # enforces neither this nor the single-default rule (the latter is
+  # enforced by pre-validate.yaml).
+  - if:
+      required:
+        - osacClusterVersions
+      properties:
+        osacClusterVersions:
+          minItems: 1
+    then:
+      # Not required: an omitted list takes the default, which includes caas.
+      properties:
+        osacProfilesList:
+          contains:
+            const: caas
   # A bare-metal inventory backend (BCM, Metal3, or NetBox) requires bmaas in
   # osacProfilesList. This is an enclave-level constraint on enclave config vars
   # only (no coupling to the upstream chart schema, which enforces neither):

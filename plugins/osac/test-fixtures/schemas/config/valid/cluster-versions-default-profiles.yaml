@@ -1,0 +1,11 @@
+---
+# Fixture: cluster versions with osacProfilesList omitted
+# Expected: valid -- the default profiles include caas
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacClusterVersions:
+  - version: "4.22.0"
+    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+    default: true
+    diskImage:
+      name: rhcos-4-22
+      sourceRef: oci://quay.io/osac-project/rhcos:4.22.0

@@ -134,3 +134,43 @@
       Uninstall OSAC for a fresh install, or keep the Enclave revision that
       matches the installed chart. Set osacAllowChartVersionChange: true to
       proceed anyway.
+
+# 7. OSAC CaaS prerequisites: validate ClusterVersions and Assisted Service
+#    overrides before making any changes. The chart enforces the per-item
+#    schema (default versions require a diskImage); the checks here cover
+#    the constraints it cannot express.
+- name: Assert cluster versions are only used with the caas profile
+  when: (osacClusterVersions | default([])) | length > 0
+  ansible.builtin.assert:
+    that: "'caas' in (osacProfilesList | default([]))"
+    fail_msg: >-
+      osacClusterVersions is set but the caas profile is not in
+      osacProfilesList. HostedClusters require caas; add it to
+      osacProfilesList or remove osacClusterVersions.
+
+- name: Assert at most one default cluster version is configured
+  when: (osacClusterVersions | default([])) | length > 0
+  vars:
+    __cv_defaults: "{{ osacClusterVersions | selectattr('default', 'defined')
+                       | selectattr('default', 'equalto', true) | list }}"
+  ansible.builtin.assert:
+    that: __cv_defaults | length <= 1
+    fail_msg: >-
+      More than one entry in osacClusterVersions sets default: true
+      ({{ __cv_defaults | map(attribute='version') | join(', ') }}).
+      Exactly one entry may be the default.
+
+- name: Assert each default cluster version has a diskImage
+  when: (osacClusterVersions | default([])) | length > 0
+  vars:
+    __cv_missing_disk_image: >-
+      {{ osacClusterVersions | selectattr('default', 'defined')
+         | selectattr('default', 'equalto', true)
+         | rejectattr('diskImage', 'defined')
+         | map(attribute='version') | list }}
+  ansible.builtin.assert:
+    that: __cv_missing_disk_image | length == 0
+    fail_msg: >-
+      osacClusterVersions entries with default: true require a diskImage
+      ({{ __cv_missing_disk_image | join(', ') }}). The fulfillment service
+      resolves the default HostedCluster through its DiskImage.

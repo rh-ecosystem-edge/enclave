@@ -1,6 +1,8 @@
 ---
-# Configure AgentServiceConfig with updated osImages.
-# This ensures MCE AgentServiceConfig references the correct RHCOS ISO versions.
+# AgentServiceConfig for MCE Assisted Service: a cluster-scoped singleton named
+# "agent". Disconnected hubs serve the mirrored RHCOS ISOs; the connected branch
+# exists for OSAC CaaS and is tuned by osacAgentServiceConfig (see
+# docs/OSAC_DEPLOYMENT.md).
 # Can be used for both initial creation and patching existing ASC during upgrades.
 
 - name: Create AgentServiceConfig for disconnected environment
@@ -43,3 +45,41 @@
   retries: "{{ k8s_retries }}"
   delay: "{{ k8s_delay }}"
   until: r_agentserviceconfig is success
+
+- name: Create AgentServiceConfig for connected environment
+  when: not disconnected | default(true) | bool
+  vars:
+    _asc_connected_definition:
+      apiVersion: agent-install.openshift.io/v1beta1
+      kind: AgentServiceConfig
+      metadata:
+        name: agent
+        namespace: multicluster-engine
+      spec:
+        databaseStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ osacAgentServiceConfig.databaseStorage | default('10Gi') }}"
+        filesystemStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ osacAgentServiceConfig.filesystemStorage | default('20Gi') }}"
+        imageStorage:
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: "{{ osacAgentServiceConfig.imageStorage | default('50Gi') }}"
+        # Always applied: a merge patch replaces arrays, so an emptied override clears the hub.
+        osImages: "{{ osacAgentServiceConfig.osImages | default([]) }}"
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ _asc_connected_definition }}"
+  register: r_agentserviceconfig_connected
+  retries: "{{ k8s_retries }}"
+  delay: "{{ k8s_delay }}"
+  until: r_agentserviceconfig_connected is success

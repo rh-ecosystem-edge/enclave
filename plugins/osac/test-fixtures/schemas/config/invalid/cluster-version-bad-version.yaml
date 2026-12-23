@@ -1,0 +1,10 @@
+---
+# Fixture: cluster version is not a SemVer string
+# Expected failure: version must match the SemVer pattern
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacProfilesList:
+  - caas
+  - bmaas
+osacClusterVersions:
+  - version: "4.22"
+    image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
