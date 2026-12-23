@@ -1,0 +1,15 @@
+# Profile: OSAC storage surface (vendorControllers, storageFulfillment)
+osac_profile_name: storage
+osacStorage:
+  vendorControllers:
+    netapp: "trident-controller.trident.svc:8001"
+    lvms: none
+  storageFulfillment:
+    enabled: true
+    config: {}
+    secret: {}
+  backends:
+    - vast
+  backendValues:
+    vast:
+      enabled: true

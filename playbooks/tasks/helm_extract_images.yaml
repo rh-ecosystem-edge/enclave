@@ -24,6 +24,9 @@
   loop_control:
     loop_var: _extract_chart
     label: "{{ _extract_chart.release }}"
+  vars:
+    _helm_when: "{{ (lookup('ansible.builtin.template', plugin_dir ~ '/' ~ _extract_chart.when) | trim | bool) if _extract_chart.when is defined else true }}"
+  when: _helm_when | bool
 
 - name: "HelmExtract | Merge extracted images into plugin.additionalImages"
   ansible.builtin.set_fact:

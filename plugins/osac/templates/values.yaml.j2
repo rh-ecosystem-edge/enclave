@@ -23,6 +23,7 @@ global:
 {% set _osac_fabric = _osac_net.fabricManager | default('netris') %}
 {# The chart requires a Kubernetes Manager with VMaaS. #}
 {% set _osac_k8s = _osac_net.k8sManager | default('cudn_evpn' if 'vmaas' in osacProfilesList else '') %}
+{% set _osac_storage = osacStorage | default({}) %}
   networking:
     provisioningEnabled: {{ _osac_provisioning | lower }}
     fabricManager: {{ _osac_fabric | to_json }}
@@ -98,6 +99,10 @@ operator:
     tenant: true
     networking: true
     storage: true
+{% if _osac_storage.vendorControllers is defined %}
+  vendorControllers:
+{{ _osac_storage.vendorControllers | to_nice_yaml(indent=2) | indent(4, first=true) }}
+{% endif %}
   hubAccess:
     enabled: false
 
@@ -265,6 +270,15 @@ aap:
       config:
         OSAC_TEMPLATE_COLLECTIONS: "osac.templates"
         OSAC_FULFILLMENT_SERVICE_URI: "https://fulfillment-internal-api:8001"
+{% if _osac_storage.storageFulfillment is defined %}
+{% set _osac_sf = _osac_storage.storageFulfillment %}
+    storageFulfillment:
+      enabled: {{ _osac_sf.enabled | default(false) | bool | lower }}
+      config:
+{{ (_osac_sf.config | default({})) | to_nice_yaml(indent=2) | indent(8, first=true) }}
+      secret:
+{{ (_osac_sf.secret | default({})) | to_nice_yaml(indent=2) | indent(8, first=true) }}
+{% endif %}
 
 # The BMF operator is gated by global.services.bmaas.enabled (chart Chart.yaml
 # condition); there is no top-level bmf.enabled anymore. The bcm/metal3/netbox
