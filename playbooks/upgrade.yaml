@@ -143,4 +143,7 @@
         file: tasks/enclave_operation/record.yaml
       vars:
         enclave_operation: upgrade
-        enclave_operation_deployed_plugins: "{{ history_reconciled_plugins | default([]) }}"
+        enclave_operation_details:
+          mgmt_cluster: "{{ upgrade_mgmt_cluster | default(true) | bool }}"
+          operators: "{{ upgrade_operators | default(true) | bool }}"
+        enclave_operation_declared_plugins: "{{ history_reconciled_plugins | default([]) }}"

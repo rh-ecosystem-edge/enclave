@@ -84,6 +84,10 @@ Each Enclave tarball release includes:
     enclave reconcile plugin-operator-versions --plugin=<enabled addon plugin, e.g. rhbk>
     ```
 
+    The installation history records which of the two steps `upgrade.yaml` ran. Once the manual
+    commands are done, run `./upgrade.sh` again with both steps enabled, so that the history
+    records a complete upgrade.
+
 ---
 
 ## Migration System
@@ -150,9 +154,11 @@ don't change it.
 The **identity** names the exact code. It's the content of the `.version` file in release
 tarballs (a tag for tagged releases, a commit sha otherwise). In a git checkout without
 `.version` it's the `HEAD` commit sha, with a `-dirty` suffix if tracked files have local changes.
+Git is only used when the Enclave directory is the top level of its repository.
 
-`bootstrap.sh`, `sync.sh` and `upgrade.sh` print both at the start of every run, together with
-the last operation recorded for the installation:
+`bootstrap.sh`, `sync.sh` and `upgrade.sh` print both, together with the last operation recorded
+for the installation. `bootstrap.sh` and `sync.sh` print it once the `enclave` command is installed
+by their setup step, and print just the identity (`Enclave identity: ...`) when they start:
 
 ```
 Enclave release line 4.21 | identity 0.1.4 | last operation: sync at 2026-12-21T16:00:00Z (line 4.21, identity 0.1.4)
@@ -167,8 +173,9 @@ enclave version show --working-dir <workingDir> --format json
 
 ### Installation history
 
-Successful operations are recorded in `<workingDir>/enclave/history.jsonl` as described
-below. Failed runs are not recorded.
+Successful operations are recorded in `<workingDir>/history/enclave.jsonl` as described
+below. Failed runs are not recorded. The file is kept outside the Enclave directory: preserve
+`<workingDir>/history/` when replacing the Enclave directory during an upgrade.
 
 | Operation | Recorded by |
 |---|---|
@@ -186,7 +193,7 @@ identity and plugin versions.
 The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per line:
 
 ```json
-{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000", "details": {"plugin": "openshift-ai", "type": "addon"}, "plugins": {"openshift-ai": {"type": "addon", "target": "managed", "deployed": {"operators": {"rhods-operator": "3.5.6"}}}}}
+{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000", "details": {"plugin": "openshift-ai", "type": "addon"}, "plugins": {"openshift-ai": {"type": "addon", "target": "managed", "declared": {"operators": {"rhods-operator": "3.5.6"}}}}}
 ```
 
 | Field | Meaning |
@@ -199,8 +206,19 @@ The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per 
 | `cluster_version` | Newest completed OpenShift version of the management cluster, `null` if it couldn't be read |
 | `user` | User that ran the operation |
 | `log` | Log file of the run, `null` if unknown |
-| `details` | Operation-specific data (e.g. the plugin name) |
-| `plugins` | Versions of the plugins the operation mirrored or deployed (see below) |
+| `details` | Operation-specific data (see below) |
+| `plugins` | Versions of the plugins the operation mirrored or declared (see below) |
+
+`details` holds:
+
+- `upgrade`: `mgmt_cluster` and `operators`, whether the run upgraded the management cluster and
+  reconciled operators (both `false` with `upgrade_mgmt_cluster=false upgrade_operators=false`).
+  If you skip either and run the reconcile commands by hand, run `upgrade.sh` again with both
+  enabled once you're done, so that the history records a complete upgrade. The reconciles are
+  idempotent.
+- `deploy-plugin`: `plugin` and `type`, and `skipped_phases` when the run's Ansible tags excluded
+  any of the `operators`, `post-operators` or `helm` phases.
+- `mirror-plugin`: `plugin`.
 
 ### Plugin versions
 
@@ -210,14 +228,15 @@ descriptors (`plugins/<name>/plugin.yaml`) of the code that ran. Each plugin has
 - `type`: `foundation` or `addon`.
 - `target`: where its operators run. `management` is the management cluster; `managed` means
   managed clusters only (`installOperators: false`).
-- `mirrored`: the operator version range the operation mirrored, per operator package
-  (`channel`, `min`, `max`). A fresh mirror covers only each operator's `version`; other mirrors
-  start at its `init_version`.
-- `deployed`: the operator versions the operation set for the plugin, under `operators`. It is
+- `mirrored`: the descriptor's primary channel range per operator package (`channel`, `min`,
+  `max`). A fresh mirror covers only each operator's `version`; other mirrors start at its
+  `init_version`. It isn't the complete mirror result: other channels a mirror may include, such
+  as an `upgradeFrom` channel, aren't recorded.
+- `declared`: the operator versions the operation set for the plugin, under `operators`. It is
   the target from the descriptor, not a version read from the cluster: an operation that finds
   the operator already subscribed still records it.
 
-| Operation | `mirrored` | `deployed` |
+| Operation | `mirrored` | `declared` |
 |---|---|---|
 | `bootstrap`, `deploy-cluster` | every enabled plugin | every enabled plugin |
 | `sync` | every enabled plugin | — |
@@ -225,12 +244,12 @@ descriptors (`plugins/<name>/plugin.yaml`) of the code that ran. Each plugin has
 | `mirror-plugin` | that plugin | — |
 | `deploy-plugin` | — | that plugin |
 
-`mirrored` is only recorded in disconnected mode. For `managed` plugins, `deployed` is the version
+`mirrored` is only recorded in disconnected mode. For `managed` plugins, `declared` is the version
 Enclave set when it applied the plugin; the versions running on each managed cluster are not
 recorded. Helm chart versions are not recorded.
 
 `enclave version show --working-dir <workingDir> --format json` reports the latest recorded
-`mirrored` and `deployed` parts of each plugin under `plugins`.
+`mirrored` and `declared` parts of each plugin under `plugins`.
 
 ### Reading the history
 

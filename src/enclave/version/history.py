@@ -1,6 +1,6 @@
 """Installation history: an append-only record of Enclave operations.
 
-The history lives at ``<workingDir>/enclave/history.jsonl``. It is a JSON Lines
+The history lives at ``<workingDir>/history/enclave.jsonl``. It is a JSON Lines
 file: one JSON object per line, one line per completed Enclave modification
 operation (bootstrap, sync, upgrade, plugin mirror/deploy, ...). An entry
 looks like this (wrapped here for readability)::
@@ -11,10 +11,10 @@ looks like this (wrapped here for readability)::
      "log": "/home/cloud-user/logs/20261221_160000",
      "details": {"plugin": "openshift-ai", "type": "addon"},
      "plugins": {"openshift-ai": {"type": "addon", "target": "managed",
-                 "deployed": {"operators": {"rhods-operator": "3.5.6"}}}}}
+                 "declared": {"operators": {"rhods-operator": "3.5.6"}}}}}
 
 ``v`` is the entry format version. ``details`` holds operation-specific data.
-``plugins`` holds the plugin versions the operation mirrored or deployed (see
+``plugins`` holds the plugin versions the operation mirrored or declared (see
 :mod:`enclave.version.plugins`).
 ``cluster_version`` and ``log`` are null when unknown. Readers must ignore
 fields they don't know, and entries whose ``result`` is not ``success``, so
@@ -41,7 +41,7 @@ from enclave.version.errors import HistoryError
 
 logger = logging.getLogger(__name__)
 
-HISTORY_RELATIVE_PATH = Path("enclave") / "history.jsonl"
+HISTORY_RELATIVE_PATH = Path("history") / "enclave.jsonl"
 ENTRY_FORMAT_VERSION = 1
 RESULT_SUCCESS = "success"
 OPERATIONS = (

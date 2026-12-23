@@ -77,7 +77,7 @@ def _e2e_history(wd: Path, mode: str) -> None:
             "deploy-plugin",
             "--details",
             json.dumps({"plugin": name}),
-            "--deployed-plugins",
+            "--declared-plugins",
             name,
         )
     _record(
@@ -85,7 +85,7 @@ def _e2e_history(wd: Path, mode: str) -> None:
         "bootstrap",
         "--mirrored-plugins",
         ",".join(BOOTSTRAP) if disconnected else "",
-        "--deployed-plugins",
+        "--declared-plugins",
         ",".join(BOOTSTRAP),
         "--fresh-mirror",
     )
@@ -101,7 +101,7 @@ def _e2e_history(wd: Path, mode: str) -> None:
                 name,
                 "--fresh-mirror",
             )
-        _record(wd, "deploy-plugin", "--details", details, "--deployed-plugins", name)
+        _record(wd, "deploy-plugin", "--details", details, "--declared-plugins", name)
 
 
 def _read(wd: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -214,14 +214,14 @@ def test_entry_fields(
 def test_plugin_version_mismatch(
     good: tuple[list[dict[str, Any]], dict[str, Any]],
 ) -> None:
-    """A deployed version that differs from the descriptor fails."""
+    """A declared version that differs from the descriptor fails."""
     entries = copy.deepcopy(good[0])
     deploy = next(
         e
         for e in entries
         if e["op"] == "deploy-plugin" and e["details"]["plugin"] == "rhbk"
     )
-    operators = deploy["plugins"]["rhbk"]["deployed"]["operators"]
+    operators = deploy["plugins"]["rhbk"]["declared"]["operators"]
     operators[next(iter(operators))] = "0.0.1"
     assert any(p.startswith("#") and "plugin rhbk is" in p for p in _problems(entries))
 
@@ -507,3 +507,10 @@ def test_day2_mirror_range_is_fresh(
         descriptor, fresh=False
     )
     assert any("mirror-plugin" in p for p in _problems(entries))
+
+
+def test_skipped_phases(good: tuple[list[dict[str, Any]], dict[str, Any]]) -> None:
+    """A deploy-plugin entry whose run skipped phases fails."""
+    entries = copy.deepcopy(good[0])
+    entries[0]["details"]["skipped_phases"] = ["operators"]
+    assert any("skipped phases ['operators']" in p for p in _problems(entries))

@@ -36,8 +36,8 @@ def _entry(op: str = "upgrade", **overrides: object) -> HistoryEntry:
 
 
 def test_history_path(tmp_path: Path) -> None:
-    """Place the history under <workingDir>/enclave/history.jsonl."""
-    assert history_path(tmp_path) == tmp_path / "enclave" / "history.jsonl"
+    """Place the history under <workingDir>/history/enclave.jsonl."""
+    assert history_path(tmp_path) == tmp_path / "history" / "enclave.jsonl"
 
 
 def test_entry_json_fields() -> None:
@@ -106,7 +106,7 @@ def test_concurrent_appends_do_not_interleave(tmp_path: Path) -> None:
 
 def test_append_unwritable_raises(tmp_path: Path) -> None:
     """Raise HistoryError when the history location cannot be written."""
-    blocker = tmp_path / "enclave"
+    blocker = tmp_path / "history"
     blocker.write_text("not a directory", encoding="utf-8")
     with pytest.raises(HistoryError, match="Cannot write"):
         append_entry(history_path(tmp_path), _entry())

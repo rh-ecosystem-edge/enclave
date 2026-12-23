@@ -7,6 +7,8 @@ resolved from the Enclave checkout root, trying these sources in order:
    builds, a commit sha otherwise. Its content is used verbatim (stripped).
 2. The git ``HEAD`` commit sha, for git checkouts without ``.version``. A
    ``-dirty`` suffix is added when tracked files have uncommitted changes.
+   Git is only used when the checkout root is the repository's top level, so
+   a copy inside another repository doesn't report that repository's sha.
 3. ``unknown``, when neither source is available.
 
 Resolution never fails: a missing or unreadable source falls through to the
@@ -115,6 +117,10 @@ def _git_identity(checkout: Path) -> str | None:
     A tree whose status cannot be read is reported as dirty, since it cannot be
     shown to match the commit.
     """
+    toplevel = _run_git(checkout, "rev-parse", "--show-toplevel")
+    if not toplevel or Path(toplevel).resolve() != checkout.resolve():
+        logger.debug("%s is not the top level of a git repository", checkout)
+        return None
     sha = _run_git(checkout, "rev-parse", "HEAD")
     if not sha:
         return None

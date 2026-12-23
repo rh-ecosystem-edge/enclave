@@ -11,8 +11,8 @@ installation history. Playbooks call it as their last step, so only
 successful operations are recorded. The entry is filled with the release
 line, identity, the cluster's completed OpenShift version (best effort), the
 user, the log file (``--log``, defaulting to ``$ANSIBLE_LOG_PATH``), and the
-versions of the plugins the operation mirrored or deployed
-(``--mirrored-plugins``, ``--deployed-plugins``).
+versions of the plugins the operation mirrored or declared
+(``--mirrored-plugins``, ``--declared-plugins``).
 """
 
 import json
@@ -160,9 +160,9 @@ def history() -> None:
     help="Comma-separated plugins whose operator content the operation mirrored.",
 )
 @click.option(
-    "--deployed-plugins",
+    "--declared-plugins",
     default="",
-    help="Comma-separated plugins whose operators the operation deployed.",
+    help="Comma-separated plugins whose operator versions the operation set.",
 )
 @click.option(
     "--fresh-mirror",
@@ -186,7 +186,7 @@ def record(
     operation: str,
     details: str | None,
     mirrored_plugins: str,
-    deployed_plugins: str,
+    declared_plugins: str,
     fresh_mirror: bool,
     log_file: str | None,
     no_cluster: bool,
@@ -206,7 +206,7 @@ def record(
             details=parsed_details,
             plugins=plugins_field(
                 _split_names(mirrored_plugins),
-                _split_names(deployed_plugins),
+                _split_names(declared_plugins),
                 fresh_mirror=fresh_mirror,
             ),
         )

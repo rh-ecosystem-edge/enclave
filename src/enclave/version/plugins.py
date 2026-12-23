@@ -3,11 +3,12 @@
 Each history entry has a ``plugins`` field holding only the plugins that its
 operation touched. A plugin is recorded with up to two parts:
 
-* ``mirrored``: the operator version range the operation mirrored, per
-  operator package (``channel``, ``min``, ``max``). The range runs from the
-  operator's ``init_version`` to its ``version``, or is just ``version`` for
-  fresh mirrors.
-* ``deployed``: the operator versions the operation set for the plugin, per
+* ``mirrored``: the descriptor's primary channel range per operator package
+  (``channel``, ``min``, ``max``), not the complete mirror result: other
+  channels a mirror may include (such as ``upgradeFrom``) are not recorded.
+  The range runs from the operator's ``init_version`` to its ``version``, or
+  is just ``version`` for fresh mirrors.
+* ``declared``: the operator versions the operation set for the plugin, per
   operator package, under ``operators``. They are the descriptor's targets,
   not versions read from the cluster.
 
@@ -18,7 +19,7 @@ plugin's operators run: ``management`` or ``managed`` (``installOperators:
 false``).
 
 :func:`plugin_state` folds a list of entries into the latest recorded
-``mirrored`` and ``deployed`` parts of each plugin.
+``mirrored`` and ``declared`` parts of each plugin.
 """
 
 import logging
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 TARGET_MANAGEMENT = "management"
 TARGET_MANAGED = "managed"
-PLUGIN_PARTS = ("mirrored", "deployed")
+PLUGIN_PARTS = ("mirrored", "declared")
 PLUGIN_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
@@ -99,7 +100,7 @@ def plugin_record(
     name: str,
     *,
     mirrored: bool,
-    deployed: bool,
+    declared: bool,
     fresh_mirror: bool = False,
     plugins_dir: Path | None = None,
 ) -> dict[str, Any] | None:
@@ -123,8 +124,8 @@ def plugin_record(
     }
     if mirrored:
         record["mirrored"] = _mirrored(operators, fresh_mirror)
-    if deployed:
-        record["deployed"] = {
+    if declared:
+        record["declared"] = {
             "operators": {op["name"]: op["version"] for op in operators}
         }
     return record
@@ -132,22 +133,22 @@ def plugin_record(
 
 def plugins_field(
     mirrored: list[str],
-    deployed: list[str],
+    declared: list[str],
     *,
     fresh_mirror: bool = False,
     plugins_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Build the ``plugins`` field of a history entry.
 
-    ``mirrored`` and ``deployed`` list the plugins whose content the operation
-    mirrored and whose operators it deployed or reconciled.
+    ``mirrored`` and ``declared`` list the plugins whose content the operation
+    mirrored and whose operator versions it set.
     """
     field: dict[str, Any] = {}
-    for name in sorted(set(mirrored) | set(deployed)):
+    for name in sorted(set(mirrored) | set(declared)):
         record = plugin_record(
             name,
             mirrored=name in mirrored,
-            deployed=name in deployed,
+            declared=name in declared,
             fresh_mirror=fresh_mirror,
             plugins_dir=plugins_dir,
         )
@@ -160,7 +161,7 @@ def plugin_state(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Return the latest recorded parts of each plugin across ``entries``.
 
     ``entries`` are history entries, oldest first. Only successful entries
-    count. For each plugin, every part (``mirrored``, ``deployed``) comes from
+    count. For each plugin, every part (``mirrored``, ``declared``) comes from
     the newest entry that recorded it; ``<part>_ts`` holds that entry's ``ts``.
     """
     state: dict[str, dict[str, Any]] = {}

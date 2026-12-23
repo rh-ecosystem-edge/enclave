@@ -180,7 +180,7 @@ def test_record_rejects_unknown_operation(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("fixed_code")
 def test_record_write_error(tmp_path: Path) -> None:
     """Report history write failures as a CLI error."""
-    (tmp_path / "enclave").write_text("not a directory", encoding="utf-8")
+    (tmp_path / "history").write_text("not a directory", encoding="utf-8")
     code, output = _invoke([
         "history",
         "record",
@@ -195,7 +195,7 @@ def test_record_write_error(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("fixed_code")
 def test_record_plugins(tmp_path: Path) -> None:
-    """Record mirrored and deployed plugins from the shipped descriptors."""
+    """Record mirrored and declared plugins from the shipped descriptors."""
     wd = str(tmp_path)
     code, _ = _invoke([
         "history",
@@ -206,15 +206,15 @@ def test_record_plugins(tmp_path: Path) -> None:
         "bootstrap",
         "--mirrored-plugins",
         "openshift-ai, lvms,,openshift-ai",
-        "--deployed-plugins",
+        "--declared-plugins",
         "lvms",
         "--fresh-mirror",
     ])
     assert code == 0
     (entry,) = read_entries(history_path(tmp_path))
     assert sorted(entry["plugins"]) == ["lvms", "openshift-ai"]
-    assert "deployed" in entry["plugins"]["lvms"]
-    assert "deployed" not in entry["plugins"]["openshift-ai"]
+    assert "declared" in entry["plugins"]["lvms"]
+    assert "declared" not in entry["plugins"]["openshift-ai"]
     rhods = entry["plugins"]["openshift-ai"]["mirrored"]["rhods-operator"]
     assert rhods["min"] == rhods["max"]
 
@@ -222,4 +222,4 @@ def test_record_plugins(tmp_path: Path) -> None:
     assert code == 0
     plugins = json.loads(output)["plugins"]
     assert plugins["openshift-ai"]["mirrored_ts"] == entry["ts"]
-    assert plugins["lvms"]["deployed"] == entry["plugins"]["lvms"]["deployed"]
+    assert plugins["lvms"]["declared"] == entry["plugins"]["lvms"]["declared"]

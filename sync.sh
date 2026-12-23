@@ -78,8 +78,21 @@ if ! [[ $(</etc/os-release) =~ CPE_NAME=\"cpe:/o:redhat:enterprise_linux:10(\.?.
     exit 1
 fi
 
+# Print the identity of this bundle without the enclave CLI, which may not be
+# installed yet: the .version file, else the git HEAD sha of this checkout.
+print_bundle_identity() {
+    local identity=unknown
+    if [ -s .version ]; then
+        identity=$(head -n 1 .version)
+    elif [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then
+        identity=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+    fi
+    echo "Enclave identity: ${identity}" | tee -a "${log}"
+}
+
 mkdir -p "$(dirname $log)"
 date > "$log"
+print_bundle_identity
 
 echo "Check Config .. " | tee -a ${log}
 FList="ansible.cfg  bootstrap.sh  playbooks/main.yaml  playbooks/  \

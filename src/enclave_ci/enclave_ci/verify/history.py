@@ -2,7 +2,7 @@
 
 An e2e run bootstraps the hub one step at a time (``bootstrap.sh --step``) and then
 deploys day-2 plugins with ``deploy-plugin.yaml``. Afterwards the history file on
-the Landing Zone (``<workingDir>/enclave/history.jsonl``) must hold exactly:
+the Landing Zone (``<workingDir>/history/enclave.jsonl``) must hold exactly:
 
 1. One ``deploy-plugin`` entry per plugin deployed during bootstrap (the storage
    plugin), in any order.
@@ -13,10 +13,11 @@ the Landing Zone (``<workingDir>/enclave/history.jsonl``) must hold exactly:
    Day-2 plugins may interleave.
 
 Every entry must be valid JSON with format version 1 and result ``success``, name
-the expected release line and identity, and carry a completed cluster version on
-that line. Its ``plugins`` field must hold exactly the plugins of that operation,
-with the operator versions (``deployed``) and mirrored ranges (``mirrored``) of
-their descriptors. Mirrors are fresh, so each range covers only ``version``.
+the expected release line and identity, carry a completed cluster version on that
+line, and report no skipped phases. Its ``plugins`` field must hold exactly the
+plugins of that operation, with the operator versions (``declared``) and mirrored
+ranges (``mirrored``) of their descriptors. Mirrors are fresh, so each range covers
+only ``version``.
 
 The history is also checked through its consumer: ``enclave version show
 --format json`` on the Landing Zone must report the same line, identity, last
@@ -40,7 +41,7 @@ import yaml
 from enclave_ci.verify.common import Item, Report, Runner, last_error
 
 FORMAT_VERSION = 1
-HISTORY_FILE = "enclave/history.jsonl"
+HISTORY_FILE = "history/enclave.jsonl"
 MODES = ("connected", "disconnected")
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.\d+(?:-[A-Za-z0-9.]+)?")
 
@@ -138,8 +139,8 @@ def mirrors_content(descriptor: Item) -> bool:
     )
 
 
-def expected_deployed(descriptor: Item) -> Item:
-    """The ``deployed`` part recorded for a plugin."""
+def expected_declared(descriptor: Item) -> Item:
+    """The ``declared`` part recorded for a plugin."""
     return {"operators": {op["name"]: op["version"] for op in _operators(descriptor)}}
 
 
@@ -204,6 +205,9 @@ def _entry_problems(index: int, entry: Item, exp: Expectation) -> list[str]:
         problems.append(
             f"{label}: cluster_version {cluster_version!r} is not on line {exp.line}"
         )
+    skipped = (entry.get("details") or {}).get("skipped_phases")
+    if skipped:
+        problems.append(f"{label}: skipped phases {skipped}")
     return problems
 
 
@@ -225,14 +229,14 @@ def _expected_plugins(entry: Item, exp: Expectation) -> Item | None:
         expected: Item = {}
         for name in exp.bootstrap_plugins:
             descriptor = exp.descriptors[name]
-            parts = {"deployed": expected_deployed(descriptor)}
+            parts = {"declared": expected_declared(descriptor)}
             if exp.disconnected:
                 parts["mirrored"] = expected_mirrored(descriptor, fresh=True)
             expected[name] = _plugin_record(name, parts, exp)
         return expected
     if op == "deploy-plugin" and plugin in exp.descriptors:
-        deployed = expected_deployed(exp.descriptors[plugin])
-        return {plugin: _plugin_record(plugin, {"deployed": deployed}, exp)}
+        declared = expected_declared(exp.descriptors[plugin])
+        return {plugin: _plugin_record(plugin, {"declared": declared}, exp)}
     if op == "mirror-plugin" and plugin in exp.descriptors:
         mirrored = expected_mirrored(exp.descriptors[plugin], fresh=True)
         return {plugin: _plugin_record(plugin, {"mirrored": mirrored}, exp)}
@@ -317,12 +321,12 @@ def _expected_state(exp: Expectation) -> Item:
     state: Item = {}
     for name in exp.bootstrap_plugins:
         descriptor = exp.descriptors[name]
-        state[name] = {"deployed": expected_deployed(descriptor)}
+        state[name] = {"declared": expected_declared(descriptor)}
         if exp.disconnected:
             state[name]["mirrored"] = expected_mirrored(descriptor, fresh=True)
     for name in exp.day2_plugins:
         descriptor = exp.descriptors[name]
-        state[name] = {"deployed": expected_deployed(descriptor)}
+        state[name] = {"declared": expected_declared(descriptor)}
         if name in exp.day2_mirrored:
             state[name]["mirrored"] = expected_mirrored(descriptor, fresh=True)
     return state
@@ -353,7 +357,7 @@ def check_consumer(show: Item, entries: list[Item], exp: Expectation) -> list[st
             f"version show: plugin {name} {part} is "
             f"{json.dumps(actual.get(part))}, "
             f"expected {json.dumps(expected[name].get(part))}"
-            for part in ("deployed", "mirrored")
+            for part in ("declared", "mirrored")
             if actual.get(part) != expected[name].get(part)
         )
     return problems

@@ -2,7 +2,7 @@
 # Verify the installation history an e2e run left on the Landing Zone.
 #
 # Runs `enclave-ci verify history` (src/enclave_ci/enclave_ci/verify/history.py),
-# which checks <workingDir>/enclave/history.jsonl and `enclave version show` against
+# which checks <workingDir>/history/enclave.jsonl and `enclave version show` against
 # what the run deployed:
 #   - mode:              ENCLAVE_DEPLOYMENT_MODE (default: disconnected)
 #   - bootstrap plugins: STORAGE_PLUGIN (default: lvms)

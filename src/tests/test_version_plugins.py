@@ -59,7 +59,7 @@ def plugins_dir(tmp_path: Path) -> Path:
 def test_record_mirrored_range(plugins_dir: Path) -> None:
     """Mirror from init_version to version, or just version without init_version."""
     record = plugin_record(
-        "openshift-ai", mirrored=True, deployed=False, plugins_dir=plugins_dir
+        "openshift-ai", mirrored=True, declared=False, plugins_dir=plugins_dir
     )
     assert record == {
         "type": "addon",
@@ -76,7 +76,7 @@ def test_record_fresh_mirror(plugins_dir: Path) -> None:
     record = plugin_record(
         "openshift-ai",
         mirrored=True,
-        deployed=False,
+        declared=False,
         fresh_mirror=True,
         plugins_dir=plugins_dir,
     )
@@ -84,28 +84,28 @@ def test_record_fresh_mirror(plugins_dir: Path) -> None:
     assert record["mirrored"]["rhods-operator"]["min"] == "3.5.6"
 
 
-def test_record_deployed(plugins_dir: Path) -> None:
-    """Record deployed operator versions for management plugins."""
+def test_record_declared(plugins_dir: Path) -> None:
+    """Record declared operator versions for management plugins."""
     record = plugin_record(
-        "lvms", mirrored=False, deployed=True, plugins_dir=plugins_dir
+        "lvms", mirrored=False, declared=True, plugins_dir=plugins_dir
     )
     assert record == {
         "type": "foundation",
         "target": TARGET_MANAGEMENT,
-        "deployed": {"operators": {"lvms-operator": "4.21.0"}},
+        "declared": {"operators": {"lvms-operator": "4.21.0"}},
     }
 
 
 def test_record_plugin_without_operators(plugins_dir: Path) -> None:
     """Plugins without operators record empty parts."""
     record = plugin_record(
-        "helm-only", mirrored=True, deployed=True, plugins_dir=plugins_dir
+        "helm-only", mirrored=True, declared=True, plugins_dir=plugins_dir
     )
     assert record == {
         "type": "addon",
         "target": TARGET_MANAGEMENT,
         "mirrored": {},
-        "deployed": {"operators": {}},
+        "declared": {"operators": {}},
     }
 
 
@@ -116,7 +116,7 @@ def test_record_plugin_without_operators(plugins_dir: Path) -> None:
 def test_record_unloadable_descriptor(plugins_dir: Path, name: str) -> None:
     """Return None for missing or invalid descriptors."""
     assert (
-        plugin_record(name, mirrored=True, deployed=True, plugins_dir=plugins_dir)
+        plugin_record(name, mirrored=True, declared=True, plugins_dir=plugins_dir)
         is None
     )
 
@@ -130,7 +130,7 @@ def test_record_rejects_descriptor_outside_plugins_dir(tmp_path: Path) -> None:
     (outside / "plugin.yaml").write_text(LVMS_DESCRIPTOR, encoding="utf-8")
     (plugins / "escape").symlink_to(outside)
     assert (
-        plugin_record("escape", mirrored=False, deployed=True, plugins_dir=plugins)
+        plugin_record("escape", mirrored=False, declared=True, plugins_dir=plugins)
         is None
     )
 
@@ -141,16 +141,16 @@ def test_record_descriptor_symlink_loop(tmp_path: Path) -> None:
     descriptor = tmp_path / "loop" / "plugin.yaml"
     descriptor.symlink_to(descriptor)
     assert (
-        plugin_record("loop", mirrored=False, deployed=True, plugins_dir=tmp_path)
+        plugin_record("loop", mirrored=False, declared=True, plugins_dir=tmp_path)
         is None
     )
 
 
 def test_record_shipped_plugin() -> None:
     """Resolve descriptors from the shipped plugins directory by default."""
-    record = plugin_record("openshift-ai", mirrored=False, deployed=True)
+    record = plugin_record("openshift-ai", mirrored=False, declared=True)
     assert record is not None
-    assert "rhods-operator" in record["deployed"]["operators"]
+    assert "rhods-operator" in record["declared"]["operators"]
 
 
 def test_plugins_field_merges_lists(plugins_dir: Path) -> None:
@@ -161,8 +161,8 @@ def test_plugins_field_merges_lists(plugins_dir: Path) -> None:
         plugins_dir=plugins_dir,
     )
     assert sorted(field) == ["lvms", "openshift-ai"]
-    assert set(field["lvms"]) == {"type", "target", "mirrored", "deployed"}
-    assert "deployed" not in field["openshift-ai"]
+    assert set(field["lvms"]) == {"type", "target", "mirrored", "declared"}
+    assert "declared" not in field["openshift-ai"]
 
 
 def test_plugins_field_empty() -> None:
@@ -181,7 +181,7 @@ def test_plugin_state_takes_newest_part() -> None:
                     "type": "addon",
                     "target": "managed",
                     "mirrored": {"op": {"max": "3.3.0"}},
-                    "deployed": {"operators": {"op": "3.3.0"}},
+                    "declared": {"operators": {"op": "3.3.0"}},
                 }
             },
         },
@@ -193,7 +193,7 @@ def test_plugin_state_takes_newest_part() -> None:
         {
             "ts": "t3",
             "result": "failure",
-            "plugins": {"ai": {"deployed": {"operators": {"op": "9"}}}},
+            "plugins": {"ai": {"declared": {"operators": {"op": "9"}}}},
         },
         {"ts": "t4", "result": "success"},
         {"ts": "t5", "result": "success", "plugins": {"ai": "bad"}},
@@ -204,8 +204,8 @@ def test_plugin_state_takes_newest_part() -> None:
             "target": "managed",
             "mirrored": {"op": {"max": "3.5.6"}},
             "mirrored_ts": "t2",
-            "deployed": {"operators": {"op": "3.3.0"}},
-            "deployed_ts": "t1",
+            "declared": {"operators": {"op": "3.3.0"}},
+            "declared_ts": "t1",
         }
     }
 

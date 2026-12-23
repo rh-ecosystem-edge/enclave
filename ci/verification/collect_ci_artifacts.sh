@@ -460,7 +460,7 @@ collect_lz_installation_history() {
     mkdir -p "${OUTPUT_DIR}/landing-zone/installation-history"
     info "Collecting installation history from Landing Zone..."
 
-    scp_lz cloud-user@"$lz_ip":/home/cloud-user/sessions/1/enclave/history.jsonl \
+    scp_lz cloud-user@"$lz_ip":/home/cloud-user/sessions/1/history/enclave.jsonl \
         "${OUTPUT_DIR}/landing-zone/installation-history/" 2>/dev/null \
         || warn "No installation history found"
     ssh_lz "$lz_ip" 'cd ~/enclave && PATH="$HOME/.local/bin:$PATH" enclave version show --working-dir ~/sessions/1 --format json' \

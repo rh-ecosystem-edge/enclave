@@ -168,6 +168,29 @@
   when: lookup('ansible.builtin.fileglob', plugin_dir ~ '/tasks/post-validate.yaml') | length > 0
   tags: post-validate
 
+# Each marker runs only if the run's tags let its phase run, so the record can
+# list the cluster-changing phases a tag-restricted run excluded. The record
+# itself is tagged deploy.
+- name: "{{ plugin_name }} | Reset phase markers"
+  ansible.builtin.set_fact:
+    _plugin_phases_ran: []
+  tags: always
+
+- name: "{{ plugin_name }} | Mark operators phase"
+  ansible.builtin.set_fact:
+    _plugin_phases_ran: "{{ _plugin_phases_ran + ['operators'] }}"
+  tags: operators
+
+- name: "{{ plugin_name }} | Mark post-operators phase"
+  ansible.builtin.set_fact:
+    _plugin_phases_ran: "{{ _plugin_phases_ran + ['post-operators'] }}"
+  tags: post-operators
+
+- name: "{{ plugin_name }} | Mark helm phase"
+  ansible.builtin.set_fact:
+    _plugin_phases_ran: "{{ _plugin_phases_ran + ['helm'] }}"
+  tags: helm
+
 - name: "{{ plugin_name }} | Record deploy-plugin operation"
   ansible.builtin.include_tasks:
     file: tasks/enclave_operation/record.yaml
@@ -175,9 +198,10 @@
       tags: deploy
   vars:
     enclave_operation: deploy-plugin
-    enclave_operation_details:
-      plugin: "{{ plugin.name }}"
-      type: "{{ plugin.type }}"
-    enclave_operation_deployed_plugins:
+    _plugin_skipped_phases: "{{ ['operators', 'post-operators', 'helm'] | difference(_plugin_phases_ran) | sort }}"
+    enclave_operation_details: >-
+      {{ {'plugin': plugin.name, 'type': plugin.type}
+         | combine({'skipped_phases': _plugin_skipped_phases} if _plugin_skipped_phases else {}) }}
+    enclave_operation_declared_plugins:
       - "{{ plugin.name }}"
   tags: deploy

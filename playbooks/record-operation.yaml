@@ -5,7 +5,7 @@
 # playbook once all their steps have succeeded.
 #
 # Plugin versions: every enabled plugin is recorded as mirrored (disconnected
-# runs only), and as deployed for bootstrap and deploy-cluster. Fresh runs
+# runs only), and as declared for bootstrap and deploy-cluster. Fresh runs
 # mirror only each operator's version.
 #
 # Usage:
@@ -35,7 +35,7 @@
       vars:
         enclave_operation_mirrored_plugins: >-
           {{ enabled_plugins | default([]) if (disconnected | default(true) | bool) else [] }}
-        enclave_operation_deployed_plugins: >-
+        enclave_operation_declared_plugins: >-
           {{ enabled_plugins | default([])
              if enclave_operation in ['bootstrap', 'deploy-cluster'] else [] }}
         enclave_operation_fresh_mirror: "{{ fresh | default(true) | bool }}"

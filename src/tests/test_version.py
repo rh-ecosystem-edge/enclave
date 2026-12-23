@@ -130,11 +130,20 @@ def test_identity_failed_status_marks_dirty(
         identity.subprocess,
         "run",
         side_effect=[
+            subprocess.CompletedProcess(["git"], 0, stdout=f"{tmp_path}\n", stderr=""),
             subprocess.CompletedProcess(["git"], 0, stdout=f"{sha}\n", stderr=""),
             subprocess.TimeoutExpired(cmd="git", timeout=10),
         ],
     )
     assert identity.resolve_identity(tmp_path) == f"{sha}-dirty"
+
+
+def test_identity_ignores_enclosing_repository(tmp_path: Path) -> None:
+    """A copy inside another repository doesn't report that repository's sha."""
+    _git_repo(tmp_path)
+    copy = tmp_path / "enclave"
+    copy.mkdir()
+    assert identity.resolve_identity(copy) == identity.UNKNOWN_IDENTITY
 
 
 def test_identity_ignores_inherited_git_dir(
@@ -160,7 +169,9 @@ def test_identity_undecodable_status_marks_dirty(
     fake_git = bin_dir / "git"
     fake_git.write_text(
         "#!/bin/sh\n"
-        f'if [ "$3" = rev-parse ]; then echo {sha}; else printf " M \\377\\n"; fi\n',
+        'if [ "$4" = --show-toplevel ]; then echo "$2"\n'
+        f'elif [ "$3" = rev-parse ]; then echo {sha}\n'
+        'else printf " M \\377\\n"; fi\n',
         encoding="utf-8",
     )
     fake_git.chmod(0o755)
