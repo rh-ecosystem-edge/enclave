@@ -67,6 +67,8 @@ Each Enclave tarball release includes:
     ```
     **Metal3 Upgrade Phase**: Upgrades Ironic and Baremetal Operator in persistent mode (`metal3_persistent: true`) to match the management cluster OpenShift version. For intermediate version requirements, use the migration system.
 
+    **Metal3 adoption verification**: after the redeploy, Enclave checks whether already-provisioned BareMetalHosts remain adoptable and whether Ironic shows an adoption failure. It fails the upgrade if it finds one, and fails closed if it cannot query the state. See `playbooks/tasks/upgrade/verify-metal3-hosts.yaml` for the exact checks, tunables, and remediation guidance. It only detects the failure.
+
     **Management Cluster Upgrade Phase**: For a minor version upgrade (for example 4.20 → 4.21), `enclave reconcile mgmt-cluster-version` first checks that ClusterVersion doesn't report `Upgradeable=False`. Administrator acknowledgments in the `admin-acks` ConfigMap must be given beforehand. It then switches the update channel to the target minor, keeping the current prefix (`stable-4.20` → `stable-4.21`); the channel must be offered for the current release. With `--dry-run`, the channel switch is only logged, and whether the target version is offered isn't checked until the channel is actually switched. If the target version isn't offered, the error shows the cluster's update upstream, channel and `RetrievedUpdates` status.
 
 
