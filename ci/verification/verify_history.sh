@@ -8,7 +8,7 @@
 #   - bootstrap plugins: STORAGE_PLUGIN (default: lvms)
 #   - day-2 plugins:     ENABLED_PLUGINS without the storage plugins (lvms, odf),
 #                        plus openshift-ai when ENCLAVE_SNO_VM_ENABLED=true
-#   - identity:          this checkout's .version, else its HEAD commit
+#   - identity:          this checkout's identity (checkout_identity)
 #
 # Usage: ./verify_history.sh
 
@@ -20,6 +20,7 @@ ENCLAVE_DIR="$(cd -- "${SCRIPT_DIR}/../.." &>/dev/null && pwd)"
 source "${ENCLAVE_DIR}/ci/lib/output.sh"
 source "${ENCLAVE_DIR}/ci/lib/config.sh"
 source "${ENCLAVE_DIR}/ci/lib/ssh.sh"
+source "${ENCLAVE_DIR}/ci/lib/identity.sh"
 
 load_cluster_env
 
@@ -47,11 +48,7 @@ if [ "${ENCLAVE_SNO_VM_ENABLED:-false}" = "true" ]; then
 fi
 DAY2_CSV="$(IFS=','; echo "${DAY2_PLUGINS[*]}")"
 
-if [ -f "${ENCLAVE_DIR}/.version" ]; then
-    IDENTITY="$(tr -d '[:space:]' < "${ENCLAVE_DIR}/.version")"
-else
-    IDENTITY="$(git -C "$ENCLAVE_DIR" rev-parse HEAD)"
-fi
+IDENTITY="$(checkout_identity "$ENCLAVE_DIR")"
 
 info "Verifying installation history on $LZ_IP (mode: $MODE, identity: $IDENTITY)"
 info "  bootstrap plugins: $BOOTSTRAP_PLUGINS"

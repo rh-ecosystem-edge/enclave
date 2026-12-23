@@ -157,15 +157,26 @@ touch ${lck}
 trap _cleanup EXIT
 
 # Print the identity of this bundle without the enclave CLI, which may not be
-# installed yet: the .version file, else the git HEAD sha of this checkout.
+# installed yet: the .version file, else the git HEAD sha when this directory
+# is the top level of its repository. Best effort: prints "unknown" instead of
+# failing.
 print_bundle_identity() {
-    local identity=unknown
+    local identity=""
     if [ -s .version ]; then
-        identity=$(head -n 1 .version)
-    elif [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then
-        identity=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+        identity=$(head -n 1 .version 2>/dev/null) || identity=""
     fi
-    echo "Enclave identity: ${identity}" | tee -a "${log}"
+    if [ -z "${identity}" ]; then
+        identity=$(
+            unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CONFIG \
+                GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_GRAFT_FILE \
+                GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS \
+                GIT_OBJECT_DIRECTORY GIT_PREFIX GIT_REPLACE_REF_BASE \
+                GIT_SHALLOW_FILE GIT_WORK_TREE
+            [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || exit 1
+            git rev-parse HEAD 2>/dev/null
+        ) || identity=""
+    fi
+    echo "Enclave identity: ${identity:-unknown}" | tee -a "${log}" || true
 }
 
 mkdir -p "$(dirname $log)"

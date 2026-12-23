@@ -174,8 +174,10 @@ enclave version show --working-dir <workingDir> --format json
 ### Installation history
 
 Successful operations are recorded in `<workingDir>/history/enclave.jsonl` as described
-below. Failed runs are not recorded. The file is kept outside the Enclave directory: preserve
-`<workingDir>/history/` when replacing the Enclave directory during an upgrade.
+below. Failed runs are not recorded. Keep `workingDir` outside the Enclave directory (the default
+is `$HOME`), so that replacing the Enclave directory during an upgrade leaves the history in place.
+If `workingDir` is the Enclave directory or inside it, copy `<workingDir>/history/` before
+replacing the directory and restore it before running the new release.
 
 | Operation | Recorded by |
 |---|---|
@@ -216,8 +218,10 @@ The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per 
   If you skip either and run the reconcile commands by hand, run `upgrade.sh` again with both
   enabled once you're done, so that the history records a complete upgrade. The reconciles are
   idempotent.
-- `deploy-plugin`: `plugin` and `type`, and `skipped_phases` when the run's Ansible tags excluded
-  any of the `operators`, `post-operators` or `helm` phases.
+- `deploy-plugin`: `plugin` and `type`. A run whose Ansible tags select only some of the phases
+  that change the cluster (`operators`, `post-operators`, `helm`, `deploy`) is recorded too, if a
+  phase that applies to the plugin ran. `skipped_phases` then lists the phases that apply to the
+  plugin but were excluded. It describes the tag selection only, not what the cluster runs.
 - `mirror-plugin`: `plugin`.
 
 ### Plugin versions
