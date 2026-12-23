@@ -17,12 +17,19 @@ inputs:
     description: 'Run regardless of changed files (set for schedule/dispatch/merge_group/callers)'
     required: false
     default: 'false'
+  clair-import-dispatch:
+    description: 'Explicitly exercise Clair import on a manual disconnected run'
+    required: false
+    default: 'false'
   additional-sno-vm:
     description: 'Explicitly add the SNO managed cluster (true = always; false = auto-decide from changed files)'
     required: false
     default: 'false'
 
 outputs:
+  clair_import_required:
+    description: 'Whether the disconnected E2E must verify a Clair import'
+    value: ${{ steps.clair_import.outputs.required }}
   should_run:
     description: 'Whether the E2E job should run (true/false)'
     value: ${{ steps.decision.outputs.should_run }}
@@ -117,6 +124,19 @@ runs:
           ci:
             - 'ci/**'
             - '!ci/docs/**'
+
+    - name: Check if Clair import is needed
+      id: clair_import
+      if: >-
+        inputs.mode == 'disconnected' &&
+        (inputs.clair-import-dispatch == 'true' ||
+        github.event_name == 'merge_group' ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      shell: bash
+      env:
+        CLAIR_IMPORT_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        CLAIR_IMPORT_DISPATCH: ${{ inputs.clair-import-dispatch }}
+      run: bash .github/actions/check-e2e-needed/detect-clair-import.sh
 
     - name: Make decision
       id: decision

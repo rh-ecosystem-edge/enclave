@@ -1,0 +1,150 @@
+name: Clair import fork report
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# Advisory only. This workflow never supplies a decision to disconnected E2E.
+permissions: {}
+
+jobs:
+  report:
+    name: Report Clair import status for fork PR
+    if: >-
+      github.repository == 'rh-ecosystem-edge/enclave' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect public Git objects
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          python3 -I -S - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+          from functools import cache
+          from http.client import HTTPException
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+
+          API = "https://api.github.com/repos/rh-ecosystem-edge/enclave/git"
+          # The PyYAML wheel from uv.lock. Use its pure-Python fallback via zipimport.
+          WHEEL_URL = (
+              "https://files.pythonhosted.org/packages/04/ab/"
+              "fceba584a2f90d2a598200c932c94f1c2ce6f01290a0b0a4971097e46004/"
+              "pyyaml-6.0.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+          )
+          WHEEL_SHA256 = "16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426"
+          GitEntry = tuple[str, str, str]
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(
+                  self, request: object, response: object, code: int,
+                  message: str, headers: object, url: str,
+              ) -> None:
+                  return None
+
+          def read(url: str, limit: int) -> bytes:
+              with build_opener(ProxyHandler({}), NoRedirect).open(url, timeout=8) as response:
+                  data = response.read(limit + 1)
+              if len(data) > limit:
+                  raise ValueError("Public response exceeds limit")
+              return data
+
+          def oid(value: str) -> str:
+              if not re.fullmatch(r"[0-9a-f]{40}", value or ""):
+                  raise ValueError("Invalid Git object ID")
+              return value
+
+          @cache
+          def tree(sha: str) -> list[dict[str, str]]:
+              result = json.loads(read(f"{API}/trees/{oid(sha)}", 1 << 20))
+              if result["truncated"] is not False or not isinstance(result["tree"], list):
+                  raise ValueError("Incomplete Git tree")
+              return result["tree"]
+
+          def entry(commit: str, directory: str, name: str) -> GitEntry | None:
+              for parent in tree(commit):
+                  if parent["path"] == directory and parent["type"] == "tree":
+                      for item in tree(parent["sha"]):
+                          if item["path"] == name:
+                              return item["type"], item["mode"], oid(item["sha"])
+              return None
+
+          def defaults(item: GitEntry) -> bytes:
+              kind, mode, sha = item
+              if kind != "blob" or mode not in ("100644", "100755"):
+                  raise ValueError("Expected a regular defaults file")
+              result = json.loads(read(f"{API}/blobs/{sha}", 96 * 1024))
+              if result["encoding"] != "base64" or not 0 <= result["size"] <= 64 * 1024:
+                  raise ValueError("Invalid defaults blob")
+              data = base64.b64decode("".join(result["content"].splitlines()), validate=True)
+              if len(data) != result["size"]:
+                  raise ValueError("Incomplete defaults blob")
+              return data
+
+          def versions_differ(before: bytes, after: bytes) -> bool:
+              # Only load the YAML dependency when the defaults file changed.
+              data = read(WHEEL_URL, 1 << 20)
+              if hashlib.sha256(data).hexdigest() != WHEEL_SHA256:
+                  raise ValueError("YAML parser checksum mismatch")
+              with TemporaryDirectory() as directory:
+                  wheel = Path(directory) / "pyyaml.whl"
+                  wheel.write_bytes(data)
+                  sys.path.insert(0, str(wheel))
+                  import yaml
+
+                  def quay_version(document: bytes) -> str:
+                      versions = [
+                          item["version"] for item in yaml.safe_load(document)["operators"]
+                          if item["name"] == "quay-operator"
+                      ]
+                      if len(versions) != 1 or not isinstance(versions[0], str) or not versions[0]:
+                          raise ValueError("Expected one Quay Operator version")
+                      return versions[0]
+
+                  try:
+                      return quay_version(before) != quay_version(after)
+                  except yaml.YAMLError as error:
+                      raise ValueError("Unreadable operator defaults") from error
+                  finally:
+                      sys.path.pop(0)
+
+          def status(base: str, merge: str) -> str:
+              # A tree entry changes for any file, mode, rename, or deletion beneath it.
+              if entry(base, "plugins", "clair-import") != entry(merge, "plugins", "clair-import"):
+                  return "required"
+              before = entry(base, "defaults", "operators.yaml")
+              after = entry(merge, "defaults", "operators.yaml")
+              if before is None or after is None:
+                  raise ValueError("Operator defaults missing")
+              if before != after and versions_differ(defaults(before), defaults(after)):
+                  return "required"
+              return "not-needed"
+
+          def report() -> None:
+              try:
+                  result = status(os.environ["BASE_SHA"], os.environ["MERGE_SHA"])
+              except (OSError, HTTPException, ValueError, TypeError, KeyError, ImportError, RecursionError):
+                  result = "undetermined"
+
+              level, message = {
+                  "required": ("warning", "Clair import requires a trusted verification run. This fork PR is not verified."),
+                  "not-needed": ("notice", "Clair import verification is not needed for these changes."),
+                  "undetermined": ("warning", "Clair import requirement is undetermined. This fork PR is not verified."),
+              }[result]
+              print(f"::{level}::{message}")
+              with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+                  summary.write(f"## Clair import status\n\n{message}\n")
+
+          if __name__ == "__main__":
+              report()
+          PY
