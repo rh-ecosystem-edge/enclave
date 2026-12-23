@@ -14,11 +14,38 @@
 - name: Verify the Bundle CRD against the Trust Manager release
   vars:
     __trust_manager_chart: "{{ plugin.helm | first }}"
-    __trust_manager_bundle: "{{ (__r_trust_manager_bundle.stdout | from_json)['items'] | first | default({}) }}"
+    __trust_manager_bundle_list: "{{ __r_trust_manager_bundle.stdout | from_json }}"
+    __trust_manager_bundle_items: "{{ __trust_manager_bundle_list['items'] }}"
+    __trust_manager_bundle: "{{ __trust_manager_bundle_items | first | default({}) }}"
     __trust_manager_bundle_labels: "{{ __trust_manager_bundle.metadata.labels | default({}) }}"
     __trust_manager_bundle_annotations: "{{ __trust_manager_bundle.metadata.annotations | default({}) }}"
     __trust_manager_fresh_install: "{{ __r_trust_manager_release.rc != 0 }}"
   block:
+    - name: Require a valid Bundle CRD list
+      ansible.builtin.assert:
+        that:
+          - __trust_manager_bundle_list.kind == 'CustomResourceDefinitionList'
+          - >-
+            __trust_manager_bundle_items == [] or
+            (__trust_manager_bundle_items is sequence
+             and __trust_manager_bundle_items is not mapping
+             and __trust_manager_bundle_items is not string
+             and (__trust_manager_bundle_items | map(attribute='metadata.name') | list) == ['bundles.trust.cert-manager.io'])
+        fail_msg: The Bundle CRD API returned an unexpected response.
+
+    - name: Require an existing Bundle CRD to be established and serving v1alpha1
+      ansible.builtin.assert:
+        that:
+          - __trust_manager_bundle.metadata.deletionTimestamp is not defined
+          - >-
+            __trust_manager_bundle.status.conditions | default([])
+            | selectattr('type', 'equalto', 'Established') | selectattr('status', 'equalto', 'True') | list | length == 1
+          - >-
+            __trust_manager_bundle.spec.versions | default([])
+            | selectattr('name', 'equalto', 'v1alpha1') | selectattr('served', 'equalto', true) | list | length == 1
+        fail_msg: An existing Bundle CRD must be established, serve v1alpha1, and have no deletion timestamp.
+      when: __trust_manager_bundle_items | length > 0
+
     # Helm 3.17 status JSON includes the stored manifest and user values from the
     # latest revision. Require a deployed revision so upgrade uses that same record.
     - name: Read the stored Trust Manager Helm release
@@ -47,12 +74,14 @@
     - name: Check the stored release manifest and CRD value
       vars:
         __trust_manager_release: "{{ {} if __trust_manager_fresh_install else (__r_trust_manager_release.stdout | from_json) }}"
+        __trust_manager_release_objects: "{{ __trust_manager_release.manifest | default('') | from_yaml_all | reject('none') | list }}"
       ansible.builtin.set_fact:
         __trust_manager_release_deployed: >-
           {{ (__trust_manager_release.info.status | default('')) == 'deployed'
-             and (__trust_manager_release.manifest | default('') | trim | length > 0) }}
+             and (__trust_manager_release_objects | length > 0)
+             and (__trust_manager_release_objects | reject('mapping') | list | length == 0) }}
         __trust_manager_release_bundle_count: >-
-          {{ __trust_manager_release.manifest | default('') | from_yaml_all | select('mapping')
+          {{ __trust_manager_release_objects | select('mapping')
              | selectattr('kind', 'equalto', 'CustomResourceDefinition')
              | selectattr('metadata.name', 'equalto', 'bundles.trust.cert-manager.io') | list | length }}
         __trust_manager_release_crds_enabled: "{{ __trust_manager_release.config.crds.enabled | default(true) }}"
@@ -84,21 +113,14 @@
         - __trust_manager_release_bundle_count == 0
         - not __trust_manager_fresh_install or __trust_manager_bundle | length > 0
       block:
-        - name: Require an established operator Bundle CRD without Helm ownership
+        - name: Require an operator-owned Bundle CRD without Helm ownership
           ansible.builtin.assert:
             that:
               - __trust_manager_bundle_labels.get('app.kubernetes.io/managed-by') == 'cert-manager-operator'
               - __trust_manager_bundle_labels.get('app.kubernetes.io/part-of') == 'cert-manager-operator'
               - "'meta.helm.sh/release-name' not in __trust_manager_bundle_annotations"
               - "'meta.helm.sh/release-namespace' not in __trust_manager_bundle_annotations"
-              - __trust_manager_bundle.metadata.deletionTimestamp is not defined
-              - >-
-                __trust_manager_bundle.status.conditions | default([])
-                | selectattr('type', 'equalto', 'Established') | selectattr('status', 'equalto', 'True') | list | length == 1
-              - >-
-                __trust_manager_bundle.spec.versions | default([])
-                | selectattr('name', 'equalto', 'v1alpha1') | selectattr('served', 'equalto', true) | list | length == 1
-            fail_msg: Trust Manager needs a live, established cert-manager Operator Bundle CRD without Helm ownership.
+            fail_msg: Trust Manager needs a cert-manager Operator Bundle CRD without Helm ownership.
 
         # The operator's gate defaults on and is independent of the OpenShift
         # FeatureSet. It needs a TrustManager CR to reconcile the native operand.
@@ -112,6 +134,21 @@
           register: __r_trust_manager_native_api
           changed_when: false
           check_mode: false
+
+        - name: Require a valid native TrustManager CRD list
+          vars:
+            __trust_manager_native_api: "{{ __r_trust_manager_native_api.stdout | from_json }}"
+            __trust_manager_native_crds: "{{ __trust_manager_native_api['items'] }}"
+          ansible.builtin.assert:
+            that:
+              - __trust_manager_native_api.kind == 'CustomResourceDefinitionList'
+              - >-
+                __trust_manager_native_crds == [] or
+                (__trust_manager_native_crds is sequence
+                 and __trust_manager_native_crds is not mapping
+                 and __trust_manager_native_crds is not string
+                 and (__trust_manager_native_crds | map(attribute='metadata.name') | list) == ['trustmanagers.operator.openshift.io'])
+            fail_msg: The native TrustManager CRD API returned an unexpected response.
 
         - name: Read native TrustManager configuration if its CRD exists
           ansible.builtin.command:
@@ -138,7 +175,9 @@
 
         - name: Require the native Trust Manager operand to be inactive
           vars:
-            __trust_manager_deployments: "{{ (__r_trust_manager_deployment.stdout | from_json)['items'] }}"
+            __trust_manager_deployment_list: "{{ __r_trust_manager_deployment.stdout | from_json }}"
+            __trust_manager_deployments: "{{ __trust_manager_deployment_list['items'] }}"
+            __trust_manager_native_config: "{{ __r_trust_manager_native_config.stdout | default('{}') | from_json }}"
             __trust_manager_deployment: "{{ __trust_manager_deployments | first | default({}) }}"
             __trust_manager_deployment_labels: "{{ __trust_manager_deployment.metadata.labels | default({}) }}"
             __trust_manager_deployment_annotations: "{{ __trust_manager_deployment.metadata.annotations | default({}) }}"
@@ -146,10 +185,15 @@
             that:
               - >-
                 __r_trust_manager_native_config is skipped or
-                (__r_trust_manager_native_config.stdout | from_json)['items'] | length == 0
+                (__trust_manager_native_config.kind == 'TrustManagerList' and __trust_manager_native_config['items'] == [])
+              - __trust_manager_deployment_list.kind == 'DeploymentList'
               - >-
-                __trust_manager_deployments | length == 0 or
+                __trust_manager_deployments == [] or
                 (not __trust_manager_fresh_install
+                 and __trust_manager_deployments is sequence
+                 and __trust_manager_deployments is not mapping
+                 and __trust_manager_deployments is not string
+                 and (__trust_manager_deployments | map(attribute='metadata.name') | list) == ['trust-manager']
                  and __trust_manager_deployment_labels.get('app.kubernetes.io/managed-by') == 'Helm'
                  and __trust_manager_deployment_annotations.get('meta.helm.sh/release-name') == __trust_manager_chart.release
                  and __trust_manager_deployment_annotations.get('meta.helm.sh/release-namespace') == __trust_manager_chart.namespace)
