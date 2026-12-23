@@ -87,14 +87,15 @@ rsync -az --delete \
     "${LZ_SSH}:${LZ_ENCLAVE_DIR}/"
 
 # Release tarballs carry a .version file naming their code; the copy excludes
-# .git, so write the checkout's commit sha to give it the same identity.
-if [ ! -f "$ENCLAVE_DIR/.version" ]; then
+# .git, so when the checkout has no usable .version (missing, empty or
+# unreadable), write its identity to give the copy the same one.
+if [ -z "$(tr -d '[:space:]' 2>/dev/null < "$ENCLAVE_DIR/.version")" ]; then
     ENCLAVE_COMMIT=$(checkout_identity "$ENCLAVE_DIR")
     if [ "$ENCLAVE_COMMIT" != "unknown" ]; then
         ssh_exec "printf '%s' '$ENCLAVE_COMMIT' > $LZ_ENCLAVE_DIR/.version"
         info "  Wrote .version: $ENCLAVE_COMMIT"
     else
-        warning "  Cannot resolve the checkout commit; the copy has no .version"
+        warning "  Cannot resolve the checkout identity; the copy has no usable .version"
     fi
 fi
 

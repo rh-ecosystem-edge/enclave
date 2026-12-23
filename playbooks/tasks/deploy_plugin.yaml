@@ -170,14 +170,19 @@
 
 # Phases that change the cluster and apply to this plugin, and markers that
 # run only if the run's tags let each phase run. The record runs when any of
-# those phases ran, and lists the ones a tag-restricted run excluded. It is
-# tagged always and decided by its condition: a task with several tags is
-# skipped by --skip-tags as soon as one of them is skipped.
+# those phases ran (for a plugin with none, only when no phase was excluded),
+# and lists the ones a tag-restricted run excluded. It is tagged always and
+# decided by its condition: a task with several tags is skipped by
+# --skip-tags as soon as one of them is skipped.
 - name: "{{ plugin_name }} | Reset phase markers"
   ansible.builtin.set_fact:
     _plugin_phases_ran: []
     _plugin_phases_applicable: >-
-      {{ (['operators'] if plugin.operators | default([]) | length > 0 else [])
+      {{ (['operators']
+            if plugin.operators | default([]) | length > 0
+               and (plugin.installOperators | default(true)
+                    or plugin.clusterSelector | default({}) | length > 0)
+            else [])
          + (['post-operators']
             if lookup('ansible.builtin.fileglob', plugin_dir ~ '/tasks/post-operators.yaml') | length > 0
             else [])
@@ -223,9 +228,8 @@
          | combine({'skipped_phases': _plugin_skipped_phases} if _plugin_skipped_phases else {}) }}
     enclave_operation_declared_plugins:
       - "{{ plugin.name }}"
-  when:
-    - _plugin_phases_ran | length > 0
-    - >-
-      _plugin_phases_applicable | length == 0
-      or _plugin_phases_applicable | intersect(_plugin_phases_ran) | length > 0
+  when: >-
+    _plugin_phases_applicable | intersect(_plugin_phases_ran) | length > 0
+    or (_plugin_phases_applicable | length == 0
+        and ['operators', 'post-operators', 'helm', 'deploy'] | difference(_plugin_phases_ran) | length == 0)
   tags: always
