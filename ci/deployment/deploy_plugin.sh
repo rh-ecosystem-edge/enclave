@@ -162,11 +162,22 @@ OSAC_EOF
     fi
 fi
 
+if [[ "${CLAIR_IMPORT_CHECK:-false}" == true &&
+      ( "$PLUGIN_NAME" != clair-import || "$DEPLOYMENT_MODE" != disconnected || -n "$ANSIBLE_EXTRA_ARGS" ) ]]; then
+    error "The Clair import check requires the full disconnected clair-import playbook"
+    exit 1
+fi
+
 # Create the extra vars file on Landing Zone
 # shellcheck disable=SC2087,SC2086  # We want client-side expansion of $EXTRA_VARS_CONTENT
 ssh $SSH_OPTS "$LZ_SSH" "cat > $LZ_ENCLAVE_DIR/phase_vars.yaml" <<EOF
 $EXTRA_VARS_CONTENT
 EOF
+
+if [[ "${CLAIR_IMPORT_CHECK:-false}" == true ]]; then
+    ssh_exec "cd '$LZ_ENCLAVE_DIR' && bash 'ci/deployment/check_clair_import.sh' '/home/${LZ_USER}/sessions/1'"
+    exit 0
+fi
 
 # Run ansible-playbook with the extra vars file
 LOG_FILE="deployment_plugin_${PLUGIN_NAME}.log"
