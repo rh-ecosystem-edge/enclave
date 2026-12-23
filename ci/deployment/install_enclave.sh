@@ -72,9 +72,18 @@ info "Step 3: Copying Enclave Lab repository to Landing Zone..."
 # Create directory on Landing Zone
 ssh_exec "mkdir -p $LZ_ENCLAVE_DIR" &>/dev/null
 
+# Release tarballs carry a .version file naming their code. The copy excludes
+# .git, so a checkout without a usable .version (missing, empty or unreadable)
+# leaves it out of the copy, and its identity is written instead.
+VERSION_EXCLUDE=()
+if [ -z "$(tr -d '[:space:]' 2>/dev/null < "$ENCLAVE_DIR/.version")" ]; then
+    VERSION_EXCLUDE=(--exclude='/.version')
+fi
+
 # Use rsync to copy Enclave Lab (excluding .git and other unnecessary files)
 info "  Syncing files (this may take a minute)..."
 rsync -az --delete \
+    "${VERSION_EXCLUDE[@]}" \
     --exclude='.git' \
     --exclude='*.pyc' \
     --exclude='__pycache__' \
@@ -86,10 +95,9 @@ rsync -az --delete \
     "$ENCLAVE_DIR/" \
     "${LZ_SSH}:${LZ_ENCLAVE_DIR}/"
 
-# Release tarballs carry a .version file naming their code; the copy excludes
-# .git, so when the checkout has no usable .version (missing, empty or
-# unreadable), write its identity to give the copy the same one.
-if [ -z "$(tr -d '[:space:]' 2>/dev/null < "$ENCLAVE_DIR/.version")" ]; then
+# An excluded .version is kept by --delete, so remove any earlier copy first.
+if [ ${#VERSION_EXCLUDE[@]} -gt 0 ]; then
+    ssh_exec "rm -f $LZ_ENCLAVE_DIR/.version"
     ENCLAVE_COMMIT=$(checkout_identity "$ENCLAVE_DIR")
     if [ "$ENCLAVE_COMMIT" != "unknown" ]; then
         ssh_exec "printf '%s' '$ENCLAVE_COMMIT' > $LZ_ENCLAVE_DIR/.version"
