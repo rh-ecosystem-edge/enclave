@@ -153,9 +153,9 @@ scripts (`ci/deployment/deploy_sno.sh`, `ci/deployment/label_sno.sh`,
 `ci/utils/run_parallel.sh`, `ci/verification/verify_sno*.sh`,
 `src/enclave_ci/enclave_ci/verify/**`),
 `src/enclave_ci/enclave_ci/environment/vm_infra.py`,
-`ci/infrastructure/generate_enclave_vars.sh`, discovery (`plugins/node-management/**`,
-`playbooks/07-configure-discovery.yaml`), the update service policy
-(`operators/cincinnati-operator/**`), the openshift-ai plugin (`plugins/openshift-ai/**`) or
+`ci/infrastructure/generate_enclave_vars.sh`, discovery (`playbooks/07-configure-discovery.yaml`),
+the update service policy (`operators/cincinnati-operator/**`), the openshift-ai plugin
+(`plugins/openshift-ai/**`) or
 the plugin fleet mirrors (`playbooks/tasks/configure_plugin_fleet_mirrors.yaml`,
 `files/plugin-fleet-mirrors/**`). After the bootstrap phases and the hub verification, one
 step (`deploy-sno-openshift-ai`, through `ci/utils/run_parallel.sh`) runs in parallel:

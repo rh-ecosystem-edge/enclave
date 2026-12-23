@@ -2,7 +2,8 @@
 
 ## Author/date
 
-eurijon / 2026-11-04
+eurijon / 2026-11-04. Updated 2026-12-23 to match the implemented job (dedicated SNO runner,
+phase-07 discovery, diagnostics and sizing as shipped).
 
 ## Tracking JIRA
 
@@ -10,8 +11,9 @@ eurijon / 2026-11-04
 
 ## Problem Statement
 
-Enclave CI deploys the management (hub) cluster and stops there. Everything Enclave delivers to
-*managed* clusters through ACM is never exercised, because CI never has a managed cluster:
+This is the original problem statement; both milestones below are implemented. Enclave CI used to
+deploy the management (hub) cluster and stop there. Everything Enclave delivers to *managed*
+clusters through ACM was never exercised, because CI never had a managed cluster:
 
 1. **The openshift-ai plugin only acts on managed clusters.** `plugins/openshift-ai` installs ACM
    policies on the hub (`model-catalogsources`, `model-prerequisites`, `model-operators-crd-ready`,
@@ -24,9 +26,9 @@ Enclave CI deploys the management (hub) cluster and stops there. Everything Encl
    (`operators/cincinnati-operator/tasks.yaml`) sets `ClusterVersion.spec.upstream` on managed
    clusters to the hub OpenShift Update Service graph. Its PlacementRule excludes `local-cluster`,
    so CI never checks that a managed cluster is pointed at the hub for disconnected updates.
-1. **Host discovery is not covered.** The `node-management` addon plugin
-   ([#1035](https://github.com/rh-ecosystem-edge/enclave/pull/1035)) turns `discovery_hosts` into
-   BareMetalHosts and Agents, but CI deploys it with an empty list.
+1. **Host discovery is not covered.** Enclave's discovery phase
+   (`playbooks/07-configure-discovery.yaml`) turns `discovery_hosts` into BareMetalHosts and
+   Agents, but CI runs it with an empty list.
 
 ## Goals
 
@@ -37,15 +39,15 @@ Enclave CI deploys the management (hub) cluster and stops there. Everything Encl
   - the SNO is an Available ManagedCluster and is healthy;
   - the update service policy patched the SNO's `ClusterVersion.spec.upstream` to the hub;
   - once labeled, OpenShift AI is deployed on the SNO by the openshift-ai plugin policies.
-- Keep `ci/infrastructure/vm_infra.py` generic: it creates an additional SNO VM and its network
-  plumbing, with no knowledge of managed clusters or ACM.
+- Keep `src/enclave_ci/enclave_ci/environment/vm_infra.py` generic: it creates an additional SNO
+  VM and its network plumbing, with no knowledge of managed clusters or ACM.
 - Keep the job's wall-clock time down by running independent work in parallel.
 - Actionable diagnostics on failure and no leaked resources.
 
 ## Non-objectives
 
 - **Managed cluster lifecycle in Enclave.** Enclave provides the platform (ACM, MCE/Hive,
-  assisted-service, node-management discovery) and leaves cluster lifecycle to ACM. Installing and
+  assisted-service, discovery) and leaves cluster lifecycle to ACM. Installing and
   importing the SNO is a test-harness action that lives in CI (`ci/`, `.github/`), never in
   `playbooks/`.
 - **Connected mode.** The assisted-service `AgentServiceConfig` is only configured on disconnected
@@ -62,7 +64,7 @@ Enclave CI deploys the management (hub) cluster and stops there. Everything Encl
 Everything runs on one runner host, as libvirt VMs created by `vm_infra.py`:
 
 ```
-runner host (enclave-large-odf-aws class, 256 GiB)
+runner host (dedicated enclave-large-sno-openshift-ai-aws runner)
 ├── Landing Zone VM
 ├── master-0..2         hub cluster (ACM, MCE, assisted-service, Quay mirror, OSUS)
 └── SNO VM              discovered by the hub, installed as SNO, imported into ACM
@@ -98,19 +100,19 @@ emits its facts in `cluster-env.sh`; it does not know what the VM is used for.
 
 ### Discovery of the SNO VM
 
-Discovery is done by the `node-management` addon plugin, which the e2e workflow deploys after the
-cluster install (`make -f Makefile.ci deploy-plugin PLUGIN=node-management`).
-`ci/infrastructure/generate_enclave_vars.sh` adds the VM to `nodeManagementConfig.discovery_hosts`
-in `config/plugins/node-management.yaml` when `ENCLAVE_SNO_VM_ENABLED=true`, the same way it builds
-`agent_hosts` for masters: MAC and IP of the cluster NIC, `redfish` set to the sushy endpoint,
-`bmcSystemId` set to the libvirt UUID, `rootDisk: /dev/vda`. The plugin then creates the
-BareMetalHost, boots the discovery ISO through sushy-tools and waits until the Agent registers,
-unbound, in the `infraenv` namespace. This design depends on the plugin being merged.
+Discovery is done by the phase-07 playbook (`playbooks/07-configure-discovery.yaml`), which the
+e2e workflow deploys after the cluster install ("Bootstrap - Discovery" step,
+`make -f Makefile.ci deploy-cluster-discovery`). `ci/infrastructure/generate_enclave_vars.sh`
+adds the VM to `discovery_hosts` in `config/cloud_infra.yaml` when `ENCLAVE_SNO_VM_ENABLED=true`,
+the same way it builds `agent_hosts` for masters: MAC and IP of the cluster NIC, `redfish` set to
+the sushy endpoint, `bmcSystemId` set to the libvirt UUID, `rootDisk: /dev/vda`. Phase 07 then
+creates the BareMetalHost, boots the discovery ISO through sushy-tools and waits until the Agent
+registers, unbound, in the `infraenv` namespace.
 
 ### SNO install and ACM import
 
 A CI script, `ci/deployment/deploy_sno.sh` (`make -f Makefile.ci deploy-sno`), runs on the hub
-through the Landing Zone once the node-management plugin has discovered the VM:
+through the Landing Zone once phase 07 has discovered the VM:
 
 1. Picks the mirror-backed ClusterImageSet (`openshift-v<version>-disconnected`).
 1. Creates a namespace named after the SNO cluster and copies `infraenv/pullsecret` into it.
@@ -192,15 +194,16 @@ failed-step summary names the first one:
 ### CI workflow
 
 The steps live in the reusable `.github/workflows/e2e-deployment.yml`, gated on a new
-`additional-sno-vm` input that sets `ENCLAVE_ADDITIONAL_SNO_VM=true`. The input also selects the
-256 GiB `enclave-large-odf-aws` runner, as ODF does today: the hub plus the SNO do not fit the
-default 128 GiB runner. openshift-ai is deployed only by the parallel step and is not added to
+`additional-sno-vm` input that sets `ENCLAVE_ADDITIONAL_SNO_VM=true`. The input also routes the
+job to the dedicated `enclave-large-sno-openshift-ai-aws` runner, regardless of the storage
+plugin: the hub plus the SNO do not fit the default runner, and the ODF pool is only used when
+the SNO is off. openshift-ai is deployed only by the parallel step and is not added to
 `ENABLED_PLUGINS`, which would deploy it again, sequentially, with the other post-install plugins.
 Callers that do not set the input are unchanged. After the bootstrap phases:
 
 | Step | What |
 |---|---|
-| Deploy node-management plugin | existing step; discovers the SNO VM as an unbound Agent |
+| Bootstrap - Discovery | existing step (`make deploy-cluster-discovery`); phase 07 discovers the SNO VM as an unbound Agent |
 | Deploy openshift-ai ∥ deploy SNO | `deploy-plugin PLUGIN=openshift-ai` and `deploy-sno` in parallel |
 | Verify SNO | SNO health + ManagedCluster Joined/Available |
 | Verify update service patch | policy Compliant, `ClusterVersion.spec.upstream` points to the hub |
@@ -213,9 +216,9 @@ Callers that do not set the input are unchanged. After the bootstrap phases:
   to `storage-plugin=odf` when `plugins/odf/**` changes. The same mechanism adds a filter on the
   files this job tests: the SNO CI scripts (`deploy_sno.sh`,
   `verify_sno*.sh` and the `enclave-ci verify` code they run), the VM and discovery generation
-  (`vm_infra.py`, `generate_enclave_vars.sh`), the discovery itself (`plugins/node-management/**`,
-  plus `playbooks/07-configure-discovery.yaml` while discovery still runs there) and the update
-  service policy it checks (`operators/cincinnati-operator/**`). This job is the only one that
+  (`vm_infra.py`, `generate_enclave_vars.sh`), the discovery itself
+  (`playbooks/07-configure-discovery.yaml`) and the update service policy it checks
+  (`operators/cincinnati-operator/**`). This job is the only one that
   discovers a real host or exercises the update service policy on a managed cluster, so those
   changes are tested here. When it matches, the disconnected PR run sets `additional-sno-vm=true`.
   It keeps the storage plugin the rest of the decision picked: `lvms`, or `odf` when ODF files
@@ -227,21 +230,26 @@ Callers that do not set the input are unchanged. After the bootstrap phases:
 - **Manual dispatch**, for an on-demand run.
 
 **The weekly ODF run.** `.github/workflows/e2e-odf-schedule.yml` already dispatches
-`e2e-disconnected.yml` once a week with `storage-plugin=odf`, on the 256 GiB
-`enclave-large-odf-aws` runner. The SNO needs a disconnected hub and that runner class, so the
-weekly ODF run passes `additional-sno-vm=true` instead of adding a new scheduled job:
+`e2e-disconnected.yml` once a week with `storage-plugin=odf`. The SNO needs a disconnected hub and
+a large runner, so the weekly ODF run passes `additional-sno-vm=true` instead of adding a new
+scheduled job. With the SNO enabled, the run routes to the dedicated
+`enclave-large-sno-openshift-ai-aws` runner regardless of the storage plugin:
 
-- **No new runner capacity.** A weekly run is already paid for on the runner class the SNO needs.
+- **No new runner capacity.** A weekly ODF run is already scheduled; with the input set, it covers
+  the SNO path. (It no longer lands on the ODF pool.)
 - **Memory fits.** ODF hub VMs take about 192 GiB (3 × 56 GiB masters, 24 GiB Landing Zone); the
-  SNO adds 32 GiB, for about 224 GiB of the 256 GiB backstop instance.
+  SNO adds 32 GiB, for about 224 GiB of guest RAM.
 - **Time fits.** The ODF run takes about 3 hours. The SNO adds about an hour, and the openshift-ai
   deployment in parallel with it about three more (its mirror into the hub Quay is the long pole),
-  so SNO runs get four more hours of timeout: 10 hours for a dispatched or PR disconnected run, 14
-  on a schedule. The environment reap threshold and its safety floor (15 hours) stay above that.
-- **Disk needs measuring.** The ODF Landing Zone already holds the mirror and the Ceph loopback OSD
-  files on the runner's scratch volume; the SNO disks are thin-provisioned, but the first runs must
-  confirm the headroom. If it is too tight, the SNO sizing or the scratch volume size is adjusted.
-  The first ODF + SNO run used 1.1 of 1.8 TB.
+  so SNO runs get a longer time budget: 10 hours for a dispatched or PR disconnected run, 14 hours
+  for a schedule trigger that sets the input. (The weekly ODF run is a dispatch, so it gets 10
+  hours; the daily cron does not set the input.) The environment reap threshold and its safety
+  floor (15 hours) stay above that.
+- **Disk needed measuring — it did not fit.** The ODF Landing Zone already holds the mirror and the
+  Ceph loopback OSD files on the runner's scratch volume. The first ODF + SNO runs exhausted the
+  Landing Zone and Ceph (one OSD crossed `full_ratio` and Quay froze), so `vm_infra.py` now sizes
+  the ODF+SNO Landing Zone disk at 3000 GiB and emits `ENCLAVE_CEPH_OSD_SIZE_GB` (700 GB per Ceph
+  OSD); see [ci/docs/ODF_CEPH_CI.md](../../ci/docs/ODF_CEPH_CI.md).
 - **Coupling.** An ODF failure before the SNO steps hides the SNO result for that week, and the
   other way round. The failed-step summary tells them apart, and PR-triggered runs use `lvms`
   unless ODF files changed, so most SNO changes are tested without ODF.
@@ -257,20 +265,24 @@ at both of its existing levels, under `managed_sno/` in the diagnostics bundle.
 
 - the per-task logs of the parallel step and its task durations (to track the time saved), and the
   `deploy_sno.sh` / `verify_sno*.sh` logs;
-- hub: AgentClusterInstall, ClusterDeployment, Agent, BareMetalHost, InfraEnv and ManagedCluster as
-  YAML (status included), ManagedClusterAddons, and the compliance status of every policy
-  replicated to the SNO namespace;
+- hub: AgentClusterInstall, ClusterDeployment, Agent, BareMetalHost, InfraEnv and ManagedCluster
+  as JSON (status included), ManagedClusterAddons and the KlusterletAddonConfig, and the
+  compliance status of every policy replicated to the SNO namespace;
 - SNO: ClusterVersion and cluster operators as YAML, nodes, and pod status in all namespaces.
 
 **On failure** (`full` level), additionally:
 
 - hub: the assisted-service install events and the install logs bundle (downloaded from the
   AgentClusterInstall `debugInfo` events/logs URLs), the Agent `validationsInfo`, events in
-  `infraenv` and the SNO namespace, and logs of assisted-service, the BareMetal Operator / Ironic,
-  the import controller and the policy propagator;
+  `infraenv` and the SNO namespace, and logs of assisted-service, assisted-image-service, the
+  import controller and the policy propagator;
+- on the Landing Zone: the Ironic and BareMetal Operator quadlet container (podman) logs;
+- SNO host, over SSH (works from discovery onwards, before any kubeconfig exists): kernel command
+  line, failed units, podman state, `agent.service` and the journal, with credentials scrubbed;
 - SNO: describe and logs (including `--previous`) of every pod that is not Running/Completed,
-  events, the klusterlet and add-on pod logs, the config-policy-controller logs, and for OpenShift
-  AI the DataScienceCluster, DSCInitialization, Subscriptions, InstallPlans and CSVs.
+  events, the klusterlet and add-on pod logs, the replicated configuration policies, and for
+  OpenShift AI the DataScienceCluster, DSCInitialization, Subscriptions, InstallPlans, CSVs and
+  mirror sets; plus a libvirt screenshot and domain state of the SNO VM.
 
 The in-flight resource sampler (`ci/verification/sample_resources.sh`) also records the SNO VM and,
 once installed, the SNO API latency, so transient stalls during the install are visible
@@ -281,8 +293,9 @@ only used there, and no Secret values are dumped. One SNO-related credential doe
 `managed_sno/` indirectly: the discovery ISO download URL, in the InfraEnv status, events and
 assisted-service logs, carries a token for an ISO that embeds the local mirror pull secret. That
 is accepted: those are CI-default credentials of an ephemeral registry that is not reachable
-outside the runner. The hub's artifacts are collected and redacted as today; this design does not
-change them.
+outside the runner. The hub's artifacts are collected and redacted as today. The SNO collector
+additionally redacts assisted-service signed URLs in the hub JSON dumps and scrubs tokens from the
+SNO host output before it is written.
 
 `make -f Makefile.ci clean` destroys every VM of the cluster, the SNO VM included, so cleanup stays
 unconditional and nothing new can leak.
@@ -294,7 +307,7 @@ path: the update service PlacementRule excludes `local-cluster`, and the hub is 
 target for the openshift-ai policies.
 
 **CI creates its own InfraEnv and BareMetalHost.** Simpler to control, but it skips Enclave's
-discovery path (the node-management plugin's `discovery_hosts` to BareMetalHost to Agent), which is
+discovery path (`discovery_hosts` to BareMetalHost to Agent), which is
 one of the things worth testing.
 
 **Import with an `auto-import-secret`, ClusterDeployment kept in `infraenv`.** Also works, but ACM
@@ -319,14 +332,18 @@ to an already long job.
 
 ## Milestones
 
+Both milestones are merged: OSAC-7265 via
+[#1055](https://github.com/rh-ecosystem-edge/enclave/pull/1055) and OSAC-7266 via
+[#1120](https://github.com/rh-ecosystem-edge/enclave/pull/1120).
+
 1. **SNO managed cluster CI job**
    ([OSAC-7265](https://redhat.atlassian.net/browse/OSAC-7265)). Generic additional SNO VM in
-   `vm_infra.py` (`ENCLAVE_ADDITIONAL_SNO_VM`), discovery through the node-management plugin's
-   `discovery_hosts`, SNO install and ACM import after Enclave finishes, SNO health and update
-   service checks, diagnostics. The `additional-sno-vm` input runs it on manual dispatch, in the
-   weekly ODF run, and on PRs that touch the SNO CI scripts, `vm_infra.py`,
-   `generate_enclave_vars.sh`, discovery (node-management plugin, phase 07) or the update service
-   policy (`operators/cincinnati-operator/**`).
+   `vm_infra.py` (`ENCLAVE_ADDITIONAL_SNO_VM`), discovery through phase 07's `discovery_hosts`,
+   SNO install and ACM import after Enclave finishes, SNO health and update service checks,
+   diagnostics. The `additional-sno-vm` input runs it on manual dispatch, in the weekly ODF run,
+   and on PRs that touch the SNO CI scripts, `vm_infra.py`, `generate_enclave_vars.sh`, discovery
+   (`playbooks/07-configure-discovery.yaml`) or the update service policy
+   (`operators/cincinnati-operator/**`).
 1. **OpenShift AI on the SNO**
    ([OSAC-7266](https://redhat.atlassian.net/browse/OSAC-7266)). openshift-ai plugin deployment in
    parallel with the SNO install, update service check, labeling, OpenShift AI verification,
