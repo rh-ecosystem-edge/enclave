@@ -32,39 +32,46 @@ for path in "$@"; do
     fi
 done
 
+# Names are passed NUL-delimited through temp files (Bash variables can't hold
+# NUL), so a newline in a file name can't split it into other paths.
+LIST_DIR=$(mktemp -d)
+trap 'rm -rf -- "$LIST_DIR"' EXIT
+
 # upload-artifact follows symlinks but grep -r does not, so a link could carry
 # an unscanned file into the upload. Remove the links (never their targets).
 LINKS_FAILED=false
-LINKS=$(find -H "$@" -mindepth 1 -type l) || LINKS_FAILED=true
-if [ -n "$LINKS" ]; then
-    while IFS= read -r link; do
-        if rm -f -- "$link" 2>/dev/null; then
-            warning "Removed symlink (not scanned, would bypass the check): ${link}"
-        else
-            error "Could not remove symlink: ${link}"
-            LINKS_FAILED=true
-        fi
-    done <<< "$LINKS"
-fi
+find -H "$@" -mindepth 1 -type l -print0 > "${LIST_DIR}/links" || LINKS_FAILED=true
+while IFS= read -r -d '' link; do
+    if rm -f -- "$link" 2>/dev/null && [ ! -L "$link" ]; then
+        warning "Removed symlink (not scanned, would bypass the check): ${link}"
+    else
+        error "Could not remove symlink: ${link}"
+        LINKS_FAILED=true
+    fi
+done < "${LIST_DIR}/links"
 
 # -a scans binary files too (a NUL byte must not hide a key); -l prints only
 # file names, never key material. Status 0 = match, 1 = none, >1 = scan error.
 SCAN_STATUS=0
-MATCHES=$(LC_ALL=C grep -rlaE -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "$@") \
-    || SCAN_STATUS=$?
+LC_ALL=C grep -rlaE --null -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "$@" \
+    > "${LIST_DIR}/matches" || SCAN_STATUS=$?
 
 # Empty each matching file; a file that cannot be emptied keeps its key.
+MATCHES=false
 SANITIZE_FAILED=false
-if [ -n "$MATCHES" ]; then
-    error "PEM private key material found in:"
-    while IFS= read -r file; do
-        if : 2>/dev/null > "$file"; then
-            error "  ${file} (emptied)"
-        else
-            error "  ${file} (could NOT be emptied)"
-            SANITIZE_FAILED=true
-        fi
-    done <<< "$MATCHES"
+while IFS= read -r -d '' file; do
+    if [ "$MATCHES" = false ]; then
+        error "PEM private key material found in:"
+        MATCHES=true
+    fi
+    if [ -f "$file" ] && : 2>/dev/null > "$file"; then
+        error "  ${file} (emptied)"
+    else
+        error "  ${file} (could NOT be emptied)"
+        SANITIZE_FAILED=true
+    fi
+done < "${LIST_DIR}/matches"
+if [ "$MATCHES" = true ]; then
     error "Refusing to continue: private keys must never reach CI logs or artifacts."
 fi
 
@@ -85,7 +92,7 @@ if [ "$UPLOAD_SAFE" = false ]; then
     exit 2
 fi
 
-if [ -n "$MATCHES" ]; then
+if [ "$MATCHES" = true ]; then
     exit 1
 fi
 
