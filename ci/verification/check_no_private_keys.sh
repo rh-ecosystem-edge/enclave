@@ -3,11 +3,12 @@
 #
 # Scans the given files/directories (default: artifacts/) for PEM private key
 # blocks ("-----BEGIN ... PRIVATE KEY-----"). Offending files are truncated
-# (so the key is never published, even if a later step uploads anyway) and the
-# script exits non-zero, listing them. Used on artifacts/ before upload and on
-# $GITHUB_ENV after generate_ironic_cert.sh, so key material never reaches the
-# env block GitHub prints in every later step's log. Compressed archives are
-# not inspected.
+# and the script exits non-zero, listing them: 1 = keys found and removed,
+# 2 = scan incomplete. When GITHUB_OUTPUT is set it records scan_complete so
+# the workflow uploads only fully scanned artifacts. Used on artifacts/ before
+# upload and on $GITHUB_ENV after generate_ironic_cert.sh, so key material
+# never reaches the env block GitHub prints in every later step's log.
+# Compressed archives are not inspected.
 #
 # Usage: ./check_no_private_keys.sh [path ...]
 
@@ -35,6 +36,15 @@ SCAN_STATUS=0
 MATCHES=$(LC_ALL=C grep -rlaE -- '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' "$@") \
     || SCAN_STATUS=$?
 
+SCAN_COMPLETE=true
+if [ "$SCAN_STATUS" -gt 1 ]; then
+    SCAN_COMPLETE=false
+fi
+# Lets the workflow skip uploading artifacts that were not fully scanned.
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "scan_complete=${SCAN_COMPLETE}" >> "$GITHUB_OUTPUT"
+fi
+
 if [ -n "$MATCHES" ]; then
     error "PEM private key material found in (truncated):"
     while IFS= read -r file; do
@@ -42,12 +52,15 @@ if [ -n "$MATCHES" ]; then
         error "  ${file}"
     done <<< "$MATCHES"
     error "Refusing to continue: private keys must never reach CI logs or artifacts."
-    exit 1
 fi
 
-if [ "$SCAN_STATUS" -gt 1 ]; then
+if [ "$SCAN_COMPLETE" = false ]; then
     error "Private key scan incomplete (grep exit ${SCAN_STATUS}); treating as unsafe."
     exit 2
+fi
+
+if [ -n "$MATCHES" ]; then
+    exit 1
 fi
 
 success "No PEM private key material found in: $*"
