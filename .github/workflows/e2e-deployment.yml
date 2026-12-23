@@ -511,6 +511,12 @@ jobs:
             fi
           fi
 
+      # Empties any artifact file holding a PEM private key and fails the job;
+      # the upload below still runs, without the offending files.
+      - name: Verify no private keys in collected artifacts
+        if: always()
+        run: mkdir -p artifacts && make -f Makefile.ci check-no-private-keys
+
       - name: Upload artifacts
         if: always()
         id: upload_artifacts

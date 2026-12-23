@@ -131,29 +131,28 @@ else
     info "Ironic ISO server: HTTP only (HTTPS not configured)"
 fi
 
-# Inject Ironic ISO server TLS certificate if provided
-if [ -n "${ENCLAVE_IRONIC_CERT:-}" ]; then
-    EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}ironicHTTPSCertificate: |
+# Inject Ironic ISO server TLS certificate/key from the files written by
+# generate_ironic_cert.sh. PEM material is never passed through the environment.
+inject_pem_file() {
+    local key="$1" file="$2"
+    [ -n "$file" ] || return 0
+    if [ ! -r "$file" ]; then
+        error "Ironic TLS file not readable: $file"
+        exit 1
+    fi
+    EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}${key}: |
 "
     while IFS= read -r line; do
         EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}  ${line}
 "
-    done < <(printf '%s\n' "${ENCLAVE_IRONIC_CERT}")
-fi
-
-# Inject Ironic ISO server TLS key if provided
-if [ -n "${ENCLAVE_IRONIC_KEY:-}" ]; then
-    EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}ironicHTTPSKey: |
-"
-    while IFS= read -r line; do
-        EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}  ${line}
-"
-    done < <(printf '%s\n' "${ENCLAVE_IRONIC_KEY}")
-fi
+    done < "$file"
+}
+inject_pem_file ironicHTTPSCertificate "${ENCLAVE_IRONIC_CERT_FILE:-}"
+inject_pem_file ironicHTTPSKey "${ENCLAVE_IRONIC_KEY_FILE:-}"
 
 # Create the extra vars file on Landing Zone
 # shellcheck disable=SC2087,SC2086  # We want client-side expansion of $EXTRA_VARS_CONTENT
-ssh $SSH_OPTS "$LZ_SSH" "cat > $LZ_ENCLAVE_DIR/phase_vars.yaml" <<EOF
+ssh $SSH_OPTS "$LZ_SSH" "umask 077; cat > $LZ_ENCLAVE_DIR/phase_vars.yaml" <<EOF
 $EXTRA_VARS_CONTENT
 EOF
 
@@ -164,6 +163,11 @@ info "Running playbook (logging to $LOG_FILE)..."
 ssh -t $SSH_OPTS "$LZ_SSH" "cd $LZ_ENCLAVE_DIR && bash -c 'export PATH=/home/${LZ_USER}/sessions/1/bin:\$PATH KUBECONFIG=/home/${LZ_USER}/sessions/1/ocp-cluster/auth/kubeconfig; set -o pipefail; ansible-playbook playbooks/$PLAYBOOK_FILE -e @phase_vars.yaml $ANSIBLE_EXTRA_ARGS 2>&1 | tee $LOG_FILE'"
 
 PHASE_EXIT_CODE=$?
+
+# Remove the extra-vars file from the Landing Zone: it carries the Ironic TLS
+# private key and must not linger on disk after the playbook run.
+# shellcheck disable=SC2086  # SSH_OPTS needs word splitting
+ssh $SSH_OPTS "$LZ_SSH" "rm -f $LZ_ENCLAVE_DIR/phase_vars.yaml" || warning "Failed to remove $LZ_ENCLAVE_DIR/phase_vars.yaml on Landing Zone"
 
 echo ""
 if [ $PHASE_EXIT_CODE -eq 0 ]; then
