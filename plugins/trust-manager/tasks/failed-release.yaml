@@ -26,13 +26,42 @@
 
 # Helm finds deployed revisions by Secret labels. History decodes release
 # payloads, so compare both views before relying on the failed revision.
-- name: Read the storage records for the Trust Manager release
-  ansible.builtin.command:
-    argv:
-      - "{{ workingDir }}/bin/oc"
-      - get
-      - --raw
-      - "/api/v1/namespaces/{{ __trust_manager_chart.namespace }}/secrets?labelSelector=name%3D{{ __trust_manager_chart.release }}%2Cowner%3Dhelm"
+# oc's output projections can flatten an unexpected object into a valid-looking
+# row. Validate the original list, and return only the metadata needed below.
+- name: Read the storage record metadata for the Trust Manager release
+  vars:
+    __trust_manager_storage_endpoint: >-
+      {{ '/api/v1/namespaces/' ~ __trust_manager_chart.namespace
+         ~ '/secrets?labelSelector=name%3D' ~ __trust_manager_chart.release ~ '%2Cowner%3Dhelm' }}
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      {{ (workingDir ~ '/bin/oc') | quote }} get --raw {{ __trust_manager_storage_endpoint | quote }} |
+        {{ ansible_playbook_python | quote }} -c '
+      import json
+      import sys
+
+      namespace, release = sys.argv[1:]
+      try:
+          result = json.load(sys.stdin)
+          if (result["apiVersion"] != "v1" or result["kind"] != "SecretList"
+                  or result["metadata"].get("continue") or result["metadata"].get("remainingItemCount")
+                  or not isinstance(result["items"], list)):
+              raise ValueError
+          records = []
+          for item in result["items"]:
+              metadata = item["metadata"]
+              labels = metadata["labels"]
+              version = labels["version"]
+              if (metadata["namespace"] != namespace or labels["name"] != release or labels["owner"] != "helm"
+                      or metadata["name"] != f"sh.helm.release.v1.{release}.v{version}"):
+                  raise ValueError
+              records.append({"name": metadata["name"], "status": labels["status"]})
+      except (AttributeError, KeyError, TypeError, ValueError):
+          sys.exit("Invalid or incomplete Trust Manager release storage response")
+      json.dump(records, sys.stdout)
+      ' {{ __trust_manager_chart.namespace | quote }} {{ __trust_manager_chart.release | quote }}
+    executable: /bin/bash
   register: __r_trust_manager_release_storage
   changed_when: false
   check_mode: false
@@ -51,10 +80,9 @@
          and (__trust_manager_history | map(attribute='revision') | list) == __trust_manager_revisions
          and (__trust_manager_history | rejectattr('status', 'equalto', 'failed') | list | length == 0)
          and (__trust_manager_history | rejectattr('chart', 'equalto', __trust_manager_expected_chart) | list | length == 0)
-         and __trust_manager_storage.kind == 'SecretList'
-         and (__trust_manager_storage['items'] | map(attribute='metadata.name') | sort | list)
+         and (__trust_manager_storage | map(attribute='name') | sort | list)
              == (__trust_manager_revisions | map('regex_replace', '^', __trust_manager_secret_prefix) | sort | list)
-         and (__trust_manager_storage['items'] | rejectattr('metadata.labels.status', 'equalto', 'failed') | list | length == 0) }}
+         and (__trust_manager_storage | rejectattr('status', 'equalto', 'failed') | list | length == 0) }}
   no_log: true
 
 - name: Allow retry only for an uninterrupted history of failed install attempts
