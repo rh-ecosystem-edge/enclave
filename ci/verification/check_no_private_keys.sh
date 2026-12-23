@@ -2,9 +2,10 @@
 # Guard against leaking PEM private key material into CI logs/artifacts.
 #
 # Scans the given files/directories (default: artifacts/) for PEM private key
-# blocks ("-----BEGIN ... PRIVATE KEY-----"). Offending files are truncated
+# blocks ("-----BEGIN ... PRIVATE KEY-----"). Symlinks under the paths are
+# removed first (their targets are left alone). Offending files are truncated
 # and the script exits non-zero, listing them: 1 = keys found and removed,
-# 2 = unsafe (scan incomplete or a file could not be emptied). When
+# 2 = unsafe (scan incomplete, or a file or symlink could not be removed). When
 # GITHUB_OUTPUT is set it records upload_safe, written once at the end, so the
 # workflow uploads only fully scanned and sanitized artifacts. Used on
 # artifacts/ before upload and on $GITHUB_ENV after generate_ironic_cert.sh,
@@ -31,6 +32,21 @@ for path in "$@"; do
     fi
 done
 
+# upload-artifact follows symlinks but grep -r does not, so a link could carry
+# an unscanned file into the upload. Remove the links (never their targets).
+LINKS_FAILED=false
+LINKS=$(find -H "$@" -mindepth 1 -type l) || LINKS_FAILED=true
+if [ -n "$LINKS" ]; then
+    while IFS= read -r link; do
+        if rm -f -- "$link" 2>/dev/null; then
+            warning "Removed symlink (not scanned, would bypass the check): ${link}"
+        else
+            error "Could not remove symlink: ${link}"
+            LINKS_FAILED=true
+        fi
+    done <<< "$LINKS"
+fi
+
 # -a scans binary files too (a NUL byte must not hide a key); -l prints only
 # file names, never key material. Status 0 = match, 1 = none, >1 = scan error.
 SCAN_STATUS=0
@@ -53,7 +69,8 @@ if [ -n "$MATCHES" ]; then
 fi
 
 UPLOAD_SAFE=true
-if [ "$SCAN_STATUS" -gt 1 ] || [ "$SANITIZE_FAILED" = true ]; then
+if [ "$SCAN_STATUS" -gt 1 ] || [ "$SANITIZE_FAILED" = true ] \
+    || [ "$LINKS_FAILED" = true ]; then
     UPLOAD_SAFE=false
 fi
 # Written only after sanitization so the workflow never sees a premature true.
