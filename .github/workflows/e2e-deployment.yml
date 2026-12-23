@@ -511,8 +511,16 @@ jobs:
             fi
           fi
 
-      - name: Upload artifacts
+      # Empties any artifact file holding a PEM private key and fails the job.
+      # The upload below runs only if every file was scanned and every key
+      # removed, so unverified files are never published.
+      - name: Verify no private keys in collected artifacts
         if: always()
+        id: private_key_scan
+        run: mkdir -p artifacts && make -f Makefile.ci check-no-private-keys
+
+      - name: Upload artifacts
+        if: always() && steps.private_key_scan.outputs.upload_safe == 'true'
         id: upload_artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

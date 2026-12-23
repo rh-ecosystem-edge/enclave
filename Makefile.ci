@@ -29,7 +29,7 @@ include Makefile
         verify clean verify-cluster verify-sno verify-sno-update-service \
         verify-sno-openshift-ai osac-smoke \
         preflight-checks collect-artifacts-basic collect-artifacts-deployment \
-        collect-artifacts-full ci-flow-connected ci-flow-disconnected \
+        collect-artifacts-full check-no-private-keys ci-flow-connected ci-flow-disconnected \
 	generate-ironic-cert clean-infra reap-stale-vms start-stopped-runners \
 
 # Override default help to show both LZ and CI targets
@@ -91,6 +91,7 @@ help:
 	@echo "  make -f Makefile.ci collect-artifacts-basic          - Collect basic artifacts"
 	@echo "  make -f Makefile.ci collect-artifacts-deployment     - Collect deployment artifacts"
 	@echo "  make -f Makefile.ci collect-artifacts-full           - Collect all artifacts"
+	@echo "  make -f Makefile.ci check-no-private-keys            - Empty artifact files holding PEM private keys and fail"
 	@echo ""
 	@echo "Local CI Testing targets:"
 	@echo "  make -f Makefile.ci ci-flow-connected                - Run full CI flow locally (connected mode)"
@@ -490,6 +491,9 @@ collect-artifacts-deployment:
 collect-artifacts-full:
 	@./ci/verification/collect_ci_artifacts.sh full artifacts
 
+check-no-private-keys:
+	@./ci/verification/check_no_private_keys.sh artifacts
+
 # Full CI flow for local testing
 # Full flow for local runs. `environment` runs vm_infra.py, which generates the cluster
 # name (when ENCLAVE_CLUSTER_NAME is unset) and derives WORKING_DIR. We point GITHUB_ENV
@@ -525,3 +529,4 @@ ci-flow-disconnected:
 
 generate-ironic-cert:
 	@./ci/deployment/generate_ironic_cert.sh
+	@./ci/verification/check_no_private_keys.sh "$$GITHUB_ENV"
