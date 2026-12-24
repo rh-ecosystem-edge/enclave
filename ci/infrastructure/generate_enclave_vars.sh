@@ -270,8 +270,7 @@ EOF
 fi
 
 # Add the additional SNO VM to discovery_hosts so discovery registers it as an
-# unbound Agent. Written to config/cloud_infra.yaml, which phase 07 reads and the
-# node-management plugin keeps reading as a fallback. Empty otherwise.
+# unbound Agent. Written to config/cloud_infra.yaml, which phase 07 reads. Empty otherwise.
 case "${ENCLAVE_SNO_VM_ENABLED:-false}" in
     true | false) ;;
     *) error "ENCLAVE_SNO_VM_ENABLED must be true or false, got: '${ENCLAVE_SNO_VM_ENABLED}'"; exit 1 ;;
