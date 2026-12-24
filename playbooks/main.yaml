@@ -53,3 +53,8 @@
 
 - name: Phase 7 - Configure hardware discovery
   ansible.builtin.import_playbook: 07-configure-discovery.yaml
+
+- name: Record deploy-cluster operation
+  ansible.builtin.import_playbook: record-operation.yaml
+  vars:
+    enclave_operation: deploy-cluster

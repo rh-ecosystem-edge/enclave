@@ -1,0 +1,41 @@
+---
+# Record a completed Enclave operation in the installation history.
+#
+# Operations made of several playbook runs (bootstrap, sync) run or import this
+# playbook once all their steps have succeeded.
+#
+# Plugin versions: every enabled plugin is recorded as mirrored (disconnected
+# runs only), and as declared for bootstrap and deploy-cluster. Fresh runs
+# mirror only each operator's version.
+#
+# Usage:
+#   ansible-playbook playbooks/record-operation.yaml -e enclave_operation=sync
+#
+# Required variables:
+#   enclave_operation: Operation name accepted by `enclave history record --op`
+
+- name: Record Enclave operation - {{ enclave_operation | default('UNSET') }}
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Validate enclave_operation is provided
+      ansible.builtin.assert:
+        that:
+          - enclave_operation is defined
+          - enclave_operation | length > 0
+        fail_msg: "enclave_operation must be provided (e.g., -e enclave_operation=sync)"
+
+    - name: Load common variables
+      ansible.builtin.include_tasks:
+        file: common/load-vars.yaml
+
+    - name: Record operation
+      ansible.builtin.include_tasks:
+        file: tasks/enclave_operation/record.yaml
+      vars:
+        enclave_operation_mirrored_plugins: >-
+          {{ enabled_plugins | default([]) if (disconnected | default(true) | bool) else [] }}
+        enclave_operation_declared_plugins: >-
+          {{ enabled_plugins | default([])
+             if enclave_operation in ['bootstrap', 'deploy-cluster'] else [] }}
+        enclave_operation_fresh_mirror: "{{ fresh | default(true) | bool }}"

@@ -377,12 +377,12 @@ jobs:
           make -f Makefile.ci deploy-cluster-discovery
           echo "Discovery complete" >> $GITHUB_STEP_SUMMARY
 
-      - name: Bootstrap - Write migration tasks
-        id: bootstrap_write_migration_tasks
+      - name: Bootstrap - Finalize
+        id: bootstrap_finalize
         run: |
-          echo "## Bootstrap: Write Migration Tasks" >> $GITHUB_STEP_SUMMARY
-          make -f Makefile.ci deploy-cluster-write-migration-tasks
-          echo "Migration tasks file written" >> $GITHUB_STEP_SUMMARY
+          echo "## Bootstrap: Finalize" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-finalize
+          echo "Migration tasks file written and bootstrap recorded" >> $GITHUB_STEP_SUMMARY
 
       - name: Verify cluster deployment
         if: success()
@@ -461,6 +461,12 @@ jobs:
         if: success() && inputs.mode == 'connected' && contains(format(',{0},', env.ENABLED_PLUGINS), ',osac,')
         id: osac_smoke
         run: make -f Makefile.ci osac-smoke
+
+      # Runs last: the history must hold exactly the operations this run performed.
+      - name: Verify installation history
+        if: success()
+        id: verify_history
+        run: make -f Makefile.ci verify-history
 
       # Stop the in-flight sampler before post-mortem collection so its logs
       # under artifacts/inflight are flushed and shipped by Upload artifacts.
@@ -682,7 +688,7 @@ jobs:
             ["bootstrap_operators"]="Bootstrap: Operators"
             ["bootstrap_day2"]="Bootstrap: Day-2"
             ["bootstrap_discovery"]="Bootstrap: Discovery"
-            ["bootstrap_write_migration_tasks"]="Bootstrap: Write migration tasks"
+            ["bootstrap_finalize"]="Bootstrap: Finalize"
             ["verify_cluster"]="Verify cluster deployment"
             ["deploy_sno"]="Deploy SNO managed cluster and openshift-ai"
             ["verify_sno"]="Verify SNO managed cluster"
@@ -696,6 +702,7 @@ jobs:
             ["deploy_amq_streams"]="Deploy amq-streams plugin"
             ["deploy_osac"]="Deploy osac plugin"
             ["osac_smoke"]="Run OSAC CLI smoke test"
+            ["verify_history"]="Verify installation history"
           )
 
           step_order=(
@@ -712,7 +719,7 @@ jobs:
             bootstrap_operators
             bootstrap_day2
             bootstrap_discovery
-            bootstrap_write_migration_tasks
+            bootstrap_finalize
             verify_cluster
             deploy_sno
             verify_sno
@@ -726,6 +733,7 @@ jobs:
             deploy_amq_streams
             deploy_osac
             osac_smoke
+            verify_history
           )
 
           FAILED_STEP=""

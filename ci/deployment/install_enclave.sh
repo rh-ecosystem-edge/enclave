@@ -21,6 +21,7 @@ source "${ENCLAVE_DIR}/ci/lib/config.sh"
 source "${ENCLAVE_DIR}/ci/lib/network.sh"
 source "${ENCLAVE_DIR}/ci/lib/ssh.sh"
 source "${ENCLAVE_DIR}/ci/lib/common.sh"
+source "${ENCLAVE_DIR}/ci/lib/identity.sh"
 
 # Determine cluster name for dynamic config file
 ENCLAVE_CLUSTER_NAME="${ENCLAVE_CLUSTER_NAME:-enclave-test}"
@@ -71,9 +72,18 @@ info "Step 3: Copying Enclave Lab repository to Landing Zone..."
 # Create directory on Landing Zone
 ssh_exec "mkdir -p $LZ_ENCLAVE_DIR" &>/dev/null
 
+# Release tarballs carry a .version file naming their code. The copy excludes
+# .git, so a checkout without a usable .version (missing, empty or unreadable)
+# leaves it out of the copy, and its identity is written instead.
+VERSION_EXCLUDE=()
+if [ -z "$(tr -d '[:space:]' 2>/dev/null < "$ENCLAVE_DIR/.version")" ]; then
+    VERSION_EXCLUDE=(--exclude='/.version')
+fi
+
 # Use rsync to copy Enclave Lab (excluding .git and other unnecessary files)
 info "  Syncing files (this may take a minute)..."
 rsync -az --delete \
+    "${VERSION_EXCLUDE[@]}" \
     --exclude='.git' \
     --exclude='*.pyc' \
     --exclude='__pycache__' \
@@ -84,6 +94,18 @@ rsync -az --delete \
     -e "ssh $SSH_OPTS" \
     "$ENCLAVE_DIR/" \
     "${LZ_SSH}:${LZ_ENCLAVE_DIR}/"
+
+# An excluded .version is kept by --delete, so remove any earlier copy first.
+if [ ${#VERSION_EXCLUDE[@]} -gt 0 ]; then
+    ssh_exec "rm -f $LZ_ENCLAVE_DIR/.version"
+    ENCLAVE_COMMIT=$(checkout_identity "$ENCLAVE_DIR")
+    if [ "$ENCLAVE_COMMIT" != "unknown" ]; then
+        ssh_exec "printf '%s' '$ENCLAVE_COMMIT' > $LZ_ENCLAVE_DIR/.version"
+        info "  Wrote .version: $ENCLAVE_COMMIT"
+    else
+        warning "  Cannot resolve the checkout identity; the copy has no usable .version"
+    fi
+fi
 
 success "Enclave Lab copied to Landing Zone"
 

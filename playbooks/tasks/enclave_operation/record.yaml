@@ -1,0 +1,37 @@
+---
+# Record a completed Enclave operation in the installation history
+# (<workingDir>/history/enclave.jsonl) with `enclave history record`.
+#
+# Include this as the last step of an operation, so that only operations that
+# completed successfully are recorded. The log file defaults to
+# ANSIBLE_LOG_PATH, inherited from the environment.
+#
+# Required variables:
+#   workingDir: Working directory on the Landing Zone
+#   enclave_operation: Operation name accepted by `enclave history record --op`
+#
+# Optional variables:
+#   enclave_operation_details: Mapping of operation details stored with the entry
+#   enclave_operation_mirrored_plugins: Plugins whose operator content was mirrored
+#   enclave_operation_declared_plugins: Plugins whose operator versions the
+#     operation set
+#   enclave_operation_fresh_mirror: The mirror covered only each operator's
+#     version, not its init_version (default: false)
+
+- name: "History | Record {{ enclave_operation }} operation"
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['enclave', 'history', 'record',
+         '--working-dir', workingDir,
+         '--op', enclave_operation,
+         '--details', enclave_operation_details | default({}) | to_json,
+         '--mirrored-plugins', enclave_operation_mirrored_plugins | default([]) | join(','),
+         '--declared-plugins', enclave_operation_declared_plugins | default([]) | join(',')]
+        + (['--fresh-mirror'] if (enclave_operation_fresh_mirror | default(false) | bool) else [])
+      }}
+    chdir: "{{ (playbook_dir + '/..') | realpath }}"
+  environment:
+    PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+    KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+  changed_when: true

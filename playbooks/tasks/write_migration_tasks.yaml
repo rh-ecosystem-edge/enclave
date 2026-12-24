@@ -1,6 +1,6 @@
 ---
 # Seed the migration control file with all migration filenames present at
-# install time. Called from playbooks/write-migration-tasks.yaml during
+# install time. Called from playbooks/finalize-bootstrap.yaml during
 # bootstrap.
 #
 # On a fresh install this prevents upgrade.sh from re-applying migrations
