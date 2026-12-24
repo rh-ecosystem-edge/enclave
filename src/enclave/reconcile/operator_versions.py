@@ -4,6 +4,8 @@ import json
 import logging
 import re
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from subprocess import CompletedProcess
 from typing import Any, Literal
 
@@ -15,6 +17,8 @@ from enclave.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+RESTORE_APPROVAL_ANNOTATION = "enclave.redhat.com/restore-install-plan-approval"
 
 
 class OperatorVersionsError(RuntimeError):
@@ -471,6 +475,138 @@ def _present_csvs(namespace: str) -> set[str]:
         ) from exc
 
 
+def _get_install_plan_approval(
+    namespace: str, subscription_name: str
+) -> tuple[str | None, str | None]:
+    """Return a Subscription's installPlanApproval and restore annotation."""
+    result = _run_oc([
+        "oc",
+        "get",
+        "subscription.operators.coreos.com",
+        subscription_name,
+        "-n",
+        namespace,
+        "-o",
+        "json",
+    ])
+    if result.returncode != 0:
+        log_subprocess_output(
+            f"oc get subscription/{subscription_name} failed "
+            f"(exit {result.returncode})",
+            result.stderr or "",
+        )
+        raise OperatorCommandError(
+            f"oc get subscription/{subscription_name} in {namespace} failed "
+            f"(exit {result.returncode})"
+        )
+    try:
+        subscription = json.loads(result.stdout)
+        approval = (subscription.get("spec") or {}).get("installPlanApproval")
+        annotations = (subscription.get("metadata") or {}).get("annotations") or {}
+        restore_to = annotations.get(RESTORE_APPROVAL_ANNOTATION)
+    except (json.JSONDecodeError, AttributeError) as exc:
+        raise OperatorOutputError(
+            f"oc get subscription/{subscription_name} in {namespace} "
+            "returned unexpected output"
+        ) from exc
+    return approval, restore_to
+
+
+def _set_install_plan_approval(
+    namespace: str, subscription_name: str, approval: str, restore_to: str | None
+) -> None:
+    """Set a Subscription's installPlanApproval and its restore annotation.
+
+    A restore_to of None removes the annotation.
+    """
+    patch = {
+        "metadata": {"annotations": {RESTORE_APPROVAL_ANNOTATION: restore_to}},
+        "spec": {"installPlanApproval": approval},
+    }
+    result = _run_oc([
+        "oc",
+        "patch",
+        "subscription.operators.coreos.com",
+        subscription_name,
+        "-n",
+        namespace,
+        "--type",
+        "merge",
+        "-p",
+        json.dumps(patch),
+    ])
+    if result.returncode != 0:
+        log_subprocess_output(
+            f"oc patch subscription/{subscription_name} failed "
+            f"(exit {result.returncode})",
+            result.stderr or "",
+        )
+        raise OperatorCommandError(
+            f"oc patch subscription/{subscription_name} in {namespace} failed "
+            f"(exit {result.returncode})"
+        )
+    logger.info(
+        "[UPDATE] %s/%s installPlanApproval=%s", namespace, subscription_name, approval
+    )
+
+
+@contextmanager
+def _automatic_approval_window(
+    namespace: str, subscription_name: str, *, open_window: bool
+) -> Generator[None]:
+    """Use Automatic InstallPlan approval for a Manual Subscription, then restore it.
+
+    With open_window, a Manual Subscription is switched to Automatic and
+    annotated with the approval to restore. On exit, a Subscription carrying
+    the annotation, set here or left by an interrupted run, is set back to
+    Manual and the annotation is removed. The restore also runs when the
+    switch to Automatic fails, since the API may have applied that patch.
+    When the body or the switch raises, a failed restore is logged and the
+    original exception propagates; otherwise a failed restore raises.
+    """
+    approval, restore_to = _get_install_plan_approval(namespace, subscription_name)
+    open_automatic = open_window and approval == "Manual"
+    restore = open_automatic or restore_to == "Manual"
+
+    def restore_manual() -> None:
+        """Set the Subscription back to Manual and remove the annotation."""
+        logger.info(
+            "Restoring Manual InstallPlan approval on Subscription %s in namespace %s.",
+            subscription_name,
+            namespace,
+        )
+        _set_install_plan_approval(namespace, subscription_name, "Manual", None)
+
+    try:
+        if open_automatic:
+            logger.info(
+                "Switching Subscription %s in namespace %s to Automatic "
+                "InstallPlan approval until the upgrade completes.",
+                subscription_name,
+                namespace,
+            )
+            _set_install_plan_approval(
+                namespace, subscription_name, "Automatic", "Manual"
+            )
+        yield
+    except BaseException:
+        if restore:
+            try:
+                restore_manual()
+            except OperatorVersionsError:
+                logger.warning(
+                    "Manual InstallPlan approval was not restored on Subscription "
+                    "%s in namespace %s; the next reconcile retries it.",
+                    subscription_name,
+                    namespace,
+                    exc_info=True,
+                )
+        raise
+    else:
+        if restore:
+            restore_manual()
+
+
 def reconcile(
     version: str,
     namespace: str,
@@ -478,6 +614,7 @@ def reconcile(
     dry_run: bool,
     channel: str | None = None,
     subscription_name: str | None = None,
+    csv_mirror: bool = False,
 ) -> None:
     """Reconcile an operator Subscription and wait for each CSV to reach Succeeded.
 
@@ -492,9 +629,16 @@ def reconcile(
     pending after the primary CSV is installed. For each CSV, waits up to 30
     minutes (polling every 10 s) for its phase to become Succeeded. The writes
     and CSV wait are skipped in dry-run mode.
+
+    For a csvMirror operator with a channel, the Subscription uses Automatic
+    InstallPlan approval while an upgrade is approved and installed, and is set
+    back to Manual afterwards. The operator approves the InstallPlans of the
+    packages it manages as soon as OLM creates them, and that write can keep
+    OLM from ever processing a Manual plan.
     """
     op_version_map = csv_version_map(version, csv_names)
     upgrade_path_targets: set[str] | None = None
+    name = ""
     if channel is not None:
         name = subscription_name or (csv_names[0] if csv_names else "")
         if not name:
@@ -507,6 +651,22 @@ def reconcile(
             missing_csvs = target_csvs - _present_csvs(namespace)
             if missing_csvs:
                 upgrade_path_targets = missing_csvs
+    if csv_mirror and name and not dry_run:
+        with _automatic_approval_window(
+            namespace, name, open_window=upgrade_path_targets is not None
+        ):
+            _approve_and_wait(dry_run, namespace, op_version_map, upgrade_path_targets)
+    else:
+        _approve_and_wait(dry_run, namespace, op_version_map, upgrade_path_targets)
+
+
+def _approve_and_wait(
+    dry_run: bool,
+    namespace: str,
+    op_version_map: dict[str, str],
+    upgrade_path_targets: set[str] | None,
+) -> None:
+    """Approve InstallPlans, then wait for each target CSV to reach Succeeded."""
     if upgrade_path_targets is None:
         approve_install_plans(dry_run, namespace, op_version_map)
     else:

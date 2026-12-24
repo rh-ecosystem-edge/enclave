@@ -196,6 +196,7 @@ def test_use_defaults_calls_reconcile_per_operator(mocker: MockerFixture) -> Non
         dry_run,
         channel=quay_op["channel"],
         subscription_name=quay_op["name"],
+        csv_mirror=False,
     )
 
 
@@ -650,7 +651,25 @@ def test_plugin_operator_versions_passes_channel_and_subscription(
         dry_run,
         channel="stable-1.2",
         subscription_name="op-a",
+        csv_mirror=False,
     )
+
+
+def test_plugin_operator_versions_passes_csv_mirror(
+    mocker: MockerFixture, plugins_root: Path
+) -> None:
+    """Pass the descriptor's csvMirror flag to reconcile."""
+    mock_reconcile = mocker.patch("enclave.reconcile.cli.operator_versions_reconcile")
+    _write_plugin(
+        plugins_root,
+        "plug",
+        {"name": "plug", "operators": [{**_PLUGIN_OPERATOR, "csvMirror": True}]},
+    )
+    result = CliRunner().invoke(
+        cli, ["plugin-operator-versions", "--plugin", "plug", "--dry-run"], env=_KC
+    )
+    assert result.exit_code == 0, result.output
+    assert mock_reconcile.call_args.kwargs["csv_mirror"] is True
 
 
 def test_plugin_operator_versions_csv_names_default_to_name(
@@ -756,6 +775,10 @@ def test_plugin_operator_versions_unknown_plugin() -> None:
         (
             {"name": "plug", "operators": [{**_PLUGIN_OPERATOR, "csvNames": "csv"}]},
             "invalid 'csvNames'",
+        ),
+        (
+            {"name": "plug", "operators": [{**_PLUGIN_OPERATOR, "csvMirror": "yes"}]},
+            "invalid 'csvMirror'",
         ),
     ],
 )
