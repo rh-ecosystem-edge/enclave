@@ -12,10 +12,14 @@ from enclave.reconcile.operator_versions import (
     RESTORE_APPROVAL_ANNOTATION,
     OperatorCommandError,
     OperatorInputError,
+    OperatorNotUpgradeableError,
     OperatorOutputError,
     OperatorTimeoutError,
     _approve_upgrade_path,
+    _check_upgradeable,
+    _get_csvs,
     _update_subscription_channel,
+    _wait_for_csvs,
     approve_install_plans,
     csv_version_map,
     reconcile,
@@ -257,6 +261,15 @@ _GITOPS_MAP = {"openshift-gitops-operator": "1.22.3"}
 _GITOPS_TARGET = {"openshift-gitops-operator.v1.22.3"}
 
 
+@pytest.fixture
+def no_held_csvs(mocker: MockerFixture) -> MagicMock:
+    """Report no CSVs in the namespace, so none is held as not upgradeable."""
+    return mocker.patch(
+        "enclave.reconcile.operator_versions._get_csvs", return_value=[]
+    )
+
+
+@pytest.mark.usefixtures("no_held_csvs")
 def test_upgrade_path_retries_retrieval_failures_and_timeouts(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
@@ -289,6 +302,7 @@ def test_upgrade_path_retries_retrieval_failures_and_timeouts(
     assert mock_sleep.call_count == 3
 
 
+@pytest.mark.usefixtures("no_held_csvs")
 def test_upgrade_path_approves_intermediate_hop_then_target(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
@@ -326,6 +340,7 @@ def test_upgrade_path_approves_intermediate_hop_then_target(
     assert patched == ["ip-hop", "ip-target"]
 
 
+@pytest.mark.usefixtures("no_held_csvs")
 @pytest.mark.parametrize("operator_approves", [True, False])
 def test_upgrade_path_approves_operator_plan_then_its_dependencies(
     mocker: MockerFixture, oc_result: OcResultFactory, operator_approves: bool
@@ -365,6 +380,7 @@ def test_upgrade_path_approves_operator_plan_then_its_dependencies(
     assert patched == (["ip-odf"] if operator_approves else ["ip-odf", "ip-deps"])
 
 
+@pytest.mark.usefixtures("no_held_csvs")
 def test_upgrade_path_waits_for_a_plan_without_status(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
@@ -413,6 +429,7 @@ def test_upgrade_path_returns_when_target_plan_already_approved(
     mock_sleep.assert_not_called()
 
 
+@pytest.mark.usefixtures("no_held_csvs")
 def test_upgrade_path_ignores_approved_plan_still_requiring_approval(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
@@ -442,6 +459,7 @@ def test_upgrade_path_ignores_approved_plan_still_requiring_approval(
     assert all(call.args[0][1] != "patch" for call in mock_run.call_args_list)
 
 
+@pytest.mark.usefixtures("no_held_csvs")
 def test_upgrade_path_does_not_approve_newer_than_target(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
@@ -464,6 +482,7 @@ def test_upgrade_path_does_not_approve_newer_than_target(
     assert all(call.args[0][1] != "patch" for call in mock_run.call_args_list)
 
 
+@pytest.mark.usefixtures("no_held_csvs")
 def test_upgrade_path_times_out_without_target_plan(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
@@ -679,13 +698,11 @@ def test_approve_fixture_approves_when_at_desired(
 
 
 def test_reconcile_calls_approve_and_wait(mocker: MockerFixture) -> None:
-    """reconcile calls approve_install_plans then waits for each CSV to reach Succeeded."""
+    """reconcile calls approve_install_plans then waits for the CSVs to succeed."""
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mock_wait = mocker.patch(
-        "enclave.reconcile.operator_versions.wait_for_resource_status"
-    )
+    mock_wait = mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     dry_run = False
     reconcile("3.15.3", "quay-enterprise", ["quay-operator"], dry_run=dry_run)
     mock_approve.assert_called_once_with(
@@ -693,15 +710,7 @@ def test_reconcile_calls_approve_and_wait(mocker: MockerFixture) -> None:
         "quay-enterprise",
         {"quay-operator": "3.15.3"},
     )
-    mock_wait.assert_called_once_with(
-        "clusterserviceversion.operators.coreos.com",
-        "quay-operator.v3.15.3",
-        "phase",
-        "Succeeded",
-        namespace="quay-enterprise",
-        timeout_minutes=30,
-        sleep_interval=10,
-    )
+    mock_wait.assert_called_once_with("quay-enterprise", {"quay-operator": "3.15.3"})
 
 
 def test_reconcile_follows_upgrade_path_after_channel_change(
@@ -726,7 +735,7 @@ def test_reconcile_follows_upgrade_path_after_channel_change(
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     dry_run = False
 
     reconcile(
@@ -764,7 +773,7 @@ def test_reconcile_follows_upgrade_path_when_channel_already_set(
     mock_path = mocker.patch(
         "enclave.reconcile.operator_versions._approve_upgrade_path"
     )
-    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
 
     reconcile(
         "1.22.3",
@@ -801,7 +810,7 @@ def test_reconcile_skips_plan_wait_when_target_csv_is_installed(
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     dry_run = False
 
     reconcile(
@@ -865,7 +874,7 @@ def test_reconcile_resume_follows_upgrade_path_until_all_target_csvs_exist(
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
 
     reconcile(
         "4.22.9-rhodf",
@@ -903,9 +912,7 @@ def test_reconcile_resume_does_not_need_installplans_of_existing_csvs(
         ],
     )
     mock_sleep = mocker.patch("enclave.reconcile.operator_versions.time.sleep")
-    mock_wait = mocker.patch(
-        "enclave.reconcile.operator_versions.wait_for_resource_status"
-    )
+    mock_wait = mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
 
     reconcile(
         "4.22.9-rhodf",
@@ -917,7 +924,7 @@ def test_reconcile_resume_does_not_need_installplans_of_existing_csvs(
     )
 
     mock_sleep.assert_not_called()
-    assert {call.args[1] for call in mock_wait.call_args_list} == ODF_TARGETS
+    mock_wait.assert_called_once_with("openshift-storage", ODF_MAP)
 
 
 def test_reconcile_present_csv_query_failure_raises(
@@ -991,9 +998,7 @@ def test_reconcile_dry_run_does_not_wait_for_plan_after_channel_change(
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mock_wait = mocker.patch(
-        "enclave.reconcile.operator_versions.wait_for_resource_status"
-    )
+    mock_wait = mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     dry_run = True
 
     reconcile(
@@ -1015,26 +1020,9 @@ def test_reconcile_dry_run_does_not_wait_for_plan_after_channel_change(
 def test_reconcile_dry_run_skips_wait(mocker: MockerFixture) -> None:
     """In dry-run mode reconcile calls approve but never waits for CSV status."""
     mocker.patch("enclave.reconcile.operator_versions.approve_install_plans")
-    mock_wait = mocker.patch(
-        "enclave.reconcile.operator_versions.wait_for_resource_status"
-    )
+    mock_wait = mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     reconcile("3.15.3", "quay-enterprise", ["quay-operator"], dry_run=True)
     mock_wait.assert_not_called()
-
-
-def test_reconcile_csv_wait_timeout_raises(mocker: MockerFixture) -> None:
-    """Report a CSV status timeout as an operator reconciliation error."""
-    mocker.patch("enclave.reconcile.operator_versions.approve_install_plans")
-    timeout = TimeoutError("CSV did not reach status.phase=Succeeded")
-    mocker.patch(
-        "enclave.reconcile.operator_versions.wait_for_resource_status",
-        side_effect=timeout,
-    )
-
-    with pytest.raises(OperatorTimeoutError, match=str(timeout)) as exc_info:
-        reconcile("3.15.3", "quay-enterprise", ["quay-operator"], dry_run=False)
-
-    assert exc_info.value.__cause__ is timeout
 
 
 def test_reconcile_replaces_plus_in_version(mocker: MockerFixture) -> None:
@@ -1042,7 +1030,7 @@ def test_reconcile_replaces_plus_in_version(mocker: MockerFixture) -> None:
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     dry_run = False
     reconcile(
         "4.21.0+202610241344", "metallb-system", ["metallb-operator"], dry_run=dry_run
@@ -1055,13 +1043,11 @@ def test_reconcile_replaces_plus_in_version(mocker: MockerFixture) -> None:
 
 
 def test_reconcile_multiple_csv_names(mocker: MockerFixture) -> None:
-    """When multiple CSV names are given, approve is called once and wait is called per CSV."""
+    """With multiple CSV names, approve and the CSV wait each run once for all."""
     mock_approve = mocker.patch(
         "enclave.reconcile.operator_versions.approve_install_plans"
     )
-    mock_wait = mocker.patch(
-        "enclave.reconcile.operator_versions.wait_for_resource_status"
-    )
+    mock_wait = mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     dry_run = False
     reconcile(
         "5.0.3",
@@ -1074,10 +1060,10 @@ def test_reconcile_multiple_csv_names(mocker: MockerFixture) -> None:
         "openshift-update-service",
         {"update-service-operator": "5.0.3", "another-csv": "5.0.3"},
     )
-    assert mock_wait.call_count == 2
-    called_names = [c.args[1] for c in mock_wait.call_args_list]
-    assert "update-service-operator.v5.0.3" in called_names
-    assert "another-csv.v5.0.3" in called_names
+    mock_wait.assert_called_once_with(
+        "openshift-update-service",
+        {"update-service-operator": "5.0.3", "another-csv": "5.0.3"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1178,7 +1164,7 @@ def mock_odf_reconcile(
         "approve",
     )
     events.attach_mock(
-        mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status"),
+        mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs"),
         "wait",
     )
     return mock_run, events
@@ -1341,7 +1327,7 @@ def test_approval_window_reports_restore_failures(
         return_value={ODF_TARGET_CSV},
     )
     mocker.patch("enclave.reconcile.operator_versions.approve_install_plans")
-    mocker.patch("enclave.reconcile.operator_versions.wait_for_resource_status")
+    mocker.patch("enclave.reconcile.operator_versions._wait_for_csvs")
     mock_run = mocker.patch(
         "enclave.reconcile.operator_versions.run_oc_command",
         side_effect=[
@@ -1384,3 +1370,175 @@ def test_approval_window_failed_restore_keeps_the_upgrade_error(
     assert approval_patches(mock_run) == [AUTOMATIC_PATCH, RESTORE_PATCH]
     warning.assert_called_once()
     assert "was not restored" in warning.call_args.args[0]
+
+
+# ---------------------------------------------------------------------------
+# CSVs held as not upgradeable
+# ---------------------------------------------------------------------------
+
+CEPH_WARN = (
+    "operator is not upgradeable: ocs-operator.v4.21.18-rhodf:CephCluster "
+    "health is HEALTH_WARN"
+)
+
+
+def csv_item(
+    name: str, phase: str, reason: str = "", message: str = ""
+) -> dict[str, Any]:
+    """Build a ClusterServiceVersion item with a status phase and reason."""
+    return {
+        "metadata": {"name": name},
+        "status": {"phase": phase, "reason": reason, "message": message},
+    }
+
+
+def held_csv() -> dict[str, Any]:
+    """Return odf-operator 4.22.9 held by an Upgradeable=False condition."""
+    return csv_item(
+        "odf-operator.v4.22.9-rhodf",
+        "Pending",
+        "OperatorConditionNotUpgradeable",
+        CEPH_WARN,
+    )
+
+
+def test_check_upgradeable_ignores_unheld_and_unmanaged_csvs() -> None:
+    """Only managed CSVs in Pending with the not-upgradeable reason count."""
+    csvs = [
+        csv_item("odf-operator.v4.22.9-rhodf", "Pending", "RequirementsNotMet"),
+        csv_item("other-operator.v1.0.0", "Pending", "OperatorConditionNotUpgradeable"),
+        csv_item("odf-operator.v4.21.18-rhodf", "Replacing", "BeingReplaced"),
+    ]
+    assert _check_upgradeable(ODF_NS, csvs, ODF_MAP, 12.0) is None
+
+
+def test_check_upgradeable_warns_then_raises_after_grace(
+    mocker: MockerFixture,
+) -> None:
+    """A hold is logged until it lasts the grace period, then raises."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions.time.monotonic",
+        side_effect=[100.0, 399.0, 400.0],
+    )
+    warning = mocker.patch("enclave.reconcile.operator_versions.logger.warning")
+
+    since = _check_upgradeable(ODF_NS, [held_csv()], ODF_MAP, None)
+    assert since == pytest.approx(100.0)
+    assert _check_upgradeable(ODF_NS, [held_csv()], ODF_MAP, since) == since
+    assert warning.call_count == 2
+    assert CEPH_WARN in warning.call_args.args[-1]
+    with pytest.raises(OperatorNotUpgradeableError, match="HEALTH_WARN"):
+        _check_upgradeable(ODF_NS, [held_csv()], ODF_MAP, since)
+
+
+def test_upgrade_path_fails_when_a_csv_stays_held(mocker: MockerFixture) -> None:
+    """The upgrade path stops with the hold message instead of timing out."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._get_install_plans", return_value=[]
+    )
+    get_csvs = mocker.patch(
+        "enclave.reconcile.operator_versions._get_csvs", return_value=[held_csv()]
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions.time.monotonic",
+        side_effect=[0.0, 0.0, 0.0, 300.0],
+    )
+    mock_sleep = mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+
+    with pytest.raises(OperatorNotUpgradeableError, match="CephCluster health"):
+        _approve_upgrade_path(ODF_NS, ODF_MAP, ODF_TARGETS)
+
+    assert get_csvs.call_count == 2
+    mock_sleep.assert_called_once_with(10)
+
+
+def test_wait_for_csvs_returns_once_all_targets_succeed(
+    mocker: MockerFixture,
+) -> None:
+    """Poll until every target CSV is Succeeded; a short hold is tolerated."""
+    targets = sorted(ODF_TARGETS)
+    mocker.patch(
+        "enclave.reconcile.operator_versions._get_csvs",
+        side_effect=[
+            [held_csv()],
+            [csv_item(name, "Installing") for name in targets],
+            [csv_item(name, "Succeeded") for name in targets],
+        ],
+    )
+    mocker.patch("enclave.reconcile.operator_versions.time.monotonic", return_value=0.0)
+    mock_sleep = mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+
+    _wait_for_csvs(ODF_NS, ODF_MAP)
+
+    assert mock_sleep.call_count == 2
+
+
+def test_wait_for_csvs_fails_when_a_csv_stays_held(mocker: MockerFixture) -> None:
+    """The CSV wait stops with the hold message after the grace period."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._get_csvs", return_value=[held_csv()]
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions.time.monotonic",
+        side_effect=[0.0, 0.0, 0.0, 300.0],
+    )
+    mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+
+    with pytest.raises(OperatorNotUpgradeableError, match="CephCluster health"):
+        _wait_for_csvs(ODF_NS, ODF_MAP)
+
+
+def test_wait_for_csvs_times_out_with_current_phases(mocker: MockerFixture) -> None:
+    """Report the phases of the CSVs that did not succeed at the deadline."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions._get_csvs",
+        return_value=[csv_item("quay-operator.v3.15.3", "Installing")],
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions.time.monotonic",
+        side_effect=[0.0, 1800.0],
+    )
+
+    with pytest.raises(
+        OperatorTimeoutError,
+        match=r"did not reach status.phase=Succeeded.*'quay-operator.v3.15.3': "
+        "'Installing'",
+    ):
+        _wait_for_csvs("quay-enterprise", {"quay-operator": "3.15.3"})
+
+
+def test_wait_for_csvs_restarts_the_deadline_on_progress(
+    mocker: MockerFixture,
+) -> None:
+    """A newly succeeded CSV restarts the 30-minute deadline."""
+    first, second = "update-service-operator.v5.0.3", "another-csv.v5.0.3"
+    mocker.patch(
+        "enclave.reconcile.operator_versions._get_csvs",
+        side_effect=[
+            [csv_item(first, "Succeeded"), csv_item(second, "Installing")],
+            [csv_item(first, "Succeeded"), csv_item(second, "Succeeded")],
+        ],
+    )
+    mocker.patch(
+        "enclave.reconcile.operator_versions.time.monotonic",
+        side_effect=[0.0, 1700.0, 1800.0, 1800.0],
+    )
+    mocker.patch("enclave.reconcile.operator_versions.time.sleep")
+
+    _wait_for_csvs(
+        "openshift-update-service",
+        {"update-service-operator": "5.0.3", "another-csv": "5.0.3"},
+    )
+
+
+@pytest.mark.parametrize("stdout", ['{"items": {}}', '{"items": null}', "[]"])
+def test_get_csvs_rejects_unexpected_output(
+    mocker: MockerFixture, oc_result: OcResultFactory, stdout: str
+) -> None:
+    """CSV list output without an items list raises OperatorOutputError."""
+    mocker.patch(
+        "enclave.reconcile.operator_versions.run_oc_command",
+        return_value=oc_result(stdout=stdout),
+    )
+    with pytest.raises(OperatorOutputError, match="clusterserviceversion"):
+        _get_csvs(ODF_NS, None)

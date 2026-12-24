@@ -13,12 +13,13 @@ from enclave.utils import (
     log_subprocess_output,
     run_oc_command,
     semver_key,
-    wait_for_resource_status,
 )
 
 logger = logging.getLogger(__name__)
 
 RESTORE_APPROVAL_ANNOTATION = "enclave.redhat.com/restore-install-plan-approval"
+NOT_UPGRADEABLE_REASON = "OperatorConditionNotUpgradeable"
+NOT_UPGRADEABLE_GRACE_SECONDS = 5 * 60
 
 
 class OperatorVersionsError(RuntimeError):
@@ -39,6 +40,10 @@ class OperatorInputError(OperatorVersionsError, ValueError):
 
 class OperatorTimeoutError(OperatorVersionsError, TimeoutError):
     """An oc command or reconciliation wait timed out."""
+
+
+class OperatorNotUpgradeableError(OperatorVersionsError):
+    """OLM holds a target CSV because the installed operator is not upgradeable."""
 
 
 def _run_oc(args: list[str]) -> CompletedProcess[str]:
@@ -255,34 +260,36 @@ def _approve_plan(
         )
 
 
-def _retry_install_plan_poll(
+def _retry_poll(
     deadline: float,
     failure_message: str,
     timeout_message: str,
     cause: Exception | None = None,
 ) -> None:
-    """Sleep before retrying InstallPlan retrieval, or raise at the deadline."""
+    """Sleep 10 s before polling again, or raise at the deadline."""
     if time.monotonic() >= deadline:
         raise OperatorTimeoutError(timeout_message) from cause
     logger.warning("%s; retrying in 10 seconds.", failure_message)
     time.sleep(10)
 
 
-def _get_install_plans(
+def _list_resources(
+    resource: str,
     namespace: str,
     deadline: float | None,
 ) -> list[dict[str, Any]]:
-    """Fetch InstallPlans in a namespace.
+    """Fetch the items of an OLM resource type in a namespace.
 
     When deadline is set, failed or timed-out queries are retried until it is
     reached; otherwise they raise immediately.
     """
+    kind = resource.split(".", 1)[0]
     while True:
         try:
             result = run_oc_command([
                 "oc",
                 "get",
-                "installplan.operators.coreos.com",
+                resource,
                 "-n",
                 namespace,
                 "-o",
@@ -291,38 +298,118 @@ def _get_install_plans(
         except TimeoutError as exc:
             if deadline is None:
                 raise OperatorTimeoutError(str(exc)) from exc
-            _retry_install_plan_poll(
+            _retry_poll(
                 deadline,
-                f"oc get installplan in {namespace} timed out",
-                f"oc get installplan in {namespace} timed out for 30 minutes",
+                f"oc get {kind} in {namespace} timed out",
+                f"oc get {kind} in {namespace} timed out for 30 minutes",
                 exc,
             )
             continue
 
         if result.returncode != 0:
             log_subprocess_output(
-                f"oc get installplan failed (exit {result.returncode})",
+                f"oc get {kind} failed (exit {result.returncode})",
                 result.stderr or "",
             )
             if deadline is None:
                 raise OperatorCommandError(
-                    f"oc get installplan in {namespace} failed "
-                    f"(exit {result.returncode})"
+                    f"oc get {kind} in {namespace} failed (exit {result.returncode})"
                 )
-            _retry_install_plan_poll(
+            _retry_poll(
                 deadline,
-                f"oc get installplan in {namespace} failed",
-                f"oc get installplan in {namespace} failed for 30 minutes "
+                f"oc get {kind} in {namespace} failed",
+                f"oc get {kind} in {namespace} failed for 30 minutes "
                 f"(exit {result.returncode})",
             )
             continue
 
         try:
-            return json.loads(result.stdout)["items"]
-        except (json.JSONDecodeError, KeyError) as exc:
+            items = json.loads(result.stdout)["items"]
+        except (json.JSONDecodeError, KeyError, TypeError) as exc:
             raise OperatorOutputError(
-                f"oc get installplan in {namespace} returned unexpected output"
+                f"oc get {kind} in {namespace} returned unexpected output"
             ) from exc
+        if not isinstance(items, list):
+            raise OperatorOutputError(
+                f"oc get {kind} in {namespace} returned unexpected output"
+            )
+        return items
+
+
+def _get_install_plans(
+    namespace: str,
+    deadline: float | None,
+) -> list[dict[str, Any]]:
+    """Fetch InstallPlans in a namespace, retrying until deadline when it is set."""
+    return _list_resources("installplan.operators.coreos.com", namespace, deadline)
+
+
+def _get_csvs(
+    namespace: str,
+    deadline: float | None,
+) -> list[dict[str, Any]]:
+    """Fetch ClusterServiceVersions in a namespace, retrying until deadline if set."""
+    return _list_resources(
+        "clusterserviceversion.operators.coreos.com", namespace, deadline
+    )
+
+
+def _not_upgradeable_csvs(
+    csvs: list[dict[str, Any]], op_version_map: dict[str, str]
+) -> dict[str, str]:
+    """Map managed CSVs that OLM holds as not upgradeable to their status message.
+
+    OLM leaves a replacing CSV in phase Pending with reason
+    OperatorConditionNotUpgradeable while the operator it replaces reports
+    Upgradeable=False.
+    """
+    prefixes = tuple(f"{name}.v" for name in op_version_map)
+    blocked: dict[str, str] = {}
+    for csv in csvs:
+        name = (csv.get("metadata") or {}).get("name") or ""
+        status = csv.get("status") or {}
+        if (
+            name.startswith(prefixes)
+            and status.get("phase") == "Pending"
+            and status.get("reason") == NOT_UPGRADEABLE_REASON
+        ):
+            blocked[name] = status.get("message") or NOT_UPGRADEABLE_REASON
+    return blocked
+
+
+def _check_upgradeable(
+    namespace: str,
+    csvs: list[dict[str, Any]],
+    op_version_map: dict[str, str],
+    blocked_since: float | None,
+) -> float | None:
+    """Track how long managed CSVs are held as not upgradeable.
+
+    Returns the monotonic time the hold was first seen, or None when no CSV is
+    held. Logs each hold as a warning and raises OperatorNotUpgradeableError
+    once it has lasted NOT_UPGRADEABLE_GRACE_SECONDS.
+    """
+    blocked = _not_upgradeable_csvs(csvs, op_version_map)
+    if not blocked:
+        return None
+    now = time.monotonic()
+    if blocked_since is None:
+        blocked_since = now
+    details = "; ".join(
+        f"{name}: {message}" for name, message in sorted(blocked.items())
+    )
+    if now - blocked_since >= NOT_UPGRADEABLE_GRACE_SECONDS:
+        raise OperatorNotUpgradeableError(
+            f"OLM is holding CSVs in namespace {namespace} because the installed "
+            f"operator reports it is not upgradeable: {details}"
+        )
+    logger.warning(
+        "OLM is holding CSVs in namespace %s because the installed operator "
+        "reports it is not upgradeable: %s",
+        namespace,
+        details,
+    )
+    return blocked_since
 
 
 def _approve_pending_plans(
@@ -410,9 +497,11 @@ def _approve_upgrade_path(
     approved. Failed or timed-out queries are retried until the deadline.
 
     Raises OperatorTimeoutError if no approvable progress is made within the
-    deadline.
+    deadline, and OperatorNotUpgradeableError if a managed CSV is held as not
+    upgradeable for NOT_UPGRADEABLE_GRACE_SECONDS.
     """
     deadline = time.monotonic() + 30 * 60
+    blocked_since: float | None = None
     while True:
         install_plans = _get_install_plans(namespace, deadline)
         approved_now = _approve_pending_plans(
@@ -438,7 +527,13 @@ def _approve_upgrade_path(
                 namespace,
             )
             deadline = time.monotonic() + 30 * 60
-        _retry_install_plan_poll(
+        blocked_since = _check_upgradeable(
+            namespace,
+            _get_csvs(namespace, deadline),
+            approved_op_version_map,
+            blocked_since,
+        )
+        _retry_poll(
             deadline,
             "Waiting for InstallPlans on the upgrade path to target CSVs "
             f"{sorted(target_csvs)} in namespace {namespace}",
@@ -449,27 +544,9 @@ def _approve_upgrade_path(
 
 def _present_csvs(namespace: str) -> set[str]:
     """Return the names of the ClusterServiceVersions in a namespace."""
-    result = _run_oc([
-        "oc",
-        "get",
-        "clusterserviceversion.operators.coreos.com",
-        "-n",
-        namespace,
-        "-o",
-        "json",
-    ])
-    if result.returncode != 0:
-        log_subprocess_output(
-            f"oc get clusterserviceversion failed (exit {result.returncode})",
-            result.stderr or "",
-        )
-        raise OperatorCommandError(
-            f"oc get clusterserviceversion in {namespace} failed "
-            f"(exit {result.returncode})"
-        )
     try:
-        return {csv["metadata"]["name"] for csv in json.loads(result.stdout)["items"]}
-    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        return {csv["metadata"]["name"] for csv in _get_csvs(namespace, None)}
+    except (KeyError, TypeError) as exc:
         raise OperatorOutputError(
             f"oc get clusterserviceversion in {namespace} returned unexpected output"
         ) from exc
@@ -626,9 +703,11 @@ def reconcile(
     Deciding on the CSVs rather than the Subscription status
     lets a rerun resume from any stage: OLM reports the target as currentCSV
     before its InstallPlan is approved, and dependency InstallPlans can still be
-    pending after the primary CSV is installed. For each CSV, waits up to 30
-    minutes (polling every 10 s) for its phase to become Succeeded. The writes
-    and CSV wait are skipped in dry-run mode.
+    pending after the primary CSV is installed. Then waits for every CSV to
+    reach phase Succeeded, polling every 10 s with a 30-minute deadline that
+    restarts on progress. Either wait fails early when OLM holds a managed CSV
+    as not upgradeable for NOT_UPGRADEABLE_GRACE_SECONDS. The writes and CSV
+    wait are skipped in dry-run mode.
 
     For a csvMirror operator with a channel, the Subscription uses Automatic
     InstallPlan approval while an upgrade is approved and installed, and is set
@@ -671,29 +750,58 @@ def _approve_and_wait(
         approve_install_plans(dry_run, namespace, op_version_map)
     else:
         _approve_upgrade_path(namespace, op_version_map, upgrade_path_targets)
-    for csv_name, csv_version in op_version_map.items():
-        if not dry_run:
+    if not dry_run:
+        _wait_for_csvs(namespace, op_version_map)
+
+
+def _wait_for_csvs(namespace: str, op_version_map: dict[str, str]) -> None:
+    """Wait for every target CSV to reach phase Succeeded.
+
+    Polls the namespace CSVs every 10 s. The 30-minute deadline restarts
+    whenever another target CSV succeeds. Failed or timed-out queries are
+    retried until the deadline.
+
+    Raises OperatorTimeoutError if the CSVs do not all succeed within the
+    deadline, and OperatorNotUpgradeableError if a managed CSV is held as not
+    upgradeable for NOT_UPGRADEABLE_GRACE_SECONDS.
+    """
+    targets = target_csv_names(op_version_map)
+    logger.info(
+        "Waiting for CSVs %s in namespace %s to reach status.phase=Succeeded.",
+        sorted(targets),
+        namespace,
+    )
+    deadline = time.monotonic() + 30 * 60
+    blocked_since: float | None = None
+    succeeded: set[str] = set()
+    while True:
+        csvs = _get_csvs(namespace, deadline)
+        phases = {
+            (csv.get("metadata") or {}).get("name"): (csv.get("status") or {}).get(
+                "phase"
+            )
+            for csv in csvs
+        }
+        now_succeeded = {name for name in targets if phases.get(name) == "Succeeded"}
+        for name in sorted(now_succeeded - succeeded):
             logger.info(
-                "Waiting for CSV %s.v%s in namespace %s to reach status.phase=Succeeded.",
-                csv_name,
-                csv_version,
+                "CSV %s in namespace %s reached status.phase=Succeeded.",
+                name,
                 namespace,
             )
-            try:
-                wait_for_resource_status(
-                    "clusterserviceversion.operators.coreos.com",
-                    f"{csv_name}.v{csv_version}",
-                    "phase",
-                    "Succeeded",
-                    namespace=namespace,
-                    timeout_minutes=30,
-                    sleep_interval=10,
-                )
-            except TimeoutError as exc:
-                raise OperatorTimeoutError(str(exc)) from exc
-            logger.info(
-                "CSV %s.v%s in namespace %s reached status.phase=Succeeded.",
-                csv_name,
-                csv_version,
-                namespace,
-            )
+        if now_succeeded - succeeded:
+            deadline = time.monotonic() + 30 * 60
+        succeeded = now_succeeded
+        if targets <= succeeded:
+            return
+        blocked_since = _check_upgradeable(
+            namespace, csvs, op_version_map, blocked_since
+        )
+        pending = {name: phases.get(name) for name in sorted(targets - succeeded)}
+        _retry_poll(
+            deadline,
+            f"Waiting for CSVs in namespace {namespace} to reach "
+            f"status.phase=Succeeded (current phases: {pending})",
+            f"CSVs in namespace {namespace} did not reach status.phase=Succeeded "
+            f"within 30 minutes (current phases: {pending})",
+        )
