@@ -9,6 +9,9 @@ osacChartVersion: "0.4.0"
 # Allow upgrading an installed OSAC release to a different chart version (unsupported)
 osacAllowChartVersionChange: false
 
+# Version of the separately published osac csi-backends chart
+osacStorageCsiChartVersion: "0.4.0"
+
 # Helm global.osacDeploymentId: stable deployment identity, never change after install
 osacDeploymentId: "osac/osac"
 

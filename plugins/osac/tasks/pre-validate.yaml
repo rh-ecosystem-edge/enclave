@@ -145,3 +145,41 @@
   when:
     - not (disconnected | default(true) | bool)
     - "'enclave-smoke-reader' in ((osacMetering | default({})).get('readers', []) | map(attribute='name') | list)"
+
+# 8. Storage: the chart installs every vendor controller disabled by default
+- name: Assert each selected storage backend enables its controller
+  vars:
+    __osac_storage: "{{ osacStorage | default({}) }}"
+    __osac_backends: "{{ __osac_storage.backends | default([]) }}"
+    __osac_backend_values: "{{ __osac_storage.backendValues | default({}) }}"
+  ansible.builtin.assert:
+    that:
+      - (__osac_backend_values[item] | default({})).enabled | default(false) | bool
+    fail_msg: >-
+      osacStorage.backends includes '{{ item }}' but
+      osacStorage.backendValues.{{ item }}.enabled is not true. The csi-backends
+      chart installs all vendor controllers disabled by default.
+  loop: "{{ __osac_backends }}"
+  when: __osac_backends | length > 0
+
+# 9. Storage: a vendor controller enabled in backendValues but missing from
+# backends would still be enabled by the chart
+- name: Assert each enabled vendor controller is listed in osacStorage.backends
+  vars:
+    __osac_storage: "{{ osacStorage | default({}) }}"
+    __osac_backends: "{{ __osac_storage.backends | default([]) }}"
+    __osac_backend_values: "{{ __osac_storage.backendValues | default({}) }}"
+    __osac_enabled_vendors: >-
+      {{ __osac_backend_values | dict2items
+         | selectattr('value.enabled', 'defined')
+         | selectattr('value.enabled', 'truthy')
+         | map(attribute='key') | list }}
+  ansible.builtin.assert:
+    that:
+      - __osac_enabled_vendors | difference(__osac_backends) | length == 0
+    fail_msg: >-
+      osacStorage.backendValues enables {{ __osac_enabled_vendors | difference(__osac_backends) | join(', ') }}
+      but they are not in osacStorage.backends. The csi-backends chart deploys
+      a controller for every enabled backendValues entry, so each one must be
+      listed in osacStorage.backends.
+  when: __osac_backend_values | length > 0

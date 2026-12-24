@@ -947,6 +947,13 @@
     state: absent
   when: __r_osac_keycloak_ca_file.path is defined
 
+# Storage: create and restrict the namespace the csi-backends chart deploys its
+# vendor controllers into (see tasks/csi-backends.yaml). No-op when no backends
+# are configured.
+
+- name: Configure osac-csi-backends namespace
+  ansible.builtin.include_tasks: csi-backends.yaml
+
 - name: Log OSAC post-operators completion
   ansible.builtin.debug:
     msg: >-
