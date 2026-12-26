@@ -75,7 +75,7 @@ operators:
       - oadp-operator
 
   - name: openshift-cert-manager-operator
-    version: 1.18.1
+    version: 1.21.1
     channel: stable-v1
     init_version: 1.18.1
     namespace: cert-manager-operator
