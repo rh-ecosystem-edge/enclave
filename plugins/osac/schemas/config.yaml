@@ -93,17 +93,54 @@ properties:
       fabricManager:
         type: string
         description: >-
-          Registration name of the Fabric Manager. Defaults to netris, which
-          with provisioning disabled only names the manager.
-        minLength: 1
-        pattern: "^[a-z][a-z0-9_]*$"
+          Registration name of the Fabric Manager. Empty selects the
+          Kubernetes-only profile together with k8sManager k8s_only.
+          Defaults to netris, which with provisioning disabled only names
+          the manager.
+        pattern: "^([a-z][a-z0-9_]*)?$"
         default: "netris"
       k8sManager:
         type: string
         description: >-
           OSAC Kubernetes Manager. Defaults to cudn_evpn when vmaas is in
           osacProfilesList (the chart requires one with VMaaS), otherwise "".
-        enum: ["", "cudn_evpn"]
+          k8s_only pairs with an empty fabricManager.
+        enum: ["", "cudn_evpn", "k8s_only"]
+      kubernetesOnly:
+        type: object
+        description: >-
+          Settings of the Kubernetes-only profile: an empty fabricManager
+          with k8sManager k8s_only. The chart rejects this section in any
+          other profile.
+        additionalProperties: false
+        properties:
+          externalIPProtocolPorts:
+            type: array
+            description: >-
+              Inbound TCP/UDP ports the Kubernetes-only MetalLB path
+              advertises through ExternalIPs, one Service per protocol.
+              Defaults to TCP/22. One to 64 distinct pairs; fixed at
+              installation.
+            minItems: 1
+            maxItems: 64
+            uniqueItems: true
+            default:
+              - protocol: TCP
+                port: 22
+            items:
+              type: object
+              additionalProperties: false
+              required: [protocol, port]
+              properties:
+                protocol:
+                  type: string
+                  description: IP protocol of the Service port.
+                  enum: [TCP, UDP]
+                port:
+                  type: integer
+                  description: Port advertised for the protocol.
+                  minimum: 1
+                  maximum: 65535
       netris:
         type: object
         description: >-
@@ -203,11 +240,14 @@ properties:
                 maximum: 1
                 multipleOf: 0.0625
     allOf:
-      # Provider networking needs settings Enclave can render: only Netris.
+      # Provider networking needs settings Enclave can render: Netris for a
+      # Fabric-backed profile; the Kubernetes-only profile needs none.
       - if:
           properties:
             provisioningEnabled:
               const: true
+            k8sManager:
+              enum: ["", "cudn_evpn"]
           required: [provisioningEnabled]
         then:
           required: [netris]
@@ -219,6 +259,36 @@ properties:
               const: netris
             provisioningEnabled:
               const: true
+      # The Kubernetes-only profile is the manager pair, not a profile value.
+      - if:
+          properties:
+            fabricManager:
+              const: ""
+          required: [fabricManager]
+        then:
+          properties:
+            k8sManager:
+              const: k8s_only
+          required: [k8sManager]
+      - if:
+          properties:
+            k8sManager:
+              const: k8s_only
+          required: [k8sManager]
+        then:
+          properties:
+            fabricManager:
+              const: ""
+          required: [fabricManager]
+      - if:
+          required: [kubernetesOnly]
+        then:
+          properties:
+            fabricManager:
+              const: ""
+            k8sManager:
+              const: k8s_only
+          required: [fabricManager, k8sManager]
   osacBcmEnabled:
     type: boolean
     description: "Enable BCM inventory backend for bare metal fulfillment"

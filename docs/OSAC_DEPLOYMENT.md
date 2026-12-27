@@ -464,6 +464,28 @@ Optional `networkClass` values (`defaults`, `eastWestCapabilities`,
 `addressPlan`) pass through to `global.networking.networkClass`; see
 [network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md).
 
+**Kubernetes-only (no Fabric Manager):**
+
+```yaml
+osacNetworking:
+  provisioningEnabled: true
+  fabricManager: ""
+  k8sManager: k8s_only
+  kubernetesOnly:
+    externalIPProtocolPorts:
+      - protocol: TCP
+        port: 22
+      - protocol: UDP
+        port: 53
+```
+
+The manager pair selects the profile; there is no separate profile value. It
+requires an OSAC chart with Kubernetes-only support (OSAC-7848) and VMaaS
+only: BMaaS, CaaS, and disabled provider networking are rejected. The inbound
+list defaults to TCP/22 when omitted and accepts one to 64 distinct TCP/UDP
+pairs. A Netris ExternalIP is an address mapping, so the list does not apply
+to the Netris path.
+
 Other Netris settings (SSH keys, AWS keys, hosted-cluster domains) are not
 part of `osacNetworking`, and Enclave does not set them; see
 [network-backend.md](https://github.com/osac-project/osac/blob/main/osac-installer/docs/network-backend.md)

@@ -1,0 +1,23 @@
+---
+# Kubernetes-only manager pair and custom inbound protocol/port pairs.
+#
+# Rendered manually until the pinned chart supports the profile (OSAC-7848):
+#   ansible-playbook playbooks/validation/validate-osac-values.yaml \
+#     -e@plugins/osac/test-fixtures/values/kubernetes-only.yaml \
+#     -e osac_values_out=/tmp/osac-values-kubernetes-only.yaml
+#
+# Not named profile-*: ci/verification/validate_osac_values.sh validates every
+# profile-* against the pinned chart, which still rejects the profile.
+osac_profile_name: kubernetes-only
+osacProfilesList:
+  - vmaas
+osacNetworking:
+  provisioningEnabled: true
+  fabricManager: ""
+  k8sManager: k8s_only
+  kubernetesOnly:
+    externalIPProtocolPorts:
+      - protocol: TCP
+        port: 22
+      - protocol: UDP
+        port: 53
