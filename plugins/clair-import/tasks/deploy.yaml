@@ -21,18 +21,71 @@
         connstring: ""
         delivery_interval: 1m
 
-- name: Export vulnerability data on Landing Zone
-  ansible.builtin.command:
-    argv:
-      - "{{ workingDir }}/bin/clairctl"
-      - "--config"
-      - "{{ workingDir }}/data/clair/config.yaml"
-      - "export-updaters"
-      - "{{ workingDir }}/data/clair/updates.json.gz"
-  register: r_clair_export
-  retries: 3
-  delay: 30
-  until: r_clair_export is success
+- name: Export vulnerability data with the deployed Clair CLI
+  when: not ansible_check_mode
+  block:
+    - name: Wait for the Clair app rollout
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "--kill-after=5s"
+          - 90s
+          - "{{ workingDir }}/bin/oc"
+          - "-n"
+          - quay-enterprise
+          - rollout
+          - status
+          - deployment/registry-clair-app
+          - "--timeout=60s"
+      register: r_clair_rollout
+      retries: 3
+      delay: 15
+      until: r_clair_rollout is success
+      changed_when: false
+
+    - name: Create a private directory for the Clair CLI
+      ansible.builtin.tempfile:
+        path: "{{ workingDir }}"
+        state: directory
+        prefix: clairctl-
+      register: r_clair_cli_dir
+
+    - name: Copy clairctl from the Clair app container
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        clairctl_path={{ (r_clair_cli_dir.path ~ '/clairctl') | quote }}
+        # Redirect non-TTY stdout to preserve the binary and truncate it on every attempt.
+        timeout --kill-after=5s 90s {{ (workingDir ~ '/bin/oc') | quote }} -n quay-enterprise \
+          exec deployment/registry-clair-app -c clair-app -- cat /usr/bin/clairctl > "$clairctl_path"
+        if [ ! -s "$clairctl_path" ]; then
+          echo 'The Clair app returned an empty clairctl binary.' >&2
+          exit 1
+        fi
+        chmod 0700 "$clairctl_path"
+      register: r_clair_cli_copy
+      retries: 3
+      delay: 15
+      until: r_clair_cli_copy is success
+
+    - name: Export vulnerability data on Landing Zone
+      ansible.builtin.command:
+        argv:
+          - "{{ r_clair_cli_dir.path }}/clairctl"
+          - "--config"
+          - "{{ workingDir }}/data/clair/config.yaml"
+          - "export-updaters"
+          - "{{ workingDir }}/data/clair/updates.json.gz"
+      register: r_clair_export
+      retries: 3
+      delay: 30
+      until: r_clair_export is success
+  always:
+    - name: Remove the staged Clair CLI
+      ansible.builtin.file:
+        path: "{{ r_clair_cli_dir.path }}"
+        state: absent
+      when: r_clair_cli_dir.path is defined
 
 - name: Ensure directory /var/www/html/clair/
   become: true
