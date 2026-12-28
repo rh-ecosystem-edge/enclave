@@ -37,7 +37,7 @@ if [[ -z "$working_dir" ]]; then
     fi
 fi
 
-lck="$HOME/.lck-rh-lz"
+lck="$HOME/.lck-rh-lz-deploy-plugin-${plugin_name}"
 if ! (set -o noclobber; : > "$lck") 2>/dev/null; then
     if [[ -e "$lck" || -L "$lck" ]]; then
         printf 'Existing lock %s found, exiting\n' "$lck" >&2
