@@ -142,7 +142,11 @@ fi
 success "Landing Zone repositories ready"
 
 ssh_exec "sudo $LZ_ENCLAVE_DIR/setup_env.sh"
-ssh_exec "$LZ_ENCLAVE_DIR/setup_ansible.sh"
+if [[ "${ENCLAVE_CI_GALAXY_FALLBACK:-}" == 1 ]]; then
+    ssh_exec "ENCLAVE_CI_GALAXY_FALLBACK=1 $LZ_ENCLAVE_DIR/setup_ansible.sh"
+else
+    ssh_exec "$LZ_ENCLAVE_DIR/setup_ansible.sh"
+fi
 
 success "Dependencies installed"
 

@@ -77,9 +77,9 @@ RUN set -eux; \
     helm version
 
 # Pre-install Ansible Galaxy collections
-COPY ansible_collections.txt /tmp/ansible_collections.txt
-RUN ansible-galaxy collection install -r /tmp/ansible_collections.txt && \
-    rm /tmp/ansible_collections.txt
+COPY ansible_collections.txt ansible_collections.sha256 /tmp/enclave-collections/
+RUN python3 src/enclave_ci/enclave_ci/ansible_collections.py /tmp/enclave-collections && \
+    rm -r /tmp/enclave-collections
 
 # Symlink collections to /usr/local for system-wide access
 RUN mkdir -p /usr/local/share/ansible/collections && \

@@ -28,6 +28,10 @@ trap 'rm -f "$UV_CONSTRAINTS"' EXIT
 # Check if the 'collections' directory exists and has files in it
 if [ -d "collections" ] && [ "$(ls -A collections)" ] && sha256sum --status -c ansible_collections.sha256; then
     echo "Collections already exist. Skipping download."
+elif [[ "${ENCLAVE_CI_GALAXY_FALLBACK:-}" == 1 ]]; then
+    UV_TOOL_DIR=$("$UV_PREFIX/bin/uv" tool dir)
+    "$UV_TOOL_DIR/enclave/bin/python" src/enclave_ci/enclave_ci/ansible_collections.py --download .
+    exit 0
 else
     echo "Collections not found or empty. Downloading..."
     ansible-galaxy collection download --download-path collections --requirements-file ansible_collections.txt
