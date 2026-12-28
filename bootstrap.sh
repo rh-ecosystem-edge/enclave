@@ -27,7 +27,7 @@ usage() {
     echo "  day2                   Day-2 operations (Phase 6)"
     echo "  discovery              Discover nodes (Phase 7)"
     echo "  partner-overlay        Deploy partner overlay (optional)"
-    echo "  write-migration-tasks  Write migration tasks to disk"
+    echo "  finalize               Write migration tasks and record the bootstrap"
     exit "${1:-0}"
 }
 
@@ -61,7 +61,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Validate --step value if provided
-valid_steps="setup validate download-content build-cache acquire-hardware deploy post-install operators day2 discovery partner-overlay write-migration-tasks"
+valid_steps="setup validate download-content build-cache acquire-hardware deploy post-install operators day2 discovery partner-overlay finalize"
 if [ -n "$run_step" ]; then
     step_valid=false
     for s in $valid_steps; do
@@ -156,8 +156,32 @@ touch ${lck}
 
 trap _cleanup EXIT
 
+# Print the identity of this bundle without the enclave CLI, which may not be
+# installed yet: the .version file, else the git HEAD sha when this directory
+# is the top level of its repository. Best effort: prints "unknown" instead of
+# failing.
+print_bundle_identity() {
+    local identity=""
+    if [ -s .version ]; then
+        identity=$(head -n 1 .version 2>/dev/null) || identity=""
+    fi
+    if [ -z "${identity}" ]; then
+        identity=$(
+            unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CONFIG \
+                GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_GRAFT_FILE \
+                GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS \
+                GIT_OBJECT_DIRECTORY GIT_PREFIX GIT_REPLACE_REF_BASE \
+                GIT_SHALLOW_FILE GIT_WORK_TREE
+            [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || exit 1
+            git rev-parse HEAD 2>/dev/null
+        ) || identity=""
+    fi
+    echo "Enclave identity: ${identity:-unknown}" | tee -a "${log}" || true
+}
+
 mkdir -p "$(dirname $log)"
 date > "$log"
+print_bundle_identity
 
 echo "Check Config .. " | tee -a ${log}
 FList="ansible.cfg  bootstrap.sh  playbooks/main.yaml  playbooks/  \
@@ -274,9 +298,18 @@ step_partner_overlay() {
     step_done
 }
 
-step_write_migration_tasks() {
-    echo "Writing migration tasks file .. " | tee -a ${log}
-    ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/write-migration-tasks.yaml $EXTRA_VARS
+# Print the release line and identity of this code, plus the last operation
+# recorded in the installation history. Never fails the run.
+print_enclave_version() {
+    if command -v enclave >/dev/null 2>&1; then
+        enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
+    fi
+}
+
+step_finalize() {
+    echo "Writing migration tasks and recording the bootstrap .. " | tee -a "${log}"
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/finalize-bootstrap.yaml $EXTRA_VARS
+    print_enclave_version
     step_done
 }
 
@@ -285,10 +318,12 @@ step_write_migration_tasks() {
 if [ -n "${run_step}" ]; then
     # Single step mode: convert step name to function name (e.g., download-content -> step_download_content)
     func_name="step_${run_step//-/_}"
+    print_enclave_version
     "$func_name"
 else
     # Full run mode: execute all steps sequentially
     step_setup
+    print_enclave_version
     step_validate
     step_download_content
     step_build_cache
@@ -299,7 +334,7 @@ else
     step_day2
     step_discovery
     step_partner_overlay
-    step_write_migration_tasks
+    step_finalize
 fi
 
 # teardown / cleanout
