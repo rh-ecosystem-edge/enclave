@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+global_vars=config/global.yaml
+
+getValue(){
+    python -c 'import sys, yaml, json; print(json.dumps(yaml.safe_load(sys.stdin)))' < "$global_vars" \
+        | jq -er "$1"
+}
+
 usage() {
     printf 'Usage: %s <plugin-name> [MAKE_VAR=value ...]\n' "$0"
 }
@@ -24,21 +31,10 @@ for arg in "$@"; do
     fi
 done
 if [[ -z "$working_dir" ]]; then
-    working_dir=$(python -c '
-import sys
-import yaml
-
-try:
-    with open("config/global.yaml") as config_file:
-        config = yaml.safe_load(config_file)
-except (OSError, yaml.YAMLError):
-    sys.exit("Error: cannot read config/global.yaml; set WORKING_DIR explicitly.")
-
-working_dir = config.get("workingDir") if isinstance(config, dict) else None
-if not isinstance(working_dir, str) or not working_dir.strip():
-    sys.exit("Error: set workingDir in config/global.yaml or provide WORKING_DIR.")
-print(working_dir)
-')
+    if ! working_dir=$(getValue '.workingDir | strings | select(test("\\S"))' 2>/dev/null); then
+        printf 'Error: set workingDir in %s or provide WORKING_DIR.\n' "$global_vars" >&2
+        exit 1
+    fi
 fi
 
 log_dir="${working_dir}/logs"
