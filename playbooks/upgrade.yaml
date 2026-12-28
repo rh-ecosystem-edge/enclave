@@ -32,8 +32,7 @@
           {{
             ['enclave', 'version', 'check-upgrade',
              '--working-dir', workingDir,
-             '--operation', 'upgrade',
-             '--format', 'json']
+             '--operation', 'upgrade']
             + (['--skip-version-check'] if (enclave_skip_version_check | default(false) | bool) else [])
           }}
         chdir: "{{ (playbook_dir + '/..') | realpath }}"
@@ -45,23 +44,7 @@
 
     - name: Print the upgrade path check result
       ansible.builtin.debug:
-        var: r_upgrade_path_check.stderr_lines
-      when: r_upgrade_path_check.stderr_lines | length > 0
-
-    - name: Parse the upgrade path check result
-      ansible.builtin.set_fact:
-        upgrade_path_check: "{{ r_upgrade_path_check.stdout | from_json }}"
-
-    - name: Record the upgrade start
-      ansible.builtin.include_tasks:
-        file: tasks/enclave_operation/record.yaml
-      vars:
-        enclave_operation: upgrade
-        enclave_operation_result: started
-        enclave_operation_details:
-          from_line: "{{ upgrade_path_check.installed_line | default(none) }}"
-          to_line: "{{ upgrade_path_check.target_line | default(none) }}"
-          override: "{{ upgrade_path_check.override | bool }}"
+        msg: "{{ r_upgrade_path_check.stdout_lines + r_upgrade_path_check.stderr_lines }}"
 
     - name: Run migrations
       ansible.builtin.include_tasks:
@@ -180,7 +163,10 @@
         file: tasks/enclave_operation/record.yaml
       vars:
         enclave_operation: upgrade
-        enclave_operation_details:
-          mgmt_cluster: "{{ upgrade_mgmt_cluster | default(true) | bool }}"
-          operators: "{{ upgrade_operators | default(true) | bool }}"
+        enclave_operation_details: >-
+          {{
+            {'mgmt_cluster': upgrade_mgmt_cluster | default(true) | bool,
+             'operators': upgrade_operators | default(true) | bool}
+            | combine({'override': true} if (enclave_skip_version_check | default(false) | bool) else {})
+          }}
         enclave_operation_declared_plugins: "{{ history_reconciled_plugins | default([]) }}"

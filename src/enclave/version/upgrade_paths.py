@@ -24,16 +24,14 @@ dimension so far::
 * A site already on this release line passes.
 * A site on an older line passes when a ``from`` entry names that line and the
   cluster's completed OpenShift version is at least its ``cluster_version``.
-* Otherwise, a site passes when the history has a started, not yet completed,
-  upgrade to this release line (a retry after a failed upgrade).
 
-A cluster with an OpenShift update in progress cannot be evaluated and raises
-:class:`~enclave.version.errors.UpgradePolicyError`, as do an invalid policy
-and an unparseable cluster version.
+Only completed versions are used, so an OpenShift update in progress doesn't
+change the outcome until it completes. An invalid policy or an unparseable
+cluster version raises :class:`~enclave.version.errors.UpgradePolicyError`.
 """
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,9 +39,8 @@ import jsonschema
 import yaml
 
 from enclave.utils import package_data_path
-from enclave.version.cluster import ClusterState
 from enclave.version.errors import UpgradePolicyError
-from enclave.version.installed import completed_line, line_key, pending_upgrade
+from enclave.version.installed import completed_line, line_key
 from enclave.version.line import minor_of
 
 VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -88,10 +85,6 @@ class CheckResult:
     completed_line: str | None
     cluster_version: str
     message: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return the result as a JSON-serializable dictionary."""
-        return asdict(self)
 
 
 def _read_yaml(path: Path) -> object:
@@ -186,25 +179,20 @@ def _accepts(state: FromState, installed_line: str, cluster_version: str) -> boo
 def check_upgrade(
     policy: UpgradePolicy,
     entries: list[dict[str, Any]],
-    cluster: ClusterState,
+    cluster_version: str,
     target_line: str,
 ) -> CheckResult:
     """Check whether release line ``target_line`` accepts the installation.
 
-    ``entries`` is the installation history, oldest first, and ``cluster`` the
-    management cluster state. Raises UpgradePolicyError when the cluster is
-    updating or its version cannot be parsed.
+    ``entries`` is the installation history, oldest first, and
+    ``cluster_version`` the newest completed OpenShift version of the
+    management cluster. Raises UpgradePolicyError when the cluster version
+    cannot be parsed.
     """
-    cluster_minor = minor_of(cluster.version)
+    cluster_minor = minor_of(cluster_version)
     if cluster_minor is None:
         raise UpgradePolicyError(
-            f"Cluster version {cluster.version!r} is not an OpenShift version"
-        )
-    if cluster.progressing:
-        raise UpgradePolicyError(
-            "An OpenShift update is in progress on the management cluster "
-            f"(last completed version {cluster.version}); wait for it to "
-            "finish and run again"
+            f"Cluster version {cluster_version!r} is not an OpenShift version"
         )
 
     rule = policy.line_rule
@@ -222,13 +210,13 @@ def check_upgrade(
             installed_line=installed[0] if installed else None,
             installed_source=installed[1] if installed else None,
             completed_line=completed,
-            cluster_version=cluster.version,
+            cluster_version=cluster_version,
             message=message,
         )
 
     if line_key(cluster_minor) > line_key(target_line):
         return result(
-            f"the management cluster runs OpenShift {cluster.version}, newer "
+            f"the management cluster runs OpenShift {cluster_version}, newer "
             f"than release line {target_line}; downgrades are not supported",
             allowed=False,
         )
@@ -243,20 +231,14 @@ def check_upgrade(
         return result(
             f"the installation is on release line {target_line}", allowed=True
         )
-    if any(_accepts(state, installed_line, cluster.version) for state in rule.accepted):
+    if any(_accepts(state, installed_line, cluster_version) for state in rule.accepted):
         return result(
             f"release line {target_line} accepts upgrades from {installed_line}",
             allowed=True,
         )
-    pending = pending_upgrade(entries, target_line)
-    if pending is not None:
-        return result(
-            f"retrying the upgrade to {target_line} started at {pending.get('ts')}",
-            allowed=True,
-        )
     return result(
         f"release line {target_line} does not accept installed line "
-        f"{installed_line} with OpenShift {cluster.version}",
+        f"{installed_line} with OpenShift {cluster_version}",
         allowed=False,
         message=rule.message,
     )

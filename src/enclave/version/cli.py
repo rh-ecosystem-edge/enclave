@@ -14,10 +14,9 @@ directory against the upgrade-path policy of the running code (see
 rejects it, or when the history or the cluster cannot be read.
 ``--skip-version-check`` turns a rejection or error into a warning.
 
-``enclave history record`` appends an entry for an operation to the
+``enclave history record`` appends an entry for a completed operation to the
 installation history. Playbooks call it as their last step, so only
-successful operations are recorded as ``success``; ``--result started``
-records an upgrade that passed its upgrade-path check. The entry is filled with the release
+successful operations are recorded. The entry is filled with the release
 line, identity, the cluster's completed OpenShift version (best effort), the
 user, the log file (``--log``, defaulting to ``$ANSIBLE_LOG_PATH``), and the
 versions of the plugins the operation mirrored or declared
@@ -33,12 +32,10 @@ import click
 import yaml
 
 from enclave.utils import enclave_checkout_root
-from enclave.version.cluster import cluster_state, completed_cluster_version
+from enclave.version.cluster import completed_cluster_version, read_completed_version
 from enclave.version.errors import VersionError
 from enclave.version.history import (
     OPERATIONS,
-    RESULT_SUCCESS,
-    RESULTS,
     HistoryEntry,
     append_entry,
     current_user,
@@ -216,46 +213,30 @@ def _warn_skipped(operation: str, problem: str) -> None:
     is_flag=True,
     help="Warn instead of failing when the check rejects or cannot run.",
 )
-@click.option(
-    "--format",
-    "output_format",
-    type=click.Choice(["text", "json"]),
-    default="text",
-    show_default=True,
-    help="Output a message or a JSON object with the check's facts.",
-)
 def check_upgrade_command(
-    working_dir: Path, operation: str, skip_version_check: bool, output_format: str
+    working_dir: Path, operation: str, skip_version_check: bool
 ) -> None:
     """Check that this code may sync or upgrade the installation."""
-    result: CheckResult | None = None
-    problem: str | None = None
     try:
-        target = release_line()
-        policy = load_policy()
-        entries = read_entries(history_path(working_dir), strict=True)
-        result = check_upgrade(policy, entries, cluster_state(), target)
+        result = check_upgrade(
+            load_policy(),
+            read_entries(history_path(working_dir), strict=True),
+            read_completed_version(),
+            release_line(),
+        )
     except VersionError as exc:
         problem = f"cannot check the upgrade path: {exc}"
-    if result is not None and not result.allowed:
-        problem = f"{result.reason}; {_describe_check(result)}"
-        if result.message:
-            problem += f"\n{result.message}"
-
-    if output_format == "json":
-        payload: dict[str, Any] = result.to_dict() if result else {"allowed": False}
-        payload["operation"] = operation
-        payload["override"] = problem is not None and skip_version_check
-        click.echo(json.dumps(payload))
-
-    if problem is None and result is not None:
-        if output_format == "text":
+    else:
+        if result.allowed:
             click.echo(
                 f"Upgrade path check passed for {operation}: {result.reason}; "
                 f"{_describe_check(result)}"
             )
-        return
-    problem = problem or "no result"
+            return
+        problem = f"{result.reason}; {_describe_check(result)}"
+        if result.message:
+            problem += f"\n{result.message}"
+
     if skip_version_check:
         _warn_skipped(operation, problem)
         return
@@ -283,13 +264,6 @@ def history() -> None:
     type=click.Choice(OPERATIONS),
     required=True,
     help="Completed operation to record.",
-)
-@click.option(
-    "--result",
-    type=click.Choice(RESULTS),
-    default=RESULT_SUCCESS,
-    show_default=True,
-    help="Result of the operation: completed, or an upgrade about to start.",
 )
 @click.option(
     "--details",
@@ -326,7 +300,6 @@ def history() -> None:
 def record(
     working_dir: Path,
     operation: str,
-    result: str,
     details: str | None,
     mirrored_plugins: str,
     declared_plugins: str,
@@ -334,7 +307,7 @@ def record(
     log_file: str | None,
     no_cluster: bool,
 ) -> None:
-    """Append an operation to the installation history."""
+    """Append a successful operation to the installation history."""
     parsed_details = _parse_details(details)
     path = history_path(working_dir)
     try:
@@ -352,9 +325,8 @@ def record(
                 _split_names(declared_plugins),
                 fresh_mirror=fresh_mirror,
             ),
-            result=result,
         )
         append_entry(path, entry)
     except VersionError as exc:
         raise click.ClickException(str(exc)) from exc
-    logger.info("Recorded %s (%s) in %s", operation, result, path)
+    logger.info("Recorded %s in %s", operation, path)

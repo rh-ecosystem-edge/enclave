@@ -214,12 +214,9 @@ def test_read_strict_accepts_valid_entries(tmp_path: Path) -> None:
     append_entry(path, _entry("bootstrap"))
     with path.open("a", encoding="utf-8") as fh:
         fh.write("\n")
-    append_entry(path, _entry("upgrade", result="started"))
+    append_entry(path, _entry("sync"))
     entries = read_entries(path, strict=True)
-    assert [(e["op"], e["result"]) for e in entries] == [
-        ("bootstrap", "success"),
-        ("upgrade", "started"),
-    ]
+    assert [entry["op"] for entry in entries] == ["bootstrap", "sync"]
 
 
 @pytest.mark.parametrize(

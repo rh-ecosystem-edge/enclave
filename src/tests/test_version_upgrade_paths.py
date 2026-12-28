@@ -5,13 +5,11 @@ from typing import Any
 
 import pytest
 
-from enclave.version.cluster import ClusterState
 from enclave.version.errors import HistoryError, UpgradePolicyError
 from enclave.version.installed import (
     completed_line,
     is_completion,
     line_key,
-    pending_upgrade,
 )
 from enclave.version.upgrade_paths import (
     FromState,
@@ -53,16 +51,6 @@ def _upgrade(
     return _entry("upgrade", line, mgmt_cluster=mgmt_cluster, operators=operators)
 
 
-def _started(from_line: str, to_line: str) -> dict[str, Any]:
-    """Build a started upgrade entry."""
-    return _entry("upgrade", to_line, "started", from_line=from_line, to_line=to_line)
-
-
-def _cluster(version: str, *, progressing: bool = False) -> ClusterState:
-    """Build a cluster state."""
-    return ClusterState(version=version, progressing=progressing)
-
-
 # --- installed line ---
 
 
@@ -85,7 +73,7 @@ def test_line_key() -> None:
         ({**_upgrade("4.21"), "details": "x"}, False),
         (_entry("sync", "4.21"), False),
         (_entry("deploy-plugin", "4.21"), False),
-        (_entry("bootstrap", "4.20", "started"), False),
+        (_entry("bootstrap", "4.20", "failure"), False),
     ],
 )
 def test_is_completion(entry: dict[str, Any], expected: bool) -> None:
@@ -100,7 +88,6 @@ def test_completed_line_ignores_syncs_and_partial_upgrades() -> None:
         _entry("sync", "4.21"),
         _upgrade("4.21", operators=False),
         _entry("deploy-plugin", "4.21"),
-        _started("4.20", "4.21"),
     ]
     assert completed_line(entries) == "4.20"
     assert completed_line([*entries, _upgrade("4.21")]) == "4.21"
@@ -111,16 +98,6 @@ def test_completed_line_rejects_invalid_line() -> None:
     """Raise HistoryError when the newest completion has no valid line."""
     with pytest.raises(HistoryError, match="invalid line"):
         completed_line([_entry("bootstrap", "latest")])
-
-
-def test_pending_upgrade() -> None:
-    """Find the started upgrade to the target line not followed by a completion."""
-    started = _started("4.20", "4.21")
-    entries = [_entry("bootstrap", "4.20"), started, _entry("sync", "4.21")]
-    assert pending_upgrade(entries, "4.21") is started
-    assert pending_upgrade(entries, "4.22") is None
-    assert pending_upgrade([*entries, _upgrade("4.21")], "4.21") is None
-    assert pending_upgrade([_entry("upgrade", "4.21", "started")], "4.21") is None
 
 
 # --- policy ---
@@ -238,7 +215,7 @@ def test_check_allows(
     entries: list[dict[str, Any]], cluster_version: str, installed: str, source: str
 ) -> None:
     """Accept installations on the 4.21 line or a 4.20.32+ predecessor."""
-    result = check_upgrade(POLICY_421, entries, _cluster(cluster_version), "4.21")
+    result = check_upgrade(POLICY_421, entries, cluster_version, "4.21")
     assert result.allowed, result.reason
     assert (result.installed_line, result.installed_source) == (installed, source)
     assert result.message is None
@@ -258,7 +235,7 @@ def test_check_rejects_with_message(
     entries: list[dict[str, Any]], cluster_version: str, reason: str
 ) -> None:
     """Reject unsupported predecessors and show the rule's message."""
-    result = check_upgrade(POLICY_421, entries, _cluster(cluster_version), "4.21")
+    result = check_upgrade(POLICY_421, entries, cluster_version, "4.21")
     assert not result.allowed
     assert reason in result.reason
     assert result.message == MESSAGE
@@ -267,7 +244,7 @@ def test_check_rejects_with_message(
 def test_check_rejects_newer_cluster() -> None:
     """Reject a cluster on a newer OpenShift minor than the release line."""
     entries = [_entry("bootstrap", "4.22")]
-    result = check_upgrade(POLICY_421, entries, _cluster("4.22.3"), "4.21")
+    result = check_upgrade(POLICY_421, entries, "4.22.3", "4.21")
     assert not result.allowed
     assert "downgrades are not supported" in result.reason
     assert result.message is None
@@ -281,7 +258,7 @@ def test_history_wins_over_manual_cluster_update() -> None:
         )
     )
     entries = [_entry("bootstrap", "4.20"), _entry("sync", "4.21")]
-    result = check_upgrade(policy, entries, _cluster("4.21.32"), "4.22")
+    result = check_upgrade(policy, entries, "4.21.32", "4.22")
     assert not result.allowed
     assert (result.installed_line, result.installed_source) == ("4.20", "history")
 
@@ -291,52 +268,14 @@ def test_check_missing_reject() -> None:
     policy = UpgradePolicy(
         line_rule=LineRule(accepted=(), missing="reject", message="m")
     )
-    result = check_upgrade(policy, [_entry("sync", "4.21")], _cluster("4.21.1"), "4.21")
+    result = check_upgrade(policy, [_entry("sync", "4.21")], "4.21.1", "4.21")
     assert not result.allowed
     assert "no completed Enclave line" in result.reason
     assert result.installed_line is None
     assert result.message == "m"
 
 
-def test_check_retry_after_started_upgrade() -> None:
-    """A started, not completed, upgrade to the target line can be retried."""
-    policy = UpgradePolicy(
-        line_rule=LineRule(
-            accepted=(FromState("4.20", "4.20.99"),), missing="cluster", message="m"
-        )
-    )
-    entries = [_entry("bootstrap", "4.20"), _started("4.20", "4.21")]
-    result = check_upgrade(policy, entries, _cluster("4.20.50"), "4.21")
-    assert result.allowed
-    assert "retrying the upgrade to 4.21" in result.reason
-
-    entries.append(_entry("bootstrap", "4.20"))
-    result = check_upgrade(policy, entries, _cluster("4.20.50"), "4.21")
-    assert not result.allowed
-
-
-def test_check_errors_while_updating() -> None:
-    """An OpenShift update in progress is an error, not a decision."""
-    with pytest.raises(UpgradePolicyError, match="update is in progress"):
-        check_upgrade(POLICY_421, [], _cluster("4.20.32", progressing=True), "4.21")
-
-
 def test_check_errors_on_bad_cluster_version() -> None:
     """A cluster version that isn't an OpenShift version is an error."""
     with pytest.raises(UpgradePolicyError, match="not an OpenShift version"):
-        check_upgrade(POLICY_421, [], _cluster("latest"), "4.21")
-
-
-def test_check_result_to_dict() -> None:
-    """Serialize the check result with all its facts."""
-    result = check_upgrade(POLICY_421, [], _cluster("4.20.32"), "4.21")
-    assert result.to_dict() == {
-        "allowed": True,
-        "reason": "release line 4.21 accepts upgrades from 4.20",
-        "target_line": "4.21",
-        "installed_line": "4.20",
-        "installed_source": "cluster",
-        "completed_line": None,
-        "cluster_version": "4.20.32",
-        "message": None,
-    }
+        check_upgrade(POLICY_421, [], "latest", "4.21")

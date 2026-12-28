@@ -346,26 +346,22 @@ def test_completed_cluster_version_bad_responses(
     assert cluster.completed_cluster_version() is None
 
 
-def test_cluster_state_reports_progressing(
+def test_read_completed_version(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
-    """Return the completed version and the Progressing condition."""
+    """Return the newest completed version, even while an update is in progress."""
     resource = _cluster_version([
         {"state": "Partial", "version": "4.21.32"},
         {"state": "Completed", "version": "4.20.32"},
     ])
-    resource["status"]["conditions"] = [  # type: ignore[index]
-        {"type": "Available", "status": "True"},
-        {"type": "Progressing", "status": "True"},
-    ]
     mocker.patch.object(cluster, "setup_kubeconfig")
     mocker.patch.object(
         cluster, "run_oc_command", return_value=oc_result(json.dumps(resource))
     )
-    assert cluster.cluster_state() == cluster.ClusterState("4.20.32", progressing=True)
+    assert cluster.read_completed_version() == "4.20.32"
 
 
-def test_cluster_state_raises_without_completed_version(
+def test_read_completed_version_raises_without_completed_version(
     mocker: MockerFixture, oc_result: OcResultFactory
 ) -> None:
     """Raise ClusterVersionError when no version has completed."""
@@ -376,18 +372,4 @@ def test_cluster_state_raises_without_completed_version(
         return_value=oc_result(json.dumps(_cluster_version([]))),
     )
     with pytest.raises(ClusterVersionError, match="no completed version"):
-        cluster.cluster_state()
-
-
-@pytest.mark.parametrize(
-    "resource",
-    [
-        None,
-        {"status": "x"},
-        {"status": {"conditions": "x"}},
-        {"status": {"conditions": ["x", {"type": "Progressing", "status": "False"}]}},
-    ],
-)
-def test_is_progressing_false(resource: object) -> None:
-    """Report no update in progress without a true Progressing condition."""
-    assert cluster.is_progressing(resource) is False
+        cluster.read_completed_version()

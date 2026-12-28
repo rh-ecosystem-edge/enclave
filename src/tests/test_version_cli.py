@@ -9,7 +9,6 @@ from pytest_mock import MockerFixture
 
 from enclave.cli import cli
 from enclave.version import cli as version_cli
-from enclave.version.cluster import ClusterState
 from enclave.version.errors import ClusterVersionError, ReleaseLineError
 from enclave.version.history import history_path, read_entries
 from enclave.version.upgrade_paths import load_policy
@@ -345,15 +344,9 @@ def check_env(mocker: MockerFixture) -> None:
     )
 
 
-def _set_cluster(
-    mocker: MockerFixture, version: str = "4.20.32", *, progressing: bool = False
-) -> None:
-    """Pin the cluster state seen by check-upgrade."""
-    mocker.patch.object(
-        version_cli,
-        "cluster_state",
-        return_value=ClusterState(version=version, progressing=progressing),
-    )
+def _set_cluster(mocker: MockerFixture, version: str = "4.20.32") -> None:
+    """Pin the completed cluster version seen by check-upgrade."""
+    mocker.patch.object(version_cli, "read_completed_version", return_value=version)
 
 
 def _check(wd: Path, *extra: str) -> tuple[int, str]:
@@ -395,20 +388,6 @@ def test_check_upgrade_rejects(mocker: MockerFixture, tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("check_env")
-def test_check_upgrade_json(mocker: MockerFixture, tmp_path: Path) -> None:
-    """Print the check's facts as JSON."""
-    _set_cluster(mocker)
-    code, output = _check(tmp_path, "--format", "json")
-    assert code == 0
-    payload = json.loads(output)
-    assert payload["allowed"] is True
-    assert payload["installed_line"] == "4.20"
-    assert payload["target_line"] == "4.21"
-    assert payload["operation"] == "sync"
-    assert payload["override"] is False
-
-
-@pytest.mark.usefixtures("check_env")
 def test_check_upgrade_override(mocker: MockerFixture, tmp_path: Path) -> None:
     """Warn and pass when the check is skipped."""
     _set_cluster(mocker, "4.20.21")
@@ -422,36 +401,30 @@ def test_check_upgrade_override(mocker: MockerFixture, tmp_path: Path) -> None:
             "--operation",
             "upgrade",
             "--skip-version-check",
-            "--format",
-            "json",
         ],
     )
     assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["allowed"] is False
-    assert payload["override"] is True
+    assert result.stdout == ""
     assert "WARNING: upgrade-path check for upgrade skipped" in result.stderr
+    assert "does not accept installed line 4.20" in result.stderr
 
 
 @pytest.mark.usefixtures("check_env")
 def test_check_upgrade_errors(mocker: MockerFixture, tmp_path: Path) -> None:
-    """Fail on an update in progress, a corrupt history or an unreadable cluster."""
-    _set_cluster(mocker, progressing=True)
-    code, output = _check(tmp_path)
-    assert code == 1
-    assert "cannot check the upgrade path: An OpenShift update is in" in output
-
+    """Fail on a corrupt history or an unreadable cluster."""
     _set_cluster(mocker)
     path = history_path(tmp_path)
     path.parent.mkdir(parents=True)
     path.write_text("not json\n", encoding="utf-8")
     code, output = _check(tmp_path)
     assert code == 1
-    assert "Invalid installation history line" in output
+    assert "cannot check the upgrade path: Invalid installation history" in output
 
     path.unlink()
     mocker.patch.object(
-        version_cli, "cluster_state", side_effect=ClusterVersionError("no kubeconfig")
+        version_cli,
+        "read_completed_version",
+        side_effect=ClusterVersionError("no kubeconfig"),
     )
     code, output = _check(tmp_path)
     assert code == 1
@@ -462,33 +435,11 @@ def test_check_upgrade_errors(mocker: MockerFixture, tmp_path: Path) -> None:
 def test_check_upgrade_error_override(mocker: MockerFixture, tmp_path: Path) -> None:
     """Skipping the check also passes when it cannot run."""
     mocker.patch.object(
-        version_cli, "cluster_state", side_effect=ClusterVersionError("no kubeconfig")
+        version_cli,
+        "read_completed_version",
+        side_effect=ClusterVersionError("no kubeconfig"),
     )
-    code, output = _check(tmp_path, "--skip-version-check", "--format", "json")
+    code, output = _check(tmp_path, "--skip-version-check")
     assert code == 0
-    assert '"override": true' in output
+    assert "WARNING: upgrade-path check for sync skipped" in output
     assert "no kubeconfig" in output
-
-
-@pytest.mark.usefixtures("fixed_code")
-def test_record_started(tmp_path: Path) -> None:
-    """Record a started upgrade, which readers of successes ignore."""
-    wd = str(tmp_path)
-    code, _ = _invoke([
-        "history",
-        "record",
-        "--working-dir",
-        wd,
-        "--op",
-        "upgrade",
-        "--result",
-        "started",
-        "--details",
-        '{"from_line": "4.20", "to_line": "4.21", "override": false}',
-    ])
-    assert code == 0
-    (entry,) = read_entries(history_path(tmp_path))
-    assert entry["result"] == "started"
-    assert entry["details"]["to_line"] == "4.21"
-    _, output = _invoke(["version", "show", "--working-dir", wd])
-    assert output.strip().endswith("last operation: none recorded")

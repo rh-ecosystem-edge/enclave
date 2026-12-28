@@ -16,10 +16,9 @@ looks like this (wrapped here for readability)::
 ``v`` is the entry format version. ``details`` holds operation-specific data.
 ``plugins`` holds the plugin versions the operation mirrored or declared (see
 :mod:`enclave.version.plugins`).
-``cluster_version`` and ``log`` are null when unknown. ``result`` is ``success`` for a completed operation, or ``started`` for an
-upgrade that passed its upgrade-path check and is about to change the site.
-Readers must ignore fields they don't know, and entries whose ``result`` they
-don't handle, so the format can grow without breaking older readers.
+``cluster_version`` and ``log`` are null when unknown. Readers must ignore
+fields they don't know, and entries whose ``result`` is not ``success``, so
+the format can grow without breaking older readers.
 
 The history is a log of what happened, not an inventory of the current state.
 
@@ -46,8 +45,6 @@ logger = logging.getLogger(__name__)
 HISTORY_RELATIVE_PATH = Path("history") / "enclave.jsonl"
 ENTRY_FORMAT_VERSION = 1
 RESULT_SUCCESS = "success"
-RESULT_STARTED = "started"
-RESULTS = (RESULT_SUCCESS, RESULT_STARTED)
 OPERATIONS = (
     "bootstrap",
     "sync",

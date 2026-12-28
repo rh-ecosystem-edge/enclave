@@ -79,8 +79,7 @@ line and identity are printed.
 ## Installation history
 
 Successful operations are recorded in `<workingDir>/history/enclave.jsonl` as described
-below. Failed runs are not recorded, except for the `started` entry an upgrade writes once it
-passes the [upgrade-path check](#upgrade-paths). Keep `workingDir` outside the Enclave directory (the default
+below. Failed runs are not recorded. Keep `workingDir` outside the Enclave directory (the default
 is `$HOME`), so that replacing the Enclave directory during an upgrade leaves the history in place.
 If `workingDir` is the Enclave directory or inside it, copy `<workingDir>/history/` before
 replacing the directory and restore it before running the new release.
@@ -105,7 +104,7 @@ The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per 
 | `v` | Entry format version |
 | `ts` | Completion time (UTC) |
 | `op` | Operation name |
-| `result` | `success`, or `started` for an upgrade that passed the upgrade-path check and is about to change the site |
+| `result` | Always `success` for now |
 | `line`, `identity` | Release line and identity of the code that ran |
 | `cluster_version` | Newest completed OpenShift version of the management cluster, `null` if it couldn't be read |
 | `user` | User that ran the operation |
@@ -119,9 +118,8 @@ The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per 
   reconciled operators (both `false` with `upgrade_mgmt_cluster=false upgrade_operators=false`).
   If you skip either and run the reconcile commands by hand (see the [Upgrade Guide](UPGRADE.md)),
   run `upgrade.sh` again with both enabled once you're done, so that the history records a
-  complete upgrade. The reconciles are idempotent. A `started` upgrade entry holds `from_line`
-  and `to_line`, the installed and release lines of the check, and `override`, whether the check
-  was skipped.
+  complete upgrade. The reconciles are idempotent. `override: true` is added when the
+  [upgrade-path check](#upgrade-paths) was skipped.
 - `sync`: `override: true` when the upgrade-path check was skipped.
 - `deploy-plugin`: `plugin` and `type`. A run whose Ansible tags select only some of the phases
   that change the cluster (`operators`, `post-operators`, `helm`, `deploy`) is recorded too, if a
@@ -193,14 +191,17 @@ The check passes when one of these holds:
 - The installed line is the release line.
 - A `from` entry names the installed line, and the cluster's OpenShift version is at least its
   `cluster_version`.
-- The history has a `started` upgrade to the release line and no completion after it. This lets
-  you retry an upgrade that failed after the management cluster was updated.
+
+The check uses only completed OpenShift versions. During an OpenShift update, it sees the version
+the cluster is updating from, so you can rerun `sync.sh` or `upgrade.sh` before the update
+finishes. A rerun of `upgrade.sh` after a failed or interrupted upgrade passes too: the cluster
+version only moves forward, and the history only records a completed line once the upgrade
+succeeds.
 
 It rejects a cluster on a newer OpenShift minor than the release line. Downgrades are not
 supported. It fails without changing anything when it can't decide:
 
 - the management cluster API can't be reached;
-- an OpenShift update is in progress;
 - the history has an invalid line or an entry format it doesn't support.
 
 A rejection shows the installed line, the release line, the cluster version and the rule's
@@ -216,5 +217,4 @@ enclave version check-upgrade --working-dir <workingDir> --operation upgrade
 
 The history is a log of what happened, not the current state. For example, the enabled plugins
 are still defined by `enabled_plugins` in `config/global.yaml`. Don't edit the file by hand.
-Tools that read it ignore unknown fields and entries whose `result` isn't `success`. The
-exception is the upgrade-path check, which also reads `started` upgrades.
+Tools that read it ignore unknown fields and entries whose `result` isn't `success`.
