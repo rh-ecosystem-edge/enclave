@@ -118,6 +118,18 @@ for profile in "${PROFILES[@]}"; do
         continue
     fi
 
+    # Only these pre-NICo charts should reject the rendered profile.
+    if [[ "$name" == profile-nico && "$CHART_VERSION" =~ ^0\.[45]\.0$ ]]; then
+        if helm template osac "$CHART_DIR" --namespace osac -f "$rendered" >/dev/null 2>"$WORK_DIR/nico.err" ||
+            ! grep -Eiq 'bmf.*additional propert(y|ies).*nico.*not allowed' "$WORK_DIR/nico.err"; then
+            error "Expected chart $CHART_VERSION to reject the unsupported bmf.nico option"
+            failed=1
+        else
+            info "NICo overlay verified. Chart $CHART_VERSION rejects bmf.nico as expected."
+        fi
+        continue
+    fi
+
     # helm template runs values.schema.json validation as a side effect.
     if helm template osac "${CHART_DIR}" --namespace osac -f "${rendered}" >/dev/null; then
         success "Profile '${name}' validated against chart schema"
@@ -132,4 +144,4 @@ if [ "${failed}" -ne 0 ]; then
     exit 1
 fi
 
-success "OSAC values overlay validated against chart ${CHART_VERSION} for all ${#PROFILES[@]} profiles"
+success "OSAC profile checks passed for chart ${CHART_VERSION}"

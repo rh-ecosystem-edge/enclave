@@ -23,7 +23,7 @@
 # VM-based compute.
 #
 # NOTE on 'bmaas' and bare-metal inventory backends (osacBcmEnabled /
-# osacMetal3Enabled / osacNetboxEnabled):
+# osacMetal3Enabled / osacNetboxEnabled / osacNicoEnabled):
 #   - A backend without 'bmaas' is rejected: BMF would not be deployed and the
 #     backend config would be silently ignored.
 #   - 'bmaas' without a backend IS allowed: BMF is scaled to zero replicas
@@ -31,7 +31,7 @@
 #     caas -> (vmaas|bmaas) requirement without real Metal3/BCM/NetBox
 #     infrastructure.
 #   - 'bmaas' with a backend deploys a functional BMF against that backend.
-#   - At most one of BCM, Metal3, or NetBox may be enabled.
+#   - Select at most one of BCM, Metal3, NetBox or NICo.
 # osacProfilesList:
 #   - caas
 #   - bmaas
@@ -97,10 +97,24 @@
 # osacDnsClass: "dns.route53.dns"
 # osacDnsZone: "example.com"
 
+# --- NICo inventory and power management ---
+# Use a chart with bmf.nico and a dedicated Machine pool. Keep real secrets out of source control.
+# osacProfilesList: [bmaas]
+# osacNetworking:
+#   provisioningEnabled: false
+# osacNicoEnabled: true
+# osacNicoUrl: https://nico.example.com
+# osacNicoOrg: osac
+# osacNicoSiteId: "11111111-1111-4111-8111-111111111111"
+# osacNicoTokenUrl: https://sso.example.com/realms/nico/protocol/openid-connect/token
+# osacNicoClientId: osac-bmaas
+# osacNicoClientSecret: '<inject-at-install>'
+# osacNicoMachinePoolSelector:
+#   pool: east
+
 # --- BCM Inventory Backend ---
 # Enable BCM (NVIDIA Base Command Manager) integration for bare metal fulfillment.
 # Requires Metal3 for power management via BareMetalHost CRs.
-# NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
 # Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
 # osacBcmEnabled: true
 
@@ -127,7 +141,6 @@
 # --- Metal3 Inventory Backend ---
 # Enable Metal3 (BareMetalHost) integration for bare metal fulfillment.
 # Uses locally-managed BareMetalHost CRs via the metal3.io API.
-# NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
 # Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
 # osacMetal3Enabled: true
 
@@ -140,7 +153,6 @@
 # --- NetBox Inventory Backend ---
 # Enable NetBox integration for bare metal fulfillment (bmf.netbox.*).
 # Uses NetBox as the inventory source; BareMetalHosts live in bmhNamespace.
-# NOTE: BCM, Metal3, and NetBox are mutually exclusive — only one can be enabled.
 # Enabling a backend also requires 'bmaas' in osacProfilesList (see note above).
 # osacNetboxEnabled: true
 

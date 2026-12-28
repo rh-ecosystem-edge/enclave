@@ -219,6 +219,42 @@ properties:
               const: netris
             provisioningEnabled:
               const: true
+  osacNicoEnabled:
+    type: boolean
+    description: Enable NICo inventory and management for BMaaS.
+  osacNicoUrl:
+    type: string
+    pattern: "^https://[^/\\s:]+(:[0-9]+)?(/[^\\s]*)?$"
+    description: NICo REST API base URL.
+  osacNicoOrg:
+    type: string
+    minLength: 1
+    description: Organization of the NICo tenant dedicated to OSAC.
+  osacNicoSiteId:
+    type: string
+    minLength: 1
+    description: Optional site UUID restricting Machine selection.
+  osacNicoTokenUrl:
+    type: string
+    pattern: "^https://[^/\\s:]+(:[0-9]+)?(/[^\\s]*)?$"
+    description: HTTPS token endpoint for the NICo OAuth client.
+  osacNicoClientId:
+    type: string
+    minLength: 1
+    description: OAuth client ID shared by BMF and AAP.
+  osacNicoClientSecret:
+    type: string
+    minLength: 1
+    writeOnly: true
+    description: OAuth client secret shared by BMF and AAP.
+  osacNicoMachinePoolSelector:
+    type: object
+    minProperties: 1
+    propertyNames:
+      minLength: 1
+    additionalProperties:
+      type: string
+    description: Machine labels identifying the dedicated NICo pool.
   osacBcmEnabled:
     type: boolean
     description: "Enable BCM inventory backend for bare metal fulfillment"
@@ -479,7 +515,33 @@ allOf:
           const: false
         osacMetal3Enabled:
           const: false
-  # A bare-metal inventory backend (BCM, Metal3, or NetBox) requires bmaas in
+  - if:
+      required: [osacNicoEnabled]
+      properties:
+        osacNicoEnabled:
+          const: true
+    then:
+      required:
+        - osacNicoUrl
+        - osacNicoOrg
+        - osacNicoTokenUrl
+        - osacNicoClientId
+        - osacNicoClientSecret
+        - osacNicoMachinePoolSelector
+        - osacNetworking
+      properties:
+        osacNetworking:
+          required: [provisioningEnabled]
+          properties:
+            provisioningEnabled:
+              const: false
+        osacBcmEnabled:
+          const: false
+        osacMetal3Enabled:
+          const: false
+        osacNetboxEnabled:
+          const: false
+  # A bare-metal inventory backend requires bmaas in
   # osacProfilesList. This is an enclave-level constraint on enclave config vars
   # only (no coupling to the upstream chart schema, which enforces neither):
   #   - a backend without bmaas => BMF is not deployed and the backend config is
@@ -488,9 +550,13 @@ allOf:
   # case the template scales BMF to zero replicas (mirroring upstream caas-ci),
   # so it registers its API without crash-looping against absent BM infra. This
   # lets caas be satisfied via the chart's caas -> (vmaas|bmaas) requirement
-  # without provisioning real Metal3/BCM/NetBox infrastructure.
+  # without provisioning real hardware.
   - if:
       anyOf:
+        - required: [osacNicoEnabled]
+          properties:
+            osacNicoEnabled:
+              const: true
         - required:
             - osacBcmEnabled
           properties:

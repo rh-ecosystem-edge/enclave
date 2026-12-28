@@ -84,6 +84,7 @@
 # --- Values ---
 
 - name: "Helm | Render values template"
+  no_log: true
   ansible.builtin.template:
     src: "{{ plugin_dir }}/{{ helm_chart.valuesTemplate }}"
     dest: "{{ workingDir }}/helm-values-{{ plugin_name }}-{{ helm_chart.release }}.yaml"
