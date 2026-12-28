@@ -9,6 +9,7 @@ from pytest_mock import MockerFixture
 
 from enclave.cli import cli
 from enclave.version import cli as version_cli
+from enclave.version.cluster import ClusterVersions
 from enclave.version.errors import ClusterVersionError, ReleaseLineError
 from enclave.version.history import history_path, read_entries
 from enclave.version.upgrade_paths import load_policy
@@ -344,9 +345,15 @@ def check_env(mocker: MockerFixture) -> None:
     )
 
 
-def _set_cluster(mocker: MockerFixture, version: str = "4.20.32") -> None:
-    """Pin the completed cluster version seen by check-upgrade."""
-    mocker.patch.object(version_cli, "read_completed_version", return_value=version)
+def _set_cluster(
+    mocker: MockerFixture, version: str = "4.20.32", desired: str | None = None
+) -> None:
+    """Pin the cluster versions seen by check-upgrade."""
+    mocker.patch.object(
+        version_cli,
+        "read_cluster_versions",
+        return_value=ClusterVersions(completed=version, desired=desired or version),
+    )
 
 
 def _check(wd: Path, *extra: str) -> tuple[int, str]:
@@ -384,7 +391,18 @@ def test_check_upgrade_rejects(mocker: MockerFixture, tmp_path: Path) -> None:
     assert "Enclave sync rejected: release line 4.21 does not accept" in output
     assert "cluster OpenShift 4.20.21" in output
     assert "OpenShift 4.20.32 or later" in output
-    assert "Nothing was changed" in output
+    assert "Nothing was changed on the management cluster" in output
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_rejects_update_to_newer_minor(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Show the version the cluster is updating to when it is newer."""
+    _set_cluster(mocker, "4.21.32", "4.22.22")
+    code, output = _check(tmp_path)
+    assert code == 1
+    assert "cluster OpenShift 4.21.32 (updating to 4.22.22)" in output
 
 
 @pytest.mark.usefixtures("check_env")
@@ -423,7 +441,7 @@ def test_check_upgrade_errors(mocker: MockerFixture, tmp_path: Path) -> None:
     path.unlink()
     mocker.patch.object(
         version_cli,
-        "read_completed_version",
+        "read_cluster_versions",
         side_effect=ClusterVersionError("no kubeconfig"),
     )
     code, output = _check(tmp_path)
@@ -436,7 +454,7 @@ def test_check_upgrade_error_override(mocker: MockerFixture, tmp_path: Path) -> 
     """Skipping the check also passes when it cannot run."""
     mocker.patch.object(
         version_cli,
-        "read_completed_version",
+        "read_cluster_versions",
         side_effect=ClusterVersionError("no kubeconfig"),
     )
     code, output = _check(tmp_path, "--skip-version-check")

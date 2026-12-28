@@ -2,10 +2,12 @@
 
 The version is the newest entry in the ClusterVersion ``status.history`` list
 whose state is ``Completed``. The list is ordered newest first.
-``status.desired`` is not used: during an in-flight upgrade it already names
-the target release, which the cluster has not reached yet.
+``status.desired`` is not the completed version: during an in-flight upgrade
+it already names the target release, which the cluster has not reached yet.
+:func:`read_cluster_versions` returns it separately, as the version the
+cluster is at or updating to.
 
-:func:`read_completed_version` returns the version and raises
+:func:`read_cluster_versions` and :func:`read_completed_version` raise
 :class:`~enclave.version.errors.ClusterVersionError` when it cannot read it:
 a missing kubeconfig, a missing ``oc`` binary, an unreachable API or an
 unexpected response. :func:`completed_cluster_version` is the best-effort variant: it
@@ -15,6 +17,7 @@ rest of their data anyway.
 
 import json
 import logging
+from dataclasses import dataclass
 
 from enclave.utils import (
     KubeconfigNotFoundError,
@@ -26,6 +29,14 @@ from enclave.version.errors import ClusterVersionError
 logger = logging.getLogger(__name__)
 
 OC_REQUEST_TIMEOUT = "15s"
+
+
+@dataclass(frozen=True)
+class ClusterVersions:
+    """Completed OpenShift version of the cluster and the one it is heading to."""
+
+    completed: str
+    desired: str | None
 
 
 def _read_cluster_version() -> object:
@@ -62,16 +73,26 @@ def _read_cluster_version() -> object:
         raise ClusterVersionError(f"invalid JSON: {exc}") from exc
 
 
+def read_cluster_versions() -> ClusterVersions:
+    """Return the completed and desired OpenShift versions of the cluster.
+
+    Raises ClusterVersionError when the ClusterVersion cannot be read or
+    reports no completed version.
+    """
+    resource = _read_cluster_version()
+    completed = newest_completed_version(resource)
+    if completed is None:
+        raise ClusterVersionError("ClusterVersion reports no completed version")
+    return ClusterVersions(completed=completed, desired=desired_version(resource))
+
+
 def read_completed_version() -> str:
     """Return the newest completed OpenShift version of the cluster.
 
     Raises ClusterVersionError when the ClusterVersion cannot be read or
     reports no completed version.
     """
-    version = newest_completed_version(_read_cluster_version())
-    if version is None:
-        raise ClusterVersionError("ClusterVersion reports no completed version")
-    return version
+    return read_cluster_versions().completed
 
 
 def completed_cluster_version() -> str | None:
@@ -98,3 +119,13 @@ def newest_completed_version(cluster_version: object) -> str | None:
         if isinstance(version, str) and version:
             return version
     return None
+
+
+def desired_version(cluster_version: object) -> str | None:
+    """Return ``status.desired.version`` of a ClusterVersion resource, or None."""
+    if not isinstance(cluster_version, dict):
+        return None
+    status = cluster_version.get("status")
+    desired = status.get("desired") if isinstance(status, dict) else None
+    version = desired.get("version") if isinstance(desired, dict) else None
+    return version if isinstance(version, str) and version else None

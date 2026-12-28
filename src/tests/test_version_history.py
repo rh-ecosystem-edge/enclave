@@ -219,6 +219,9 @@ def test_read_strict_accepts_valid_entries(tmp_path: Path) -> None:
     assert [entry["op"] for entry in entries] == ["bootstrap", "sync"]
 
 
+SUCCESS_SYNC = '{"v": 1, "op": "sync", "result": "success", "line": "4.21"'
+
+
 @pytest.mark.parametrize(
     ("content", "message"),
     [
@@ -226,6 +229,21 @@ def test_read_strict_accepts_valid_entries(tmp_path: Path) -> None:
         ('{"v": 2, "op": "sync"}\n', "Unsupported installation history entry"),
         ('{"op": "sync"}\n', "Unsupported installation history entry"),
         ('{"v": true, "op": "sync"}\n', "Unsupported installation history entry"),
+        ('{"v": 1}\n', "Malformed .*:1: 'op' must be a string"),
+        ('{"v": 1, "op": "sync"}\n', "'result' must be a string"),
+        (
+            f'{SUCCESS_SYNC}, "details": []}}\n',
+            "'details' must be an object",
+        ),
+        (
+            f'{SUCCESS_SYNC}, "cluster_version": 4.21}}\n',
+            "'cluster_version' must be a string or null",
+        ),
+        ('{"v": 1, "op": "sync", "result": "success"}\n', "'line' must be"),
+        (
+            '{"v": 1, "op": "sync", "result": "success", "line": "4.21.1"}\n',
+            "'line' must be",
+        ),
     ],
 )
 def test_read_strict_rejects_bad_lines(
@@ -236,3 +254,17 @@ def test_read_strict_rejects_bad_lines(
     path.write_text(content, encoding="utf-8")
     with pytest.raises(HistoryError, match=message):
         read_entries(path, strict=True)
+
+
+def test_read_strict_accepts_unknown_operations(tmp_path: Path) -> None:
+    """Strict reads keep unknown operations and non-success entries without a line."""
+    path = tmp_path / "history.jsonl"
+    path.write_text(
+        '{"v": 1, "op": "future-op", "result": "success", "line": "4.22"}\n'
+        '{"v": 1, "op": "upgrade", "result": "failure"}\n',
+        encoding="utf-8",
+    )
+    assert [entry["op"] for entry in read_entries(path, strict=True)] == [
+        "future-op",
+        "upgrade",
+    ]

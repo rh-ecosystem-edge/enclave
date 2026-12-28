@@ -19,18 +19,20 @@ dimension so far::
   :mod:`enclave.version.installed`) and the cluster's completed OpenShift
   minor. Without a completed line, ``missing: cluster`` uses the cluster minor
   instead, and ``missing: reject`` rejects.
-* A cluster whose OpenShift minor is newer than this release line is rejected:
+* A cluster whose completed OpenShift minor, or the minor it is updating to
+  (``status.desired``), is newer than this release line is rejected:
   downgrades are not supported.
 * A site already on this release line passes.
 * A site on an older line passes when a ``from`` entry names that line and the
-  cluster's completed OpenShift version is at least its ``cluster_version``.
+  cluster's completed OpenShift version is at least its ``cluster_version``
+  (a prerelease of that version is lower).
 
-Only completed versions are used, so an OpenShift update in progress doesn't
-change the outcome until it completes. An invalid policy or an unparseable
-cluster version raises :class:`~enclave.version.errors.UpgradePolicyError`.
+Apart from the downgrade guard, only completed versions are used, so an
+OpenShift update towards this release line doesn't change the outcome until
+it completes. An invalid policy or an unparseable cluster version raises
+:class:`~enclave.version.errors.UpgradePolicyError`.
 """
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,12 +40,12 @@ from typing import Any
 import jsonschema
 import yaml
 
-from enclave.utils import package_data_path
+from enclave.utils import SemverKey, package_data_path, semver_key
+from enclave.version.cluster import ClusterVersions
 from enclave.version.errors import UpgradePolicyError
 from enclave.version.installed import completed_line, line_key
 from enclave.version.line import minor_of
 
-VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 MISSING_CLUSTER = "cluster"
 SOURCE_HISTORY = "history"
 SOURCE_CLUSTER = "cluster"
@@ -84,6 +86,7 @@ class CheckResult:
     installed_source: str | None
     completed_line: str | None
     cluster_version: str
+    desired_version: str | None = None
     message: str | None = None
 
 
@@ -142,16 +145,25 @@ def load_policy(
     )
 
 
-def version_key(version: str) -> tuple[int, int, int]:
-    """Return a sortable key for an OpenShift version, ignoring any suffix.
+def version_key(version: str) -> SemverKey:
+    """Return a sortable key for an OpenShift version.
 
-    Raises UpgradePolicyError when ``version`` does not start with
-    major.minor.patch.
+    A prerelease sorts below its release (4.20.32-rc.0 < 4.20.32). Raises
+    UpgradePolicyError when ``version`` is not an OpenShift version.
     """
-    match = VERSION_PATTERN.match(version)
-    if match is None:
+    if minor_of(version) is None:
         raise UpgradePolicyError(f"{version!r} is not an OpenShift version")
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+    return semver_key(version)
+
+
+def _minor(version: str) -> str:
+    """Return the minor of a cluster version; raise UpgradePolicyError if invalid."""
+    minor = minor_of(version)
+    if minor is None:
+        raise UpgradePolicyError(
+            f"Cluster version {version!r} is not an OpenShift version"
+        )
+    return minor
 
 
 def _installed(
@@ -179,21 +191,18 @@ def _accepts(state: FromState, installed_line: str, cluster_version: str) -> boo
 def check_upgrade(
     policy: UpgradePolicy,
     entries: list[dict[str, Any]],
-    cluster_version: str,
+    cluster: ClusterVersions,
     target_line: str,
 ) -> CheckResult:
     """Check whether release line ``target_line`` accepts the installation.
 
-    ``entries`` is the installation history, oldest first, and
-    ``cluster_version`` the newest completed OpenShift version of the
-    management cluster. Raises UpgradePolicyError when the cluster version
-    cannot be parsed.
+    ``entries`` is the installation history, oldest first, and ``cluster`` the
+    completed and desired OpenShift versions of the management cluster.
+    Raises UpgradePolicyError when a cluster version cannot be parsed.
     """
-    cluster_minor = minor_of(cluster_version)
-    if cluster_minor is None:
-        raise UpgradePolicyError(
-            f"Cluster version {cluster_version!r} is not an OpenShift version"
-        )
+    cluster_version = cluster.completed
+    cluster_minor = _minor(cluster_version)
+    desired_minor = _minor(cluster.desired) if cluster.desired else None
 
     rule = policy.line_rule
     completed = completed_line(entries)
@@ -211,6 +220,7 @@ def check_upgrade(
             installed_source=installed[1] if installed else None,
             completed_line=completed,
             cluster_version=cluster_version,
+            desired_version=cluster.desired,
             message=message,
         )
 
@@ -218,6 +228,12 @@ def check_upgrade(
         return result(
             f"the management cluster runs OpenShift {cluster_version}, newer "
             f"than release line {target_line}; downgrades are not supported",
+            allowed=False,
+        )
+    if desired_minor is not None and line_key(desired_minor) > line_key(target_line):
+        return result(
+            f"the management cluster is updating to OpenShift {cluster.desired}, "
+            f"newer than release line {target_line}; downgrades are not supported",
             allowed=False,
         )
     if installed is None:

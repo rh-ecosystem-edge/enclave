@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -373,3 +374,30 @@ def test_read_completed_version_raises_without_completed_version(
     )
     with pytest.raises(ClusterVersionError, match="no completed version"):
         cluster.read_completed_version()
+
+
+def test_read_cluster_versions(
+    mocker: MockerFixture, oc_result: OcResultFactory
+) -> None:
+    """Return the completed version and the version the cluster is heading to."""
+    resource: dict[str, Any] = _cluster_version([
+        {"state": "Partial", "version": "4.22.22"},
+        {"state": "Completed", "version": "4.21.32"},
+    ])
+    resource["status"]["desired"] = {"version": "4.22.22"}
+    mocker.patch.object(cluster, "setup_kubeconfig")
+    mocker.patch.object(
+        cluster, "run_oc_command", return_value=oc_result(json.dumps(resource))
+    )
+    assert cluster.read_cluster_versions() == cluster.ClusterVersions(
+        completed="4.21.32", desired="4.22.22"
+    )
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [None, {"status": "x"}, {"status": {"desired": "x"}}, {"status": {"desired": {}}}],
+)
+def test_desired_version_none(resource: object) -> None:
+    """Return None without a usable status.desired.version."""
+    assert cluster.desired_version(resource) is None

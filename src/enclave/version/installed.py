@@ -1,23 +1,25 @@
 """Derive the completed Enclave release line from the installation history.
 
 An installation completes a release line L when one of these operations
-succeeds on line L:
+succeeds on line L and leaves the management cluster on OpenShift L (the
+entry's ``cluster_version``):
 
 * ``bootstrap`` or ``deploy-cluster`` (a fresh install), or
 * ``upgrade`` with both ``details.mgmt_cluster`` and ``details.operators``
   true (the management cluster and the operators were both reconciled).
 
 Syncs, plugin operations and upgrades with a phase disabled never complete a
-line, so extracting or syncing a newer bundle does not change it.
+line, so extracting or syncing a newer bundle does not change it. Neither
+does a run that left OpenShift on another minor (an OpenShift version
+override) or whose cluster version could not be read; a later manual
+OpenShift update does not turn such a run into a completion.
 """
 
-import re
 from typing import Any
 
-from enclave.version.errors import HistoryError
 from enclave.version.history import RESULT_SUCCESS
+from enclave.version.line import LINE_PATTERN, minor_of
 
-LINE_PATTERN = re.compile(r"(\d+)\.(\d+)")
 FRESH_INSTALL_OPERATIONS = ("bootstrap", "deploy-cluster")
 UPGRADE_PHASES = ("mgmt_cluster", "operators")
 
@@ -37,6 +39,11 @@ def is_completion(entry: dict[str, Any]) -> bool:
     """Return True if ``entry`` is a successful operation that completes a line."""
     if entry.get("result") != RESULT_SUCCESS:
         return False
+    cluster_version = entry.get("cluster_version")
+    if not isinstance(cluster_version, str):
+        return False
+    if minor_of(cluster_version) != entry.get("line"):
+        return False
     operation = entry.get("op")
     if operation in FRESH_INSTALL_OPERATIONS:
         return True
@@ -51,17 +58,9 @@ def is_completion(entry: dict[str, Any]) -> bool:
 def completed_line(entries: list[dict[str, Any]]) -> str | None:
     """Return the line of the newest completion in ``entries``, or None.
 
-    ``entries`` are ordered oldest first. Raises HistoryError when the newest
-    completion does not name a valid release line.
+    ``entries`` are ordered oldest first.
     """
     for entry in reversed(entries):
-        if not is_completion(entry):
-            continue
-        line = entry.get("line")
-        if not isinstance(line, str) or LINE_PATTERN.fullmatch(line) is None:
-            raise HistoryError(
-                f"Installation history entry {entry.get('op')} at "
-                f"{entry.get('ts')} has an invalid line {line!r}"
-            )
-        return line
+        if is_completion(entry):
+            return str(entry["line"])
     return None

@@ -167,6 +167,6 @@
           {{
             {'mgmt_cluster': upgrade_mgmt_cluster | default(true) | bool,
              'operators': upgrade_operators | default(true) | bool}
-            | combine({'override': true} if (enclave_skip_version_check | default(false) | bool) else {})
+            | combine({'skip_version_check': true} if (enclave_skip_version_check | default(false) | bool) else {})
           }}
         enclave_operation_declared_plugins: "{{ history_reconciled_plugins | default([]) }}"

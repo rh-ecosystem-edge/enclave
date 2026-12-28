@@ -5,7 +5,8 @@ from typing import Any
 
 import pytest
 
-from enclave.version.errors import HistoryError, UpgradePolicyError
+from enclave.version.cluster import ClusterVersions
+from enclave.version.errors import UpgradePolicyError
 from enclave.version.installed import (
     completed_line,
     is_completion,
@@ -30,25 +31,51 @@ POLICY_421 = UpgradePolicy(
 )
 
 
+ON_LINE = "on-line"
+
+
 def _entry(
-    op: str, line: str, result: str = "success", **details: object
+    op: str,
+    line: str,
+    result: str = "success",
+    *,
+    cluster_version: str | None = ON_LINE,
+    **details: object,
 ) -> dict[str, Any]:
-    """Build a history entry dictionary."""
+    """Build a history entry; its cluster version defaults to ``<line>.32``."""
     return {
         "v": 1,
         "ts": "2026-12-28T10:00:00Z",
         "op": op,
         "result": result,
         "line": line,
+        "cluster_version": f"{line}.32"
+        if cluster_version == ON_LINE
+        else cluster_version,
         "details": details,
     }
 
 
 def _upgrade(
-    line: str, *, mgmt_cluster: bool = True, operators: bool = True
+    line: str,
+    *,
+    mgmt_cluster: bool = True,
+    operators: bool = True,
+    cluster_version: str | None = ON_LINE,
 ) -> dict[str, Any]:
     """Build a successful upgrade entry with the given phases."""
-    return _entry("upgrade", line, mgmt_cluster=mgmt_cluster, operators=operators)
+    return _entry(
+        "upgrade",
+        line,
+        cluster_version=cluster_version,
+        mgmt_cluster=mgmt_cluster,
+        operators=operators,
+    )
+
+
+def _cluster(completed: str, desired: str | None = None) -> ClusterVersions:
+    """Build the cluster versions; the desired version defaults to the completed."""
+    return ClusterVersions(completed=completed, desired=desired or completed)
 
 
 # --- installed line ---
@@ -74,6 +101,12 @@ def test_line_key() -> None:
         (_entry("sync", "4.21"), False),
         (_entry("deploy-plugin", "4.21"), False),
         (_entry("bootstrap", "4.20", "failure"), False),
+        # The run left OpenShift on another minor (a version override).
+        (_upgrade("4.21", cluster_version="4.20.32"), False),
+        (_entry("bootstrap", "4.21", cluster_version="4.20.32"), False),
+        # The cluster version couldn't be read.
+        (_upgrade("4.21", cluster_version=None), False),
+        (_upgrade("4.21", cluster_version="latest"), False),
     ],
 )
 def test_is_completion(entry: dict[str, Any], expected: bool) -> None:
@@ -94,10 +127,13 @@ def test_completed_line_ignores_syncs_and_partial_upgrades() -> None:
     assert completed_line([]) is None
 
 
-def test_completed_line_rejects_invalid_line() -> None:
-    """Raise HistoryError when the newest completion has no valid line."""
-    with pytest.raises(HistoryError, match="invalid line"):
-        completed_line([_entry("bootstrap", "latest")])
+def test_completed_line_skips_runs_on_another_minor() -> None:
+    """A full upgrade left on another OpenShift minor doesn't complete its line."""
+    entries = [
+        _entry("bootstrap", "4.20"),
+        _upgrade("4.21", cluster_version="4.20.32"),
+    ]
+    assert completed_line(entries) == "4.20"
 
 
 # --- policy ---
@@ -171,9 +207,10 @@ def test_policy_missing_file(tmp_path: Path) -> None:
 
 
 def test_version_key() -> None:
-    """Compare OpenShift versions numerically, ignoring suffixes."""
+    """Compare OpenShift versions numerically, prereleases below their release."""
     assert version_key("4.20.9") < version_key("4.20.32")
-    assert version_key("4.21.0-ec.2") == (4, 21, 0)
+    assert version_key("4.20.31") < version_key("4.20.32-rc.0")
+    assert version_key("4.20.32-rc.0") < version_key("4.20.32")
     with pytest.raises(UpgradePolicyError, match="not an OpenShift version"):
         version_key("latest")
 
@@ -207,15 +244,20 @@ def test_version_key() -> None:
         ([_entry("bootstrap", "4.21")], "4.21.32", "4.21", "history"),
         # Legacy site already on 4.21.
         ([], "4.21.32", "4.21", "cluster"),
-        # Completion recorded on 4.21 with a 4.20 OpenShift override.
-        ([_entry("bootstrap", "4.21")], "4.20.32", "4.20", "cluster"),
+        # 4.21 run with a 4.20 OpenShift override: no completion, legacy.
+        (
+            [_entry("bootstrap", "4.21", cluster_version="4.20.32")],
+            "4.20.32",
+            "4.20",
+            "cluster",
+        ),
     ],
 )
 def test_check_allows(
     entries: list[dict[str, Any]], cluster_version: str, installed: str, source: str
 ) -> None:
     """Accept installations on the 4.21 line or a 4.20.32+ predecessor."""
-    result = check_upgrade(POLICY_421, entries, cluster_version, "4.21")
+    result = check_upgrade(POLICY_421, entries, _cluster(cluster_version), "4.21")
     assert result.allowed, result.reason
     assert (result.installed_line, result.installed_source) == (installed, source)
     assert result.message is None
@@ -229,13 +271,15 @@ def test_check_allows(
         ([_entry("bootstrap", "4.20")], "4.20.21", "does not accept installed line"),
         # Two lines behind.
         ([], "4.19.40", "does not accept installed line 4.19"),
+        # A prerelease of the minimum version.
+        ([], "4.20.32-rc.0", "does not accept installed line 4.20"),
     ],
 )
 def test_check_rejects_with_message(
     entries: list[dict[str, Any]], cluster_version: str, reason: str
 ) -> None:
     """Reject unsupported predecessors and show the rule's message."""
-    result = check_upgrade(POLICY_421, entries, cluster_version, "4.21")
+    result = check_upgrade(POLICY_421, entries, _cluster(cluster_version), "4.21")
     assert not result.allowed
     assert reason in result.reason
     assert result.message == MESSAGE
@@ -244,7 +288,7 @@ def test_check_rejects_with_message(
 def test_check_rejects_newer_cluster() -> None:
     """Reject a cluster on a newer OpenShift minor than the release line."""
     entries = [_entry("bootstrap", "4.22")]
-    result = check_upgrade(POLICY_421, entries, "4.22.3", "4.21")
+    result = check_upgrade(POLICY_421, entries, _cluster("4.22.3"), "4.21")
     assert not result.allowed
     assert "downgrades are not supported" in result.reason
     assert result.message is None
@@ -258,7 +302,7 @@ def test_history_wins_over_manual_cluster_update() -> None:
         )
     )
     entries = [_entry("bootstrap", "4.20"), _entry("sync", "4.21")]
-    result = check_upgrade(policy, entries, "4.21.32", "4.22")
+    result = check_upgrade(policy, entries, _cluster("4.21.32"), "4.22")
     assert not result.allowed
     assert (result.installed_line, result.installed_source) == ("4.20", "history")
 
@@ -268,7 +312,7 @@ def test_check_missing_reject() -> None:
     policy = UpgradePolicy(
         line_rule=LineRule(accepted=(), missing="reject", message="m")
     )
-    result = check_upgrade(policy, [_entry("sync", "4.21")], "4.21.1", "4.21")
+    result = check_upgrade(policy, [_entry("sync", "4.21")], _cluster("4.21.1"), "4.21")
     assert not result.allowed
     assert "no completed Enclave line" in result.reason
     assert result.installed_line is None
@@ -278,4 +322,51 @@ def test_check_missing_reject() -> None:
 def test_check_errors_on_bad_cluster_version() -> None:
     """A cluster version that isn't an OpenShift version is an error."""
     with pytest.raises(UpgradePolicyError, match="not an OpenShift version"):
-        check_upgrade(POLICY_421, [], "latest", "4.21")
+        check_upgrade(POLICY_421, [], _cluster("latest"), "4.21")
+
+
+def test_check_errors_on_bad_desired_version() -> None:
+    """A desired version that isn't an OpenShift version is an error."""
+    with pytest.raises(UpgradePolicyError, match="not an OpenShift version"):
+        check_upgrade(POLICY_421, [], _cluster("4.20.32", "latest"), "4.21")
+
+
+def test_check_rejects_update_to_newer_minor() -> None:
+    """Reject an older bundle while OpenShift updates to a newer minor."""
+    entries = [_entry("bootstrap", "4.21")]
+    result = check_upgrade(POLICY_421, entries, _cluster("4.21.32", "4.22.22"), "4.21")
+    assert not result.allowed
+    assert "is updating to OpenShift 4.22.22" in result.reason
+    assert result.desired_version == "4.22.22"
+
+
+def test_check_allows_update_to_release_line() -> None:
+    """An OpenShift update to the release line doesn't block reruns."""
+    entries = [_entry("bootstrap", "4.20")]
+    result = check_upgrade(POLICY_421, entries, _cluster("4.20.32", "4.21.32"), "4.21")
+    assert result.allowed
+    assert result.installed_line == "4.20"
+
+
+def test_check_without_desired_version() -> None:
+    """A ClusterVersion without a desired version uses the completed one only."""
+    result = check_upgrade(
+        POLICY_421, [], ClusterVersions(completed="4.20.32", desired=None), "4.21"
+    )
+    assert result.allowed
+
+
+def test_history_required_rejects_bridge_on_another_minor() -> None:
+    """A 4.21 run left on OpenShift 4.20, then updated by hand, isn't a bridge."""
+    policy = UpgradePolicy(
+        line_rule=LineRule(
+            accepted=(FromState("4.21", None),), missing="reject", message="m"
+        )
+    )
+    entries = [_upgrade("4.21", cluster_version="4.20.32")]
+    result = check_upgrade(policy, entries, _cluster("4.21.32"), "4.22")
+    assert not result.allowed
+    assert "no completed Enclave line" in result.reason
+
+    entries.append(_upgrade("4.21"))
+    assert check_upgrade(policy, entries, _cluster("4.21.32"), "4.22").allowed

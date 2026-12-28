@@ -44,7 +44,7 @@ Each release accepts upgrades only from the installations listed in its upgrade 
 [Upgrade paths](VERSION_AND_HISTORY.md#upgrade-paths)). The 4.21 release accepts installations on
 the 4.20 line whose management cluster runs OpenShift 4.20.32 or later. Upgrade to that version
 with the latest 4.20 release before using the 4.21 tarball. `sync.sh` and `upgrade.sh` reject
-other installations before changing anything.
+other installations before changing the management cluster or the mirror registry.
 
 1. **Sync current release contents**
 

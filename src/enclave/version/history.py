@@ -24,8 +24,11 @@ The history is a log of what happened, not an inventory of the current state.
 
 Appends hold an exclusive ``flock`` on the file so concurrent operations
 cannot interleave lines, and are flushed with ``fsync`` before returning.
-Reads hold a shared lock and skip lines that are not valid JSON objects, or,
-in strict mode, reject them and entries with an unsupported ``v``.
+Reads hold a shared lock and skip lines that are not valid JSON objects. In
+strict mode they reject those lines, entries with an unsupported ``v``, and
+entries whose ``op``, ``result``, ``line``, ``cluster_version`` or
+``details`` have the wrong type (``line`` must be a release line on
+successful entries).
 """
 
 import fcntl
@@ -39,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from enclave.version.errors import HistoryError
+from enclave.version.line import LINE_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +235,29 @@ def _check_strict(path: Path, number: int, entry: dict[str, Any] | None) -> None
             f"{path}:{number}; this Enclave release reads "
             f"v={ENTRY_FORMAT_VERSION}"
         )
+    problem = _field_problem(entry)
+    if problem is not None:
+        raise HistoryError(
+            f"Malformed installation history entry at {path}:{number}: {problem}"
+        )
+
+
+def _field_problem(entry: dict[str, Any]) -> str | None:
+    """Return what is wrong with the fields of ``entry``, or None if nothing."""
+    for name in ("op", "result"):
+        if not isinstance(entry.get(name), str):
+            return f"{name!r} must be a string"
+    if "details" in entry and not isinstance(entry["details"], dict):
+        return "'details' must be an object"
+    cluster_version = entry.get("cluster_version")
+    if cluster_version is not None and not isinstance(cluster_version, str):
+        return "'cluster_version' must be a string or null"
+    line = entry.get("line")
+    if entry["result"] == RESULT_SUCCESS and (
+        not isinstance(line, str) or LINE_PATTERN.fullmatch(line) is None
+    ):
+        return f"'line' must be a release line such as \"4.21\", not {line!r}"
+    return None
 
 
 def last_success_in(entries: list[dict[str, Any]]) -> dict[str, Any] | None:

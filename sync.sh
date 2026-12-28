@@ -137,7 +137,7 @@ echo "Checking upgrade path .. " | tee -a "${log}"
     record_args=()
     if [ "${SKIP_VERSION_CHECK:-false}" = "true" ]; then
         check_upgrade_args+=(--skip-version-check)
-        record_args=(-e '{"enclave_operation_details": {"override": true}}')
+        record_args=(-e '{"enclave_operation_details": {"skip_version_check": true}}')
     fi
     PATH="${workingDir}/bin:${PATH}" \
         KUBECONFIG="${workingDir}/ocp-cluster/auth/kubeconfig" \

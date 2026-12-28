@@ -32,7 +32,7 @@ import click
 import yaml
 
 from enclave.utils import enclave_checkout_root
-from enclave.version.cluster import completed_cluster_version, read_completed_version
+from enclave.version.cluster import completed_cluster_version, read_cluster_versions
 from enclave.version.errors import VersionError
 from enclave.version.history import (
     OPERATIONS,
@@ -177,10 +177,10 @@ def _describe_check(result: CheckResult) -> str:
     installed = result.installed_line or "unknown"
     if result.installed_source:
         installed += f" (from the {result.installed_source})"
-    return (
-        f"installed line {installed}, release line {result.target_line}, "
-        f"cluster OpenShift {result.cluster_version}"
-    )
+    cluster = f"cluster OpenShift {result.cluster_version}"
+    if result.desired_version and result.desired_version != result.cluster_version:
+        cluster += f" (updating to {result.desired_version})"
+    return f"installed line {installed}, release line {result.target_line}, {cluster}"
 
 
 def _warn_skipped(operation: str, problem: str) -> None:
@@ -221,7 +221,7 @@ def check_upgrade_command(
         result = check_upgrade(
             load_policy(),
             read_entries(history_path(working_dir), strict=True),
-            read_completed_version(),
+            read_cluster_versions(),
             release_line(),
         )
     except VersionError as exc:
@@ -242,7 +242,8 @@ def check_upgrade_command(
         return
     raise click.ClickException(
         f"Enclave {operation} rejected: {problem}\n"
-        "Nothing was changed. Use --skip-version-check to override."
+        "Nothing was changed on the management cluster or in the mirror "
+        "registry. Use --skip-version-check to override."
     )
 
 
