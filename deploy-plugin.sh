@@ -37,22 +37,27 @@ if [[ -z "$working_dir" ]]; then
     fi
 fi
 
+lck="$HOME/.lck-rh-lz"
+if ! (set -o noclobber; : > "$lck") 2>/dev/null; then
+    if [[ -e "$lck" || -L "$lck" ]]; then
+        printf 'Existing lock %s found, exiting\n' "$lck" >&2
+    else
+        printf 'Error: cannot create lock file: %s\n' "$lck" >&2
+    fi
+    exit 1
+fi
+trap 'rm -f -- "$lck"' EXIT
+
 log_dir="${working_dir}/logs"
 mkdir -p -- "$log_dir"
 log_dir=$(cd -- "$log_dir" && pwd -P)
 timestamp=$(date +%Y%m%d_%H%M%S)
 log="${log_dir}/${timestamp}-deploy-plugin-${plugin_name}"
-attempt=0
-while ! (umask 077; set -o noclobber; : > "$log") 2>/dev/null; do
-    if [[ ! -e "$log" && ! -L "$log" ]]; then
-        printf 'Error: cannot create log file: %s\n' "$log" >&2
-        exit 1
-    fi
-    attempt=$((attempt + 1))
-    log="${log_dir}/${timestamp}.${attempt}-deploy-plugin-${plugin_name}"
-done
+if ! (umask 077; set -o noclobber; date > "$log"); then
+    printf 'Error: cannot create log file: %s\n' "$log" >&2
+    exit 1
+fi
 
-date > "$log"
 printf 'Plugin deployment log: %s\n' "$log"
 export ANSIBLE_LOG_PATH="$log"
-exec make deploy-plugin "$@" "WORKING_DIR=$working_dir" "PLUGIN=$plugin_name"
+make deploy-plugin "$@" "WORKING_DIR=$working_dir" "PLUGIN=$plugin_name"
