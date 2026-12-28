@@ -1,6 +1,7 @@
 #!/bin/bash -e
 set -o pipefail
 set -e
+export TZ=UTC0
 
 if [ "$(id -u)" -eq 0 ]; then
     echo "Error: This script must not be run as root (it invokes sudo where needed)."

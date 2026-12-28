@@ -49,6 +49,8 @@
 - name: Run oc-mirror for plugin
   block:
     - name: Run oc-mirror for plugin {{ plugin_name }}
+      environment:
+        TZ: UTC0
       ansible.builtin.shell: |
         echo "===== oc-mirror attempt started at $(date -Is) =====" >> {{ _oc_mirror_plugin_log }}
         {{ workingDir }}/bin/oc-mirror --v2 \
@@ -251,6 +253,8 @@
     - r_plugin_mirror is success
   block:
     - name: Run oc-mirror for plugin {{ plugin_name }} (Quay Enterprise)
+      environment:
+        TZ: UTC0
       ansible.builtin.shell: |
         echo "===== oc-mirror attempt started at $(date -Is) =====" >> {{ _oc_mirror_plugin_quay_log }}
         {{ workingDir }}/bin/oc-mirror --v2 \

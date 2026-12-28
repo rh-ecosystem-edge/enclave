@@ -18,6 +18,7 @@
 # Usage, from the Enclave checkout: ./scripts/upgrade/migrate_mirror_registry_1x_to_2x.sh
 
 set -euo pipefail
+export TZ=UTC0
 
 cd "$(dirname "$(readlink -f "$0")")/../.."
 # shellcheck source=scripts/upgrade/mirror_registry_version.sh
