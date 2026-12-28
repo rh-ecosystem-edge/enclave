@@ -86,6 +86,10 @@ Each Enclave tarball release includes:
     enclave reconcile plugin-operator-versions --plugin=<enabled addon plugin, e.g. rhbk>
     ```
 
+    The installation history records which of the two steps `upgrade.yaml` ran. Once the manual
+    commands are done, run `./upgrade.sh` again with both steps enabled, so that the history
+    records a complete upgrade.
+
 ---
 
 ## Migration System

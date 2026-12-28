@@ -22,12 +22,12 @@ include Makefile
         validate-migrations validate-python validate-osac-values \
         build-ci-image push-ci-image test-ci-image build-push-ci-image \
         deploy-cluster-setup deploy-cluster-validate deploy-cluster-acquire-hardware \
-        deploy-cluster-write-migration-tasks deploy-cluster-plugins deploy-sno \
+        deploy-cluster-finalize deploy-cluster-plugins deploy-sno \
         deploy-sno-openshift-ai label-sno-openshift-ai \
         environment provision-landing-zone verify-landing-zone \
         install-enclave verify-enclave-installation setup-ceph \
         verify clean verify-cluster verify-sno verify-sno-update-service \
-        verify-sno-openshift-ai osac-smoke \
+        verify-sno-openshift-ai verify-history osac-smoke \
         preflight-checks collect-artifacts-basic collect-artifacts-deployment \
         collect-artifacts-full ci-flow-connected ci-flow-disconnected \
 	generate-ironic-cert clean-infra reap-stale-vms start-stopped-runners \
@@ -81,6 +81,7 @@ help:
 	@echo "  make -f Makefile.ci verify-sno                       - Verify the SNO managed cluster and its ACM import"
 	@echo "  make -f Makefile.ci verify-sno-update-service        - Verify the update service policy patched the SNO"
 	@echo "  make -f Makefile.ci verify-sno-openshift-ai          - Verify OpenShift AI is installed and ready on the SNO"
+	@echo "  make -f Makefile.ci verify-history                   - Verify the installation history of the e2e run"
 	@echo "  make -f Makefile.ci osac-smoke                       - Run OSAC CLI post-install smoke test (connected)"
 	@echo ""
 	@echo "CI Helper targets:"
@@ -107,7 +108,7 @@ help:
 	@echo "  make -f Makefile.ci deploy-cluster-operators         - Install operators"
 	@echo "  make -f Makefile.ci deploy-cluster-day2              - Day-2 operations"
 	@echo "  make -f Makefile.ci deploy-cluster-discovery              - Configure hardware discovery"
-	@echo "  make -f Makefile.ci deploy-cluster-write-migration-tasks  - Seed migration control file"
+	@echo "  make -f Makefile.ci deploy-cluster-finalize               - Seed migration control file, record the bootstrap"
 	@echo "  make -f Makefile.ci deploy-sno                            - Deploy the SNO managed cluster and import it into ACM"
 	@echo "  make -f Makefile.ci deploy-sno-openshift-ai               - Deploy the SNO and the openshift-ai plugin in parallel"
 	@echo "  make -f Makefile.ci label-sno-openshift-ai                - Label the SNO ManagedCluster for openshift-ai"
@@ -161,7 +162,7 @@ deploy-cluster:
 	@$(MAKE) -f Makefile.ci deploy-cluster-operators
 	@$(MAKE) -f Makefile.ci deploy-cluster-day2
 	@$(MAKE) -f Makefile.ci deploy-cluster-discovery
-	@$(MAKE) -f Makefile.ci deploy-cluster-write-migration-tasks
+	@$(MAKE) -f Makefile.ci deploy-cluster-finalize
 	@$(MAKE) -f Makefile.ci deploy-cluster-plugins
 
 # Deploy the app plugins listed in ENABLED_PLUGINS after the cluster phases.
@@ -238,8 +239,8 @@ deploy-cluster-discovery:
 	@echo ""
 	@./ci/deployment/deploy_bootstrap_step.sh discovery
 
-deploy-cluster-write-migration-tasks:
-	@./ci/deployment/deploy_bootstrap_step.sh write-migration-tasks
+deploy-cluster-finalize:
+	@./ci/deployment/deploy_bootstrap_step.sh finalize
 
 deploy-sno:
 	@./ci/deployment/deploy_sno.sh
@@ -470,6 +471,9 @@ verify-sno-update-service:
 
 verify-sno-openshift-ai:
 	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_sno_openshift_ai.sh
+
+verify-history:
+	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_history.sh
 
 # OSAC CLI post-install smoke test (connected environments only). Exercises the
 # fulfillment API end-to-end through its route via the osac CLI on the LZ.

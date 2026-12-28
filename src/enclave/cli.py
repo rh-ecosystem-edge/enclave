@@ -6,6 +6,7 @@ from enclave.debug.operator_upgrade import operator_upgrade
 from enclave.reconcile.cli import cli as reconcile_cli
 from enclave.tools.cli import cli as tools_cli
 from enclave.utils import LOG_FORMATS, LOG_LEVELS, configure_logging
+from enclave.version.cli import history as history_cli, version as version_cli
 
 
 @click.group()
@@ -42,6 +43,8 @@ debug.add_command(operator_upgrade)
 # Add existing command groups as subcommands
 cli.add_command(reconcile_cli, name="reconcile")
 cli.add_command(tools_cli, name="tools")
+cli.add_command(version_cli, name="version")
+cli.add_command(history_cli, name="history")
 
 
 if __name__ == "__main__":

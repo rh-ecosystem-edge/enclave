@@ -115,16 +115,17 @@ still force-merge via admin bypass when they know a failure is unrelated.
 ### What It Does
 
 1. Pre-flight checks
-2. Create infrastructure
-3. Provision Landing Zone
-4. Install Enclave Lab
-5. Deploy cluster through all phases (1-7)
-6. Verify cluster health (see Cluster Verification)
-7. Deploy and verify the SNO managed cluster, when `additional-sno-vm` is set
-8. Deploy the day-2 plugins in `enabled-plugins` (each runs its own `post-validate`, if it has one)
-9. Collect artifacts and diagnostics
-10. Cleanup infrastructure
-11. Slack notification (nightly/manual)
+1. Create infrastructure
+1. Provision Landing Zone
+1. Install Enclave Lab
+1. Deploy cluster through all phases (1-7)
+1. Verify cluster health (see Cluster Verification)
+1. Deploy and verify the SNO managed cluster, when `additional-sno-vm` is set
+1. Deploy the day-2 plugins in `enabled-plugins` (each runs its own `post-validate`, if it has one)
+1. Verify the installation history (see Installation History Verification)
+1. Collect artifacts and diagnostics
+1. Cleanup infrastructure
+1. Slack notification (nightly/manual)
 
 ### How to Use
 
@@ -205,6 +206,32 @@ condition counts as `Unknown`:
 - MachineConfigPools are Updated, and not Updating or Degraded
 - Hub Quay is Available and its `/health/instance` answers 200
 - Landing Zone mirror registry (`quayHostname`, default `mirror.<baseDomain>`) `/health/instance` answers 200 (disconnected mode only)
+
+### Installation History Verification
+
+At the end of the deployment, `verify-history` (`make -f Makefile.ci verify-history`, which
+runs `enclave-ci verify history`) checks the installation history the run left on the Landing
+Zone (see [Enclave Version and Installation History](../../docs/VERSION_AND_HISTORY.md)). A
+mismatch fails the run. The history must hold exactly the operations the run performed:
+
+- One `deploy-plugin` entry for the storage plugin, deployed during bootstrap.
+- One `bootstrap` entry, written by the `finalize` bootstrap step.
+- One `deploy-plugin` entry per day-2 plugin. In disconnected mode, it is preceded by a
+  `mirror-plugin` entry if the plugin has content to mirror (operators, additional images, or
+  local Helm charts with `extractImages`).
+
+Every entry must have format version 1 and result `success`, the release line and identity of the
+checkout, a completed cluster version on that line, and no `skipped_phases`. Its plugin versions
+must match the plugin descriptors: `declared` operator versions, and fresh `mirrored` ranges
+(only each operator's `version`). `enclave version show` on the Landing Zone must report the same
+line, identity, last operation and plugin state.
+
+The expected identity is the checkout's `.version`, else its `HEAD` commit
+(`ci/lib/identity.sh`). The copy on the Landing Zone excludes `.git`, so `install_enclave.sh`
+writes that identity to its `.version` when the checkout has no usable one.
+
+The history file and the `enclave version show` JSON are collected under
+`landing-zone/installation-history/` in the run artifacts.
 
 ### E2E OSAC
 

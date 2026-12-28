@@ -78,8 +78,32 @@ if ! [[ $(</etc/os-release) =~ CPE_NAME=\"cpe:/o:redhat:enterprise_linux:10(\.?.
     exit 1
 fi
 
+# Print the identity of this bundle without the enclave CLI, which may not be
+# installed yet: the .version file, else the git HEAD sha when this directory
+# is the top level of its repository. Best effort: prints "unknown" instead of
+# failing.
+print_bundle_identity() {
+    local identity=""
+    if [ -s .version ]; then
+        identity=$(head -n 1 .version 2>/dev/null) || identity=""
+    fi
+    if [ -z "${identity}" ]; then
+        identity=$(
+            unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CONFIG \
+                GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_GRAFT_FILE \
+                GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS \
+                GIT_OBJECT_DIRECTORY GIT_PREFIX GIT_REPLACE_REF_BASE \
+                GIT_SHALLOW_FILE GIT_WORK_TREE
+            [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || exit 1
+            git rev-parse HEAD 2>/dev/null
+        ) || identity=""
+    fi
+    echo "Enclave identity: ${identity:-unknown}" | tee -a "${log}" || true
+}
+
 mkdir -p "$(dirname $log)"
 date > "$log"
+print_bundle_identity
 
 echo "Check Config .. " | tee -a ${log}
 FList="ansible.cfg  bootstrap.sh  playbooks/main.yaml  playbooks/  \
@@ -102,6 +126,8 @@ echo "Configuring environment .. "  | tee -a ${log}
     sudo bash -e ./setup_env.sh 2>&1 | tee -a ${log}
     bash -e ./setup_ansible.sh 2>&1 | tee -a ${log}
 step_done
+
+enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
 
 echo "Validating Config .. " | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/validation/validate-schema.yaml -e fresh=false --tags validate-config
@@ -135,4 +161,8 @@ step_done
 
 echo "ACM ClusterImageSets .." | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/06-day2.yaml -e fresh=false --tags acm-cis
+step_done
+
+echo "Recording sync in the installation history .." | tee -a "${log}"
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/record-operation.yaml -e fresh=false -e enclave_operation=sync
 step_done

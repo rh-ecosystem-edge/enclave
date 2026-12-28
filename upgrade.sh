@@ -24,6 +24,8 @@ log="$logdir/${DSTAMP}-upgrade"
 mkdir -p "$(dirname "$log")"
 date > "$log"
 
+enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
+
 echo "Running Enclave upgrade migrations .. " | tee -a "${log}"
     ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/upgrade.yaml -e fresh=false
 step_done
