@@ -122,7 +122,7 @@ workingDir=$(getValue .workingDir)
 lck=~/.lck-rh-lz
 DSTAMP=$(date +%Y%m%d_%H%M%S)
 logdir=${workingDir}/logs
-log="$logdir/${DSTAMP}"
+log="$logdir/${DSTAMP}-bootstrap"
 
 # Determine deployment mode: env var takes precedence, then config file
 is_disconnected=true
