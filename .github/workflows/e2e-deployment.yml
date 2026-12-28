@@ -269,6 +269,7 @@ jobs:
       # flow; they resolve to empty strings for connected runs.
       - name: Install Enclave Lab
         env:
+          ENCLAVE_CI_GALAXY_FALLBACK: '1'
           HETZNER_API_TOKEN: ${{ inputs.mode == 'disconnected' && secrets.HETZNER_API_TOKEN || '' }}
           ACME_EMAIL: ${{ inputs.mode == 'disconnected' && vars.ACME_EMAIL || '' }}
           ZEROSSL_EAB_KID: ${{ inputs.mode == 'disconnected' && secrets.ZEROSSL_EAB_KID || '' }}

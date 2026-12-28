@@ -156,6 +156,28 @@ Worked example: an LVMS Quay rollout hang (OSAC-4957) showed only
 could not fit a second memory request there. That is invisible in the step log but obvious
 in the bundle.
 
+## Temporary Ansible Galaxy outage fallback
+
+The CI image build and the GitHub E2E **Install Enclave Lab** step try Galaxy
+first. If discovery of the default public Galaxy API returns HTTP 503, they can
+install the collections offline from the immutable Quay artifact published by
+[Enclave main run 51913660366](https://github.com/rh-ecosystem-edge/enclave/actions/runs/51913660366).
+That run downloaded the seven direct collections and
+`community.library_inventory_filtering_v1:1.1.5`, the dependency of
+`community.general:13.5.0`. The CI helper checks the seven existing hashes plus
+the fallback-only hash for that dependency before asking Ansible to install the
+set. A change to the direct collection pins can make the snapshot unsuitable.
+
+Packaged offline installs still use their bundled collections and requirements.
+The **Build and Push Tarball** workflow still contacts Galaxy for its own
+collection download on non-PR runs. Its PR runs skip that download. The
+fallback reads an already published digest and does not wait for this workflow
+to publish another tarball.
+
+To disable the E2E workaround, remove `ENCLAVE_CI_GALAXY_FALLBACK` from the
+GitHub **Install Enclave Lab** step. Once Galaxy is stable, revert the workaround
+commit to restore the direct CI image install and remove the CI helper and pin.
+
 ## 6. Reproducing validation checks locally
 
 The non-e2e checks map to Makefile targets you can run before pushing:
