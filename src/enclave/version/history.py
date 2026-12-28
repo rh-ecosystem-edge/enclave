@@ -27,8 +27,9 @@ cannot interleave lines, and are flushed with ``fsync`` before returning.
 Reads hold a shared lock and skip lines that are not valid JSON objects. In
 strict mode they reject those lines, entries with an unsupported ``v``, and
 entries whose ``op``, ``result``, ``line``, ``cluster_version`` or
-``details`` have the wrong type (``line`` must be a release line on
-successful entries).
+``details`` are malformed: ``cluster_version`` must be an OpenShift version or
+null, and successful entries need a release line and, for upgrades, boolean
+``details.mgmt_cluster`` and ``details.operators``.
 """
 
 import fcntl
@@ -42,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from enclave.version.errors import HistoryError
-from enclave.version.line import LINE_PATTERN
+from enclave.version.line import LINE_PATTERN, OPENSHIFT_VERSION_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ OPERATIONS = (
     "mirror-plugin",
     "deploy-plugin",
 )
+UPGRADE_PHASE_DETAILS = ("mgmt_cluster", "operators")
 UNKNOWN_USER = "unknown"
 HISTORY_DIR_MODE = 0o755
 HISTORY_FILE_MODE = 0o644
@@ -250,13 +252,30 @@ def _field_problem(entry: dict[str, Any]) -> str | None:
     if "details" in entry and not isinstance(entry["details"], dict):
         return "'details' must be an object"
     cluster_version = entry.get("cluster_version")
-    if cluster_version is not None and not isinstance(cluster_version, str):
-        return "'cluster_version' must be a string or null"
-    line = entry.get("line")
-    if entry["result"] == RESULT_SUCCESS and (
-        not isinstance(line, str) or LINE_PATTERN.fullmatch(line) is None
+    if cluster_version is not None and (
+        not isinstance(cluster_version, str)
+        or OPENSHIFT_VERSION_PATTERN.fullmatch(cluster_version) is None
     ):
+        return (
+            "'cluster_version' must be an OpenShift version or null, "
+            f"not {cluster_version!r}"
+        )
+    if entry["result"] != RESULT_SUCCESS:
+        return None
+    return _success_field_problem(entry)
+
+
+def _success_field_problem(entry: dict[str, Any]) -> str | None:
+    """Return what is wrong with the fields only successful entries need."""
+    line = entry.get("line")
+    if not isinstance(line, str) or LINE_PATTERN.fullmatch(line) is None:
         return f"'line' must be a release line such as \"4.21\", not {line!r}"
+    if entry["op"] != "upgrade":
+        return None
+    details = entry.get("details", {})
+    for phase in UPGRADE_PHASE_DETAILS:
+        if not isinstance(details.get(phase), bool):
+            return f"'details.{phase}' of an upgrade must be true or false"
     return None
 
 

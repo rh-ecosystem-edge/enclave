@@ -220,6 +220,9 @@ def test_read_strict_accepts_valid_entries(tmp_path: Path) -> None:
 
 
 SUCCESS_SYNC = '{"v": 1, "op": "sync", "result": "success", "line": "4.21"'
+UPGRADE_PREFIX = (
+    '{"v": 1, "op": "upgrade", "result": "success", "line": "4.21", "details": {'
+)
 
 
 @pytest.mark.parametrize(
@@ -237,7 +240,19 @@ SUCCESS_SYNC = '{"v": 1, "op": "sync", "result": "success", "line": "4.21"'
         ),
         (
             f'{SUCCESS_SYNC}, "cluster_version": 4.21}}\n',
-            "'cluster_version' must be a string or null",
+            "'cluster_version' must be an OpenShift version or null",
+        ),
+        (
+            f'{SUCCESS_SYNC}, "cluster_version": "latest"}}\n',
+            "'cluster_version' must be an OpenShift version or null",
+        ),
+        (
+            UPGRADE_PREFIX + '"mgmt_cluster": true, "operators": "true"}}\n',
+            "'details.operators' of an upgrade must be true or false",
+        ),
+        (
+            UPGRADE_PREFIX + '"operators": true}}\n',
+            "'details.mgmt_cluster' of an upgrade must be true or false",
         ),
         ('{"v": 1, "op": "sync", "result": "success"}\n', "'line' must be"),
         (
