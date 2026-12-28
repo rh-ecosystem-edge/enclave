@@ -90,13 +90,13 @@ replacing the directory and restore it before running the new release.
 | `sync` | `sync.sh` |
 | `upgrade` | `upgrade.sh` (`playbooks/upgrade.yaml`) |
 | `deploy-cluster` | `make deploy-cluster` (`playbooks/main.yaml`) |
-| `mirror-plugin` | `make mirror-plugin`, and `make deploy-plugin`, which mirrors before deploying; only when the run mirrored content (disconnected mode, plugin with operators or additional images) |
-| `deploy-plugin` | `make deploy-plugin`, and each plugin deployed by bootstrap or `deploy-cluster` |
+| `mirror-plugin` | `make mirror-plugin` and `./deploy-plugin.sh <name>`, which mirrors before deploying; only when the run mirrored content (disconnected mode, plugin with operators or additional images) |
+| `deploy-plugin` | `./deploy-plugin.sh <name>`, and each plugin deployed by bootstrap or `deploy-cluster` |
 
 The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per line:
 
 ```json
-{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000", "details": {"plugin": "openshift-ai", "type": "addon"}, "plugins": {"openshift-ai": {"type": "addon", "target": "managed", "declared": {"operators": {"rhods-operator": "3.5.6"}}}}}
+{"v": 1, "ts": "2026-12-21T16:00:00Z", "op": "deploy-plugin", "result": "success", "line": "4.21", "identity": "0.1.4", "cluster_version": "4.21.32", "user": "cloud-user", "log": "/home/cloud-user/logs/20261221_160000-deploy-plugin-openshift-ai", "details": {"plugin": "openshift-ai", "type": "addon"}, "plugins": {"openshift-ai": {"type": "addon", "target": "managed", "declared": {"operators": {"rhods-operator": "3.5.6"}}}}}
 ```
 
 | Field | Meaning |

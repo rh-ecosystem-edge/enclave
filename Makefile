@@ -43,7 +43,7 @@ help:
 	@echo "  make deploy-cluster-connected         - Deploy in connected mode (DISCONNECTED=false)"
 	@echo ""
 	@echo "Plugin deployment:"
-	@echo "  make deploy-plugin PLUGIN=<name>      - Deploy a single plugin (e.g., openshift-ai)"
+	@echo "  ./deploy-plugin.sh <name>             - Deploy a single plugin and save its Ansible log"
 	@echo "  make mirror-plugin PLUGIN=<name>      - Mirror a single plugin (e.g., openshift-ai)"
 	@echo ""
 	@echo "Convenience targets:"
@@ -70,7 +70,7 @@ help:
 	@echo "  make deploy-cluster                                     # Full disconnected deployment"
 	@echo "  make deploy-cluster-connected                           # Full connected deployment"
 	@echo "  WORKING_DIR=/home/cloud-user make deploy-cluster        # Custom working directory"
-	@echo "  make deploy-plugin PLUGIN=openshift-ai                  # Deploy a plugin"
+	@echo "  ./deploy-plugin.sh openshift-ai                         # Deploy a plugin"
 
 # Setup targets
 setup: setup-env setup-ansible
@@ -122,7 +122,7 @@ deploy-cluster-connected:
 # Plugin deployment
 deploy-plugin:
 	@if [ -z "$(PLUGIN)" ]; then \
-		echo "Error: PLUGIN variable must be set. Usage: make deploy-plugin PLUGIN=<name>"; \
+		echo "Error: PLUGIN variable must be set. Use ./deploy-plugin.sh <name>"; \
 		exit 1; \
 	fi
 	@$(AP) playbooks/deploy-plugin.yaml $(AP_FLAGS) -e 'plugin_name=$(PLUGIN)'

@@ -123,22 +123,22 @@ Deploy each plugin sequentially. Later plugins depend on resources created by ea
 cd ~/enclave
 
 # 1. Trust Manager — cert-manager ClusterIssuer and CA bundle sync
-make deploy-plugin PLUGIN=trust-manager
+./deploy-plugin.sh trust-manager
 
 # 2. Red Hat Build of Keycloak — identity provider
-make deploy-plugin PLUGIN=rhbk
+./deploy-plugin.sh rhbk
 
 # 3. AAP — installs operator only, no config required (provides CRDs for OSAC)
-make deploy-plugin PLUGIN=aap
+./deploy-plugin.sh aap
 
 # 4. AMQ Streams — installs the Strimzi operator (provides kafka.strimzi.io CRDs)
-make deploy-plugin PLUGIN=amq-streams
+./deploy-plugin.sh amq-streams
 
 # 5. Deploy the OSAC plugin
-make deploy-plugin PLUGIN=osac
+./deploy-plugin.sh osac
 ```
 
-The `make deploy-plugin PLUGIN=osac` command runs the full plugin lifecycle:
+The `./deploy-plugin.sh osac` command runs the full plugin lifecycle:
 
 1. **pre-validate** — checks Keycloak ready, AAP CRDs registered, license file exists, and that no configured metering reader takes the connected smoke reader's name
 2. **mirror** — mirrors images (disconnected environments only)
@@ -184,7 +184,7 @@ The `osac` experience defines the complete plugin stack:
 cat experiences/osac/experience.yaml
 ```
 
-Each plugin must still be deployed individually via `make deploy-plugin`.
+Each plugin must still be deployed individually via `./deploy-plugin.sh <name>`.
 
 ## Verification
 
@@ -344,7 +344,7 @@ For production environments with an external PostgreSQL database:
 
 5. Deploy OSAC normally:
    ```bash
-   make deploy-plugin PLUGIN=osac
+   ./deploy-plugin.sh osac
    ```
 
 When BYO database is enabled:

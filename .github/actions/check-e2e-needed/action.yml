@@ -76,6 +76,7 @@ runs:
             - 'pyproject.toml'
             - 'uv.lock'
             - 'bootstrap.sh'
+            - 'deploy-plugin.sh'
             - 'validations.sh'
             - 'setup_*.sh'
           odf:

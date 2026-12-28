@@ -453,6 +453,26 @@ collect_lz_deployment_logs() {
     fi
 }
 
+collect_lz_plugin_deployment_logs() {
+    local lz_ip="$1"
+    local log_dir="${OUTPUT_DIR}/landing-zone/plugin-deployment-logs"
+
+    mkdir -p "$log_dir"
+    info "Collecting plugin deployment logs from Landing Zone..."
+    if ! ssh_lz "$lz_ip" '
+        set -o pipefail
+        if [ ! -d ~/sessions/1/logs ]; then
+            tar -czf - --files-from=/dev/null
+            exit $?
+        fi
+        cd ~/sessions/1/logs || exit 1
+        find . -maxdepth 1 -type f -name "[0-9]*-deploy-plugin-*" -print0 |
+            tar -czf - --null --files-from=-
+    ' | tar -xzf - -C "$log_dir"; then
+        warn "Could not collect plugin deployment logs"
+    fi
+}
+
 # Installation history and its consumer view, for debugging history verification.
 collect_lz_installation_history() {
     local lz_ip="$1"
@@ -1656,6 +1676,7 @@ collect_deployment() {
     collect_lz_cloud_init "$lz_ip"
     collect_lz_rhsm "$lz_ip"
     collect_lz_deployment_logs "$lz_ip"
+    collect_lz_plugin_deployment_logs "$lz_ip"
     collect_lz_pipeline_logs "$lz_ip"
     collect_lz_installation_history "$lz_ip"
     collect_lz_config_files "$lz_ip"

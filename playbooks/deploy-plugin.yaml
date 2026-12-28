@@ -5,7 +5,7 @@
 # and runs the plugin lifecycle: pre-validate -> mirror -> operators -> deploy -> post-validate.
 #
 # Usage:
-#   ansible-playbook playbooks/deploy-plugin.yaml -e workingDir=/home/cloud-user -e plugin_name=example
+#   ./deploy-plugin.sh example
 #
 # Required variables:
 #   workingDir: Working directory on the Landing Zone
