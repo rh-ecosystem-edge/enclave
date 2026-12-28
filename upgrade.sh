@@ -27,6 +27,12 @@ date > "$log"
 
 enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
 
+# SKIP_VERSION_CHECK=true turns an upgrade-path rejection into a warning.
+upgrade_args=(-e fresh=false)
+if [ "${SKIP_VERSION_CHECK:-false}" = "true" ]; then
+    upgrade_args+=(-e enclave_skip_version_check=true)
+fi
+
 echo "Running Enclave upgrade migrations .. " | tee -a "${log}"
-    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/upgrade.yaml -e fresh=false
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/upgrade.yaml "${upgrade_args[@]}"
 step_done

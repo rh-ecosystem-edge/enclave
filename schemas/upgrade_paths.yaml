@@ -1,0 +1,63 @@
+---
+"$schema": "http://json-schema.org/draft-07/schema"
+version: "1.0"
+type: object
+
+additionalProperties: false
+required:
+- rules
+properties:
+  rules:
+    type: array
+    minItems: 1
+    description: Upgrade-path rules, one per dimension of the installed state.
+    items:
+      type: object
+      additionalProperties: false
+      required:
+      - dimension
+      - from
+      - missing
+      - message
+      properties:
+        dimension:
+          type: string
+          enum:
+          - line
+          description: >-
+            Dimension of the installed state the rule checks. "line" is the
+            Enclave release line the installation last completed.
+        from:
+          type: array
+          description: >-
+            Installed states accepted as direct predecessors of this release.
+            Sites already on this release line always pass.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - line
+            properties:
+              line:
+                type: string
+                pattern: '^[0-9]+\.[0-9]+$'
+                description: Installed Enclave release line, quoted (e.g. "4.20").
+              cluster_version:
+                type: string
+                pattern: '^>=[0-9]+\.[0-9]+\.[0-9]+$'
+                description: >-
+                  Minimum completed OpenShift version of the management
+                  cluster (e.g. ">=4.20.32").
+        missing:
+          type: string
+          enum:
+          - cluster
+          - reject
+          description: >-
+            What to do when the history records no completed line. "cluster"
+            uses the management cluster OpenShift minor as the installed line;
+            "reject" refuses the operation.
+        message:
+          type: string
+          minLength: 1
+          description: Instructions shown when the rule rejects the operation.

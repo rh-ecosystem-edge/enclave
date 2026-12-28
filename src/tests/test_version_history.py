@@ -206,3 +206,36 @@ def test_append_syncs_new_directories(tmp_path: Path, mocker: MockerFixture) -> 
     spy.reset_mock()
     append_entry(path, _entry("sync"))
     spy.assert_not_called()
+
+
+def test_read_strict_accepts_valid_entries(tmp_path: Path) -> None:
+    """Strict reads return valid entries and skip blank lines."""
+    path = history_path(tmp_path)
+    append_entry(path, _entry("bootstrap"))
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n")
+    append_entry(path, _entry("upgrade", result="started"))
+    entries = read_entries(path, strict=True)
+    assert [(e["op"], e["result"]) for e in entries] == [
+        ("bootstrap", "success"),
+        ("upgrade", "started"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("not json\n", "Invalid installation history line"),
+        ('{"v": 2, "op": "sync"}\n', "Unsupported installation history entry"),
+        ('{"op": "sync"}\n', "Unsupported installation history entry"),
+        ('{"v": true, "op": "sync"}\n', "Unsupported installation history entry"),
+    ],
+)
+def test_read_strict_rejects_bad_lines(
+    tmp_path: Path, content: str, message: str
+) -> None:
+    """Strict reads raise on invalid lines and unsupported entry formats."""
+    path = tmp_path / "history.jsonl"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(HistoryError, match=message):
+        read_entries(path, strict=True)

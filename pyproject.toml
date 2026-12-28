@@ -53,17 +53,32 @@ constraint-dependencies = [
 members = ["src/enclave_ci"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["src", "defaults/operators.yaml", "defaults/platforms.yaml", "plugins"]
+only-include = [
+    "src",
+    "defaults/operators.yaml",
+    "defaults/platforms.yaml",
+    "defaults/upgrade_paths.yaml",
+    "schemas/upgrade_paths.yaml",
+    "plugins",
+]
 exclude = ["/plugins/*/*", "!/plugins/*/plugin.yaml"]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["src/enclave", "defaults/operators.yaml", "defaults/platforms.yaml", "plugins"]
+only-include = [
+    "src/enclave",
+    "defaults/operators.yaml",
+    "defaults/platforms.yaml",
+    "defaults/upgrade_paths.yaml",
+    "schemas/upgrade_paths.yaml",
+    "plugins",
+]
 exclude = ["/plugins/*/*", "!/plugins/*/plugin.yaml"]
 
 [tool.hatch.build.targets.wheel.sources]
 "src" = ""
 "defaults" = "enclave/defaults"
 "plugins" = "enclave/plugins"
+"schemas" = "enclave/schemas"
 
 [tool.ruff]
 line-length = 88
@@ -147,6 +162,10 @@ disallow_any_generics = true
 
 [[tool.mypy.overrides]]
 module = ["anymarkup"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["jsonschema", "jsonschema.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

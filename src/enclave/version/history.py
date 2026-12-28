@@ -16,15 +16,17 @@ looks like this (wrapped here for readability)::
 ``v`` is the entry format version. ``details`` holds operation-specific data.
 ``plugins`` holds the plugin versions the operation mirrored or declared (see
 :mod:`enclave.version.plugins`).
-``cluster_version`` and ``log`` are null when unknown. Readers must ignore
-fields they don't know, and entries whose ``result`` is not ``success``, so
-the format can grow without breaking older readers.
+``cluster_version`` and ``log`` are null when unknown. ``result`` is ``success`` for a completed operation, or ``started`` for an
+upgrade that passed its upgrade-path check and is about to change the site.
+Readers must ignore fields they don't know, and entries whose ``result`` they
+don't handle, so the format can grow without breaking older readers.
 
 The history is a log of what happened, not an inventory of the current state.
 
 Appends hold an exclusive ``flock`` on the file so concurrent operations
 cannot interleave lines, and are flushed with ``fsync`` before returning.
-Reads hold a shared lock and skip lines that are not valid JSON objects.
+Reads hold a shared lock and skip lines that are not valid JSON objects, or,
+in strict mode, reject them and entries with an unsupported ``v``.
 """
 
 import fcntl
@@ -44,6 +46,8 @@ logger = logging.getLogger(__name__)
 HISTORY_RELATIVE_PATH = Path("history") / "enclave.jsonl"
 ENTRY_FORMAT_VERSION = 1
 RESULT_SUCCESS = "success"
+RESULT_STARTED = "started"
+RESULTS = (RESULT_SUCCESS, RESULT_STARTED)
 OPERATIONS = (
     "bootstrap",
     "sync",
@@ -187,12 +191,14 @@ def _parse_line(raw: bytes) -> dict[str, Any] | None:
     return entry if isinstance(entry, dict) else None
 
 
-def read_entries(path: Path) -> list[dict[str, Any]]:
+def read_entries(path: Path, *, strict: bool = False) -> list[dict[str, Any]]:
     """Return every valid entry in the history file, oldest first.
 
     A missing file yields an empty list. Blank lines are skipped; lines that
     are not JSON objects are skipped with a warning. Raises HistoryError when
-    the file exists but cannot be read.
+    the file exists but cannot be read. With ``strict``, also raises
+    HistoryError for a line that is not a JSON object or an entry whose ``v``
+    is not the supported entry format version.
     """
     try:
         lines = _read_locked(path)
@@ -206,6 +212,8 @@ def read_entries(path: Path) -> list[dict[str, Any]]:
         if not raw.strip():
             continue
         entry = _parse_line(raw)
+        if strict:
+            _check_strict(path, number, entry)
         if entry is None:
             logger.warning(
                 "Skipping invalid installation history line %s:%d", path, number
@@ -213,6 +221,19 @@ def read_entries(path: Path) -> list[dict[str, Any]]:
             continue
         entries.append(entry)
     return entries
+
+
+def _check_strict(path: Path, number: int, entry: dict[str, Any] | None) -> None:
+    """Raise HistoryError unless ``entry`` is an object in the supported format."""
+    if entry is None:
+        raise HistoryError(f"Invalid installation history line {path}:{number}")
+    version = entry.get("v")
+    if type(version) is not int or version != ENTRY_FORMAT_VERSION:
+        raise HistoryError(
+            f"Unsupported installation history entry format v={version!r} at "
+            f"{path}:{number}; this Enclave release reads "
+            f"v={ENTRY_FORMAT_VERSION}"
+        )
 
 
 def last_success_in(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
