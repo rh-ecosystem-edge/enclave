@@ -1,0 +1,68 @@
+---
+# Storage: the csi-backends chart owns its namespace and ships no
+# NetworkPolicy. The chart hardcodes osac-csi-backends (not the release
+# namespace), so create it here and restrict it to what the vendor
+# controllers need. Both run before the Helm install (post-operators runs
+# before helm).
+
+- name: Create osac-csi-backends namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: osac-csi-backends
+        labels:
+          enclave/ca-bundle: "true"
+  register: __r_csi_backends_ns
+  retries: 5
+  delay: 5
+  until: __r_csi_backends_ns is success
+  when: ((osacStorage | default({})).backends | default([])) | length > 0
+
+- name: Restrict osac-csi-backends namespace traffic
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: osac-csi-backends
+        namespace: osac-csi-backends
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/component: vendor-controller
+        policyTypes:
+          - Ingress
+          - Egress
+        ingress:
+          - from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: osac
+            ports:
+              - protocol: TCP
+                port: 50051
+        egress:
+          - ports:
+              - protocol: UDP
+                port: 53
+              - protocol: TCP
+                port: 53
+          - to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: openshift-dns
+            ports:
+              - protocol: UDP
+                port: 5353
+              - protocol: TCP
+                port: 5353
+          - ports:
+              - protocol: TCP
+                port: 443
+              - protocol: TCP
+                port: 6443
+  when: ((osacStorage | default({})).backends | default([])) | length > 0

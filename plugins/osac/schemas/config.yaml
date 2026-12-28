@@ -219,6 +219,88 @@ properties:
               const: netris
             provisioningEnabled:
               const: true
+  osacStorageCsiChartVersion:
+    type: string
+    minLength: 1
+    description: "Override for the osac csi-backends chart version (default: plugin default)"
+  osacStorage:
+    type: object
+    additionalProperties: false
+    description: "Storage settings passed through to the OSAC chart (see docs/OSAC_DEPLOYMENT.md)"
+    properties:
+      vendorControllers:
+        type: object
+        additionalProperties: false
+        properties:
+          netapp:
+            type: string
+            minLength: 1
+            description: "Trident gRPC controller endpoint (host:port) for the Volume controller"
+          vast:
+            type: string
+            minLength: 1
+            description: "VAST CSI gRPC controller endpoint (host:port)"
+          pure:
+            type: string
+            minLength: 1
+            description: "Pure/Portworx gRPC controller endpoint (host:port)"
+          lvms:
+            type: string
+            const: none
+            description: "Node-local LVMS storage; no remote controller ('none')"
+        description: "Rendered to operator.vendorControllers. Does not install controllers."
+      storageFulfillment:
+        type: object
+        additionalProperties: false
+        required: [enabled]
+        properties:
+          enabled:
+            type: boolean
+            description: "Populate the storage-operations-ig ConfigMap/Secret for AAP storage jobs"
+          config:
+            type: object
+            description: "Plain (non-secret) values rendered into the storage-operations-ig ConfigMap"
+            additionalProperties:
+              type: string
+          secret:
+            type: object
+            description: "Secret values rendered into the storage-operations-ig Secret"
+            additionalProperties:
+              type: string
+        description: "Rendered to aap.instanceGroups.storageFulfillment"
+      backends:
+        type: array
+        uniqueItems: true
+        items:
+          type: string
+          enum: [trident, vast, pure]
+        description: >-
+          Vendor controllers to deploy via the standalone csi-backends chart.
+          'trident' selects the NetApp controller block.
+      backendValues:
+        type: object
+        additionalProperties: false
+        properties:
+          trident:
+            type: object
+            description: "Values for the chart's trident (NetApp) controller block"
+          vast:
+            type: object
+            description: "Values for the chart's vast controller block"
+          pure:
+            type: object
+            description: "Values for the chart's pure (Pure/Portworx) controller block"
+        description: >-
+          Rendered verbatim into the csi-backends chart values. Each backend
+          selected in backends must set enabled: true.
+    allOf:
+      - if:
+          required: [backends]
+          properties:
+            backends:
+              minItems: 1
+        then:
+          required: [backendValues]
   osacBcmEnabled:
     type: boolean
     description: "Enable BCM inventory backend for bare metal fulfillment"

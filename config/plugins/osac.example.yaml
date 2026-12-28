@@ -163,6 +163,26 @@
 # osacNetboxCaSecret: "osac-netbox-ca"             # chart default name (key ca.crt)
 # osacNetboxAllowInsecureHTTP: false               # passthrough to bmf.netbox.allowInsecureHTTP
 
+# --- Storage ---
+# osacStorage:
+#   vendorControllers:
+#     netapp: "trident-controller.trident.svc:8001"
+#     lvms: "none"
+#   storageFulfillment:
+#     enabled: true
+#     config: {}
+#     secret: {}
+#   backends:
+#     - vast
+#   backendValues:
+#     vast:
+#       enabled: true
+#
+# osacStorageCsiChartVersion: "0.4.0"      # override the csi-backends chart version
+#
+# Disconnected: vendor images are not yet mirrored; add them to additionalImages
+# in plugins/osac/plugin.yaml after verifying with `helm template`.
+
 # --- Metering readers and lag monitoring ---
 # Outside systems (for example a billing system) that read every tenant's
 # heartbeat topics with their own credentials. One KafkaUser per reader is

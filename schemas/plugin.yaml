@@ -247,6 +247,14 @@ definitions:
           and OCI charts (oci://). When a valuesTemplate or valuesFile is
           defined, it is used during templating to satisfy required values.
           Default: false.
+      when:
+        type: string
+        description: >-
+          Path (relative to the plugin directory) of a Jinja2 template that
+          renders true or false. The chart deploys and is mirrored only
+          when the rendered value is true; the template is rendered at
+          deploy time with the plugin vars in scope.
+          Defaults to true when unset.
       extractPlaceholders:
         type: object
         description: >-

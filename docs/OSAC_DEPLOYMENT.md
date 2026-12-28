@@ -101,6 +101,7 @@ osacAapLicenseFile: "/home/<user>/aap-license.zip"
 |-------|------|----------|---------|-------------|
 | `osacAapLicenseFile` | string | Yes | — | Path to AAP license manifest.zip on the Landing Zone |
 | `osacChartVersion` | string | No | `0.4.0` | OSAC Helm chart version to deploy |
+| `osacStorageCsiChartVersion` | string | No | `0.4.0` | Version of the separately published `csi-backends` chart (deployed only when `osacStorage.backends` is non-empty) |
 | `osacAllowChartVersionChange` | boolean | No | `false` | Allow upgrading an installed OSAC release to a different chart version (unsupported: OSAC supports fresh installs only) |
 | `osacProfilesList` | list | No | `[caas, bmaas]` | Enabled service profiles: `vmaas`, `caas`, `bmaas` |
 | `osacBYODatabase` | boolean | No | `false` | Use an external database instead of the built-in dev postgres |
@@ -114,6 +115,31 @@ osacAapLicenseFile: "/home/<user>/aap-license.zip"
 | `osacMetering.lagThreshold` | integer | No | `15` | Heartbeat records a consumer may lag before the `MeteringConsumerLag` alert fires (requires `osacMetering.kafkaExporter.lagAlert.enabled: true`) |
 
 The AAP config-as-code Git fields are development-only. Omit both to use the project source and revision packaged with the OSAC chart.
+
+### Storage
+
+```yaml
+osacStorage:
+  vendorControllers:                 # -> operator.vendorControllers
+    netapp: "trident-controller.trident.svc:8001"
+    lvms: "none"                     # node-local LVMS: no remote controller
+  storageFulfillment:                # -> aap.instanceGroups.storageFulfillment
+    enabled: true
+    config: {}                       # storage-operations-ig ConfigMap (plain)
+    secret: {}                       # storage-operations-ig Secret
+  backends:                          # deploy the separately published csi-backends chart
+    - vast
+  backendValues:                     # rendered verbatim into the csi-backends chart
+    vast:
+      enabled: true
+```
+
+- `vendorControllers` routes the OSAC Volume controller to vendor CSI controller endpoints; it does not install a controller. Keys: `netapp` (Trident), `vast`, `pure`, `lvms` (only `none`).
+- `storageFulfillment` populates the `storage-operations-ig` ConfigMap/Secret for the AAP storage jobs. It does not install CSI charts.
+- `osacStorageCsiChartVersion` must match the `csi-backends` entry in the pinned `osacChartVersion` release notes ("Separately published standalone charts"); the two charts version independently.
+- `backends` deploys the standalone `csi-backends` chart (`oci://ghcr.io/osac-project/charts/csi-backends`, not a dependency of the umbrella chart). Each entry in `backends` (`trident`, `vast`, `pure`) maps to a same-named block in the chart's values and must set `enabled: true` in `backendValues`, and every enabled `backendValues` vendor must be listed in `backends` (both enforced in pre-validate). CSP-managed NetApp leaves `backends` empty; the CSP operates Trident. The chart deploys its controllers into the `osac-csi-backends` namespace, which the plugin creates. Removing the last `backends` entry stops deploying the chart but does not uninstall the existing release; run `helm uninstall osac-csi-backends -n osac` manually (and delete the `osac-csi-backends` namespace if desired).
+- The OSAC CSI routing meta-driver (`osac-csi-driver`) is not deployed by Enclave; upstream storage docs list it as Planned.
+- Disconnected deployments: the `csi-backends` vendor images are not mirrored yet — add them to `additionalImages` in `plugins/osac/plugin.yaml` after verifying with `helm template`.
 
 ## Deployment
 

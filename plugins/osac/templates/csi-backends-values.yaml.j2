@@ -1,0 +1,2 @@
+# osacStorage.backendValues is rendered verbatim into the chart's values.
+{{ (osacStorage | default({})).backendValues | default({}) | to_nice_yaml }}

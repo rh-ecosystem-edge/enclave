@@ -120,9 +120,12 @@
   loop_control:
     loop_var: helm_chart
     label: "{{ helm_chart.release }}"
+  vars:
+    _helm_when: "{{ (lookup('ansible.builtin.template', plugin_dir ~ '/' ~ helm_chart.when) | trim | bool) if helm_chart.when is defined else true }}"
   when:
     - plugin.helm is defined
     - plugin.helm | length > 0
+    - _helm_when | bool
   tags: helm
 
 - name: "{{ plugin_name }} | Run deploy"

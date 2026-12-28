@@ -30,6 +30,19 @@ helm:
           - spec:
               domain: "apps.placeholder.example.com"
       _osac_keycloak_hostname: "keycloak.placeholder.example.com"
+  # Vendor CSI controllers (Trident/VAST/Pure); deployed only when
+  # osacStorage.backends is non-empty. Vendor images are not yet mirrored.
+  - release: osac-csi-backends
+    namespace: osac
+    chart: "oci://ghcr.io/osac-project/charts/csi-backends"
+    version: "{{ osacStorageCsiChartVersion }}"
+    valuesTemplate: templates/csi-backends-values.yaml.j2
+    createNamespace: false
+    timeout: "15m"
+    retries: 2
+    wait: true
+    extractImages: true
+    when: "templates/csi-backends.when.j2"  # renders true when osacStorage.backends is non-empty
 
 additionalImages:
   - ghcr.io/osac-project/osac-operator:latest
