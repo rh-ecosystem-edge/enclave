@@ -91,6 +91,7 @@
   tags: always
 
 - name: "{{ plugin_name }} | Load plugin user config"
+  no_log: true
   ansible.builtin.include_vars:
     file: "{{ r_plugin_user_config.stat.path }}"
   when: r_plugin_user_config.stat.exists
