@@ -20,7 +20,7 @@ workingDir=$(getValue .workingDir)
 lck=~/.lck-rh-lz
 DSTAMP=$(date +%Y%m%d_%H%M%S)
 logdir=${workingDir}/logs
-log="$logdir/${DSTAMP}"
+log="$logdir/${DSTAMP}-sync"
 
 _cleanup(){
     rm -fr "${lck}"
