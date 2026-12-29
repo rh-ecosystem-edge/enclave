@@ -12,12 +12,20 @@
 # the certificate SAN. Key and CSR are generated locally on the CI runner and
 # the CSR is signed with the CA key present in the ironic-ca working directory.
 #
-# Exports ENCLAVE_IRONIC_CERT and ENCLAVE_IRONIC_KEY to GITHUB_ENV for
-# use by subsequent workflow steps (picked up by deploy_phase.sh).
+# Writes the certificate and private key to files under WORKING_DIR (mode 0600)
+# and exports ENCLAVE_IRONIC_CERT_FILE and ENCLAVE_IRONIC_KEY_FILE (the paths,
+# never the PEM contents) to GITHUB_ENV for use by subsequent workflow steps
+# (picked up by deploy_phase.sh). PEM material must never pass through
+# GITHUB_ENV: GitHub Actions prints the environment block of every later step
+# and these values are not masked. The files are removed by `make clean`
+# (cleanup.sh deletes the cluster working directory).
 #
 # Usage: GITHUB_ENV=<writable-file> ./generate_ironic_cert.sh
 
 set -euo pipefail
+
+# Key and cert files must never be readable by others, even briefly.
+umask 077
 
 # Detect Enclave repository root
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
@@ -57,15 +65,16 @@ if [ -n "${ENCLAVE_CERT_TYPE:-}" ]; then
         "import sys,yaml; d=yaml.safe_load(sys.stdin); print(d['ironicHTTPSCertificate'].strip())")
     IRONIC_KEY=$(echo "${IRONIC_YAML}" | uv run python -c \
         "import sys,yaml; d=yaml.safe_load(sys.stdin); print(d['ironicHTTPSKey'].strip())")
+    IRONIC_CERT_FILE="${WORKING_DIR}/ironic-tls.crt"
+    IRONIC_KEY_FILE="${WORKING_DIR}/ironic-tls.key"
+    printf '%s\n' "${IRONIC_CERT}" > "${IRONIC_CERT_FILE}"
+    printf '%s\n' "${IRONIC_KEY}" > "${IRONIC_KEY_FILE}"
+    chmod 600 "${IRONIC_CERT_FILE}" "${IRONIC_KEY_FILE}"
     {
-        echo "ENCLAVE_IRONIC_CERT<<EOF"
-        echo "${IRONIC_CERT}"
-        echo "EOF"
-        echo "ENCLAVE_IRONIC_KEY<<EOF"
-        echo "${IRONIC_KEY}"
-        echo "EOF"
+        echo "ENCLAVE_IRONIC_CERT_FILE=${IRONIC_CERT_FILE}"
+        echo "ENCLAVE_IRONIC_KEY_FILE=${IRONIC_KEY_FILE}"
     } >> "$GITHUB_ENV"
-    success "Ironic real CA certificate exported to GITHUB_ENV"
+    success "Ironic real CA certificate written to ${IRONIC_CERT_FILE} (paths exported to GITHUB_ENV)"
     exit 0
 fi
 
@@ -144,19 +153,17 @@ openssl x509 -req \
     -extfile "${WORK_DIR}/san.ext" \
     2>/dev/null
 
-CERT_CONTENT=$(cat "${WORK_DIR}/server.crt")
-KEY_CONTENT=$(cat "${WORK_DIR}/server.key")
+IRONIC_CERT_FILE="${WORKING_DIR}/ironic-tls.crt"
+IRONIC_KEY_FILE="${WORKING_DIR}/ironic-tls.key"
+install -m 600 "${WORK_DIR}/server.crt" "${IRONIC_CERT_FILE}"
+install -m 600 "${WORK_DIR}/server.key" "${IRONIC_KEY_FILE}"
 
-# Export to GITHUB_ENV for subsequent workflow/ci-flow steps. Never print PEM
-# material to stdout, where command logs may retain the private key.
+# Export the file paths to GITHUB_ENV for subsequent workflow/ci-flow steps.
+# Never put PEM material in GITHUB_ENV (it is reprinted in every later step's
+# environment block) and never print it to stdout, where command logs may
+# retain the private key.
 {
-    echo "ENCLAVE_IRONIC_CERT<<EOF"
-    echo "$CERT_CONTENT"
-    echo "EOF"
+    echo "ENCLAVE_IRONIC_CERT_FILE=${IRONIC_CERT_FILE}"
+    echo "ENCLAVE_IRONIC_KEY_FILE=${IRONIC_KEY_FILE}"
 } >> "$GITHUB_ENV"
-{
-    echo "ENCLAVE_IRONIC_KEY<<EOF"
-    echo "$KEY_CONTENT"
-    echo "EOF"
-} >> "$GITHUB_ENV"
-success "Ironic ISO server certificate exported to GITHUB_ENV"
+success "Ironic ISO server certificate written to ${IRONIC_CERT_FILE} (paths exported to GITHUB_ENV)"

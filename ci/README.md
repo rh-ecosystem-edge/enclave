@@ -250,6 +250,7 @@ Common environment variables used across scripts:
 | `ENCLAVE_CERT_TYPE` | TLS certificate type; unset = self-signed, `zerossl-ecdsa` = real cert via DNS-01 |
 | `ENCLAVE_BASE_DOMAIN` | Public DNS domain for SAN generation when `ENCLAVE_CERT_TYPE` is set |
 | `ENCLAVE_IRONIC_HTTPS` | Enable HTTPS on the Ironic ISO server; always `true` in disconnected mode |
+| `ENCLAVE_IRONIC_CERT_FILE` / `ENCLAVE_IRONIC_KEY_FILE` | Paths to the Ironic TLS certificate/key files written by `generate_ironic_cert.sh` (mode 0600, under `WORKING_DIR`); consumed by `deploy_phase.sh`. PEM contents are never passed through `$GITHUB_ENV` |
 
 ### Error Handling
 

@@ -266,6 +266,7 @@ sslCACertificate: |
 $(echo "$CA_CERT" | sed 's/^/  /')
 EOF
 
+    chmod 600 "$CERTS_VARS_OUTPUT"
     info "✓ Self-signed certificates generated for api.${CLUSTER_FQDN} and *.apps.${CLUSTER_FQDN}"
 fi
 

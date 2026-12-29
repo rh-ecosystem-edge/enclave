@@ -106,6 +106,14 @@ for bridge in $(ip link show type bridge 2>/dev/null | grep -oE "${CLUSTER_NAME}
     sudo ip link delete "$bridge" 2>/dev/null || true
 done
 
+# ─── Ironic TLS material ───────────────────────────────────────────────────
+# generate_ironic_cert.sh writes these under WORKING_DIR (mode 0600); the
+# working-directory removal below deletes them, but remove them explicitly so
+# the private key is gone even if a later cleanup step fails early.
+if [ -n "${WORKING_DIR:-}" ]; then
+    rm -f "${WORKING_DIR}/ironic-tls.key" "${WORKING_DIR}/ironic-tls.crt" || true
+fi
+
 # ─── Working directory cleanup ────────────────────────────────────────────────
 # Validate the directory before rm -rf: canonicalize it and require a non-root path
 # that ends in the cluster name, so a misconfigured CLUSTER_NAME / WORKING_DIR can never
