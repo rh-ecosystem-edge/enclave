@@ -90,6 +90,63 @@ Each Enclave tarball release includes:
     commands are done, run `./upgrade.sh` again with both steps enabled, so that the history
     records a complete upgrade.
 
+### Upgrade an ACM-managed spoke operator
+
+For a Subscription explicitly set to `Manual` in an enforcing ACM root Policy, run the following
+on the Landing Zone with the **hub** kubeconfig and the session's `bin` directory on `PATH`.
+Supply the full CSV resource name, including its version.
+
+```sh
+enclave reconcile spoke-operator-upgrade \
+  --policy-namespace openshift-acm-policies --policy-name example-operators \
+  --subscription-namespace example-operator --subscription-name example-operator \
+  --target-csv example-operator.v2.0.0 --timeout 1800
+```
+
+Open this window before the new target becomes visible to OLM when possible. Keep the command
+running and allow ACM to propagate `Automatic` to the Subscription on every selected spoke
+before publishing the updated mirrored catalog through the normal mirror workflow. The catalog
+and channel must provide the intended target, its dependencies, and a supported upgrade path
+without exposing later versions during the window.
+
+To run the same command as part of `playbooks/upgrade.yaml`, pass an extra-vars mapping such as
+`-e @spoke-upgrade.yaml` to `ansible-playbook playbooks/upgrade.yaml -e fresh=false`.
+The optional task runs after migrations and before the hub version reconciliation. It is
+independent of the hub upgrade flags and is skipped when the mapping is absent.
+
+```yaml
+spoke_operator_upgrade:
+  policy_namespace: openshift-acm-policies
+  policy_name: example-operators
+  subscription_namespace: example-operator
+  subscription_name: example-operator
+  target_csv: example-operator.v2.0.0
+  timeout: 1800
+```
+
+Use a root Policy with one matching Subscription in a literal ConfigurationPolicy
+`object-templates` list and an established placement that targets only spokes. Enclave
+uses ACM's effective per-cluster Policy status and aborts if that set changes during the
+window. It conditionally patches the root Policy and observes each spoke through
+ACM `ManagedClusterView` resources in the hub's managed-cluster namespaces. The hub
+identity needs get and patch on the root Policy and get, create, and delete on those
+views. The managed clusters need a working ACM view controller that can read the
+Subscription and CSV. The command leaves existing `Automatic` Subscriptions and
+placement objects alone.
+
+The command waits for the Subscription's `status.installedCSV` to match the requested CSV
+and for that CSV to reach `Succeeded` on every placed spoke. The default window is 30 minutes.
+An existing Manual InstallPlan can remain in `RequiresApproval` even after switching the
+Subscription to Automatic. Enclave leaves InstallPlans untouched. On timeout, it reports the
+observed CSV, phase, InstallPlan name, and Subscription conditions for each pending spoke.
+Use those details to inspect the specific blocked plan before retrying.
+
+Enclave restores `Manual` in the root Policy after success or failure. ACM then propagates
+that desired setting asynchronously. Run one invocation per owning Policy at a time.
+After a hard interruption or a failed restore, rerun with the same inputs. The annotation
+on the Policy lets the command resume within the original deadline or restore an expired
+window without reopening it. A stopped process cannot restore approval while it is offline.
+
 ---
 
 ## Migration System

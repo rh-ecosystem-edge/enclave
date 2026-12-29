@@ -23,6 +23,10 @@ from enclave.reconcile.release_signatures import (
     ReleaseSignaturesError,
     reconcile as release_signatures_reconcile,
 )
+from enclave.reconcile.spoke_operator_upgrade import (
+    SpokeUpgradeError,
+    reconcile as spoke_operator_upgrade_reconcile,
+)
 from enclave.utils import (
     LOG_LEVELS,
     KubeconfigGroup,
@@ -273,6 +277,45 @@ def plugin_operator_versions(plugins: tuple[str, ...], dry_run: bool) -> None:
     """Reconcile operator versions defined in plugins/<name>/plugin.yaml."""
     entries = [entry for plugin in plugins for entry in _load_plugin_operators(plugin)]
     _reconcile_operator_entries(entries, dry_run)
+
+
+@cli.command(no_args_is_help=True)
+@click.option("--policy-namespace", required=True, help="Hub root Policy namespace")
+@click.option("--policy-name", required=True, help="Hub root Policy name")
+@click.option(
+    "--subscription-namespace", required=True, help="Spoke Subscription namespace"
+)
+@click.option("--subscription-name", required=True, help="Spoke Subscription name")
+@click.option(
+    "--target-csv", required=True, help="Exact target ClusterServiceVersion name"
+)
+@click.option(
+    "--timeout",
+    type=click.IntRange(min=1),
+    default=1800,
+    show_default=True,
+    help="Automatic approval window in seconds",
+)
+def spoke_operator_upgrade(
+    policy_namespace: str,
+    policy_name: str,
+    subscription_namespace: str,
+    subscription_name: str,
+    target_csv: str,
+    timeout: int,
+) -> None:
+    """Upgrade one Subscription across its existing ACM placement."""
+    try:
+        spoke_operator_upgrade_reconcile(
+            policy_namespace,
+            policy_name,
+            subscription_namespace,
+            subscription_name,
+            target_csv,
+            timeout,
+        )
+    except SpokeUpgradeError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @cli.command(no_args_is_help=True)

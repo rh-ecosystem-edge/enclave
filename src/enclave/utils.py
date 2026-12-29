@@ -195,24 +195,28 @@ def log_subprocess_output(
         logger.log(level, "  %s", line)
 
 
-def run_oc_command(args: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run an oc command with a 60-second timeout and return its CompletedProcess.
+def run_oc_command(
+    args: list[str], *, timeout: float = 60
+) -> subprocess.CompletedProcess[str]:
+    """Run an oc command with a bounded timeout and return its CompletedProcess.
 
     stdout and stderr are captured as text. The process is never killed on a
     non-zero exit code (check=False) — callers inspect returncode themselves.
-    Raises TimeoutError if the command does not finish within 60 seconds.
+    Raises TimeoutError if the command does not finish within the timeout.
     """
     try:
         return subprocess.run(
             args,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
         cmd_str = " ".join(args)
-        raise TimeoutError(f"Command timed out after 60 seconds: {cmd_str}") from exc
+        raise TimeoutError(
+            f"Command timed out after {timeout:g} seconds: {cmd_str}"
+        ) from exc
 
 
 def wait_for_resource_status(
