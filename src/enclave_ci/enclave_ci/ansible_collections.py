@@ -20,12 +20,12 @@ from tempfile import TemporaryDirectory
 
 import yaml
 
-# Published from Enclave main by https://github.com/rh-ecosystem-edge/enclave/actions/runs/51913660366
+# Published from Enclave stable by https://github.com/rh-ecosystem-edge/enclave/actions/runs/44297094273
 ARTIFACT = (
     "docker://quay.io/edge-infrastructure/enclave"
-    "@sha256:03e554dc53afec704992b5e4b5bd2737222314e952611c64916b693edc72dd39"
+    "@sha256:4b73f64ada2aab053004cc222a7022f2a8ab9a3c4395261681254a2cb145eb63"
 )
-LAYER = "a0d0ef91d866b1a61e36a0cbcfe62661105be94d06df2cdc96211e6243e0423e"
+LAYER = "64eae15edc07e00679bc806c81ac2c39b3454cd3c11abb016407234a7da64f51"
 FALLBACK_LOCK = Path(__file__).with_name("ansible_collections_fallback.sha256")
 
 CHECKSUM = re.compile(
@@ -43,7 +43,7 @@ class CollectionFallbackError(Exception):
     """The published artifact cannot satisfy the checkout's collection pins."""
 
 
-def _read_lock(path: Path) -> dict[str, tuple[str, str]]:
+def _read_lock(path: Path, *, allow_empty: bool = False) -> dict[str, tuple[str, str]]:
     """Read exact archive names, versions and checksums from a checkout lock."""
     archives = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -54,7 +54,7 @@ def _read_lock(path: Path) -> dict[str, tuple[str, str]]:
         if name in archives:
             raise CollectionFallbackError(f"{path}: duplicate entry for {name}")
         archives[name] = (digest, version)
-    if not archives:
+    if not archives and not allow_empty:
         raise CollectionFallbackError(f"{path}: empty collection checksum lock")
     return archives
 
@@ -62,7 +62,7 @@ def _read_lock(path: Path) -> dict[str, tuple[str, str]]:
 def _locked_archives(checkout: Path) -> dict[str, tuple[str, str]]:
     """Keep fallback pins in sync with the current checkout's direct requirements."""
     direct = _read_lock(checkout / "ansible_collections.sha256")
-    transitive = _read_lock(FALLBACK_LOCK)
+    transitive = _read_lock(FALLBACK_LOCK, allow_empty=True)
     with (checkout / "ansible_collections.txt").open(encoding="utf-8") as stream:
         requirements = yaml.safe_load(stream)
     if not isinstance(requirements, dict) or not isinstance(

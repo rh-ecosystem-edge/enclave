@@ -269,3 +269,11 @@ def test_changed_direct_version_rejects_stale_lock(checkout: Path) -> None:
     )
     with pytest.raises(installer.CollectionFallbackError, match="does not match"):
         _locked_archives(checkout)
+
+
+def test_empty_fallback_lock_keeps_only_direct_pins(checkout: Path) -> None:
+    """A checkout whose artifact ships no transitive archives uses an empty lock."""
+    installer.FALLBACK_LOCK.write_text("", encoding="utf-8")
+    assert _locked_archives(checkout) == {
+        DIRECT: (hashlib.sha256(DIRECT.encode()).hexdigest(), "2.0.0")
+    }
