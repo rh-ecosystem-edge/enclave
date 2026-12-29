@@ -118,6 +118,7 @@
         - name: Upgrade addon plugin operator versions
           ansible.builtin.command:
             argv: "{{ ['enclave', 'reconcile', 'plugin-operator-versions'] + plugin_operator_versions_argv }}"
+            chdir: "{{ (playbook_dir + '/..') | realpath }}"
           register: r_addon_plugin_operator_versions_upgrade
           changed_when: "'[UPDATE]' in r_addon_plugin_operator_versions_upgrade.stderr"
           when:

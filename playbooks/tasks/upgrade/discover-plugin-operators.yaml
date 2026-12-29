@@ -1,7 +1,6 @@
 ---
-# Select enabled plugins of a given type that define operators and do not set
-# installOperators: false, and build the --plugin arguments for
-# `enclave reconcile plugin-operator-versions`.
+# Select enabled plugins with hub operators or opted-in addon fleet operators,
+# and build --plugin arguments for `enclave reconcile plugin-operator-versions`.
 #
 # Addon plugins deployed on day 2 are recorded in enabled_plugins (by
 # deploy_plugin.yaml) and backfilled for pre-existing installs by an upgrade
@@ -40,7 +39,7 @@
   loop_control:
     loop_var: plugin_path
 
-- name: Build list of {{ plugin_type }} plugins with operators on the management cluster
+- name: Build list of {{ plugin_type }} plugins with operators to upgrade
   vars:
     _upgrade_plugins: >-
       {{ r_upgrade_plugin_slurp.results
@@ -52,12 +51,26 @@
          | selectattr('operators', 'defined')
          | selectattr('operators')
          | list }}
+    _hub_plugins: >-
+      {{ (_upgrade_plugins | rejectattr('installOperators', 'defined') | list)
+         + (_upgrade_plugins | selectattr('installOperators', 'defined')
+            | selectattr('installOperators') | list) }}
+    _fleet_opt_ins: >-
+      {{ _upgrade_plugins | selectattr('fleetOperatorUpgrade', 'defined')
+         | selectattr('fleetOperatorUpgrade.enabled', 'defined')
+         | selectattr('fleetOperatorUpgrade.enabled', 'sameas', true) | list
+         if plugin_type == 'addon' else [] }}
+    _fleet_plugins: >-
+      {{ (_fleet_opt_ins | selectattr('fleetOperatorUpgrade.policy', 'defined') | list)
+         + (_fleet_opt_ins | rejectattr('installOperatorsFleet', 'defined') | list)
+         + (_fleet_opt_ins | selectattr('installOperatorsFleet', 'defined')
+            | selectattr('installOperatorsFleet') | list) }}
   ansible.builtin.set_fact:
     plugin_operator_names: >-
-      {{ ((_upgrade_plugins | selectattr('installOperators', 'undefined') | list)
-          + (_upgrade_plugins | selectattr('installOperators', 'defined')
-             | selectattr('installOperators') | list))
+      {{ (_hub_plugins + _fleet_plugins)
          | map(attribute='name')
+         | list
+         | unique(case_sensitive=true)
          | sort
          | list }}
 

@@ -38,6 +38,15 @@ operators:
     init_version: 3.1.0
 
 installOperators: false
+fleetOperatorUpgrade:
+  enabled: false
+  policy: model-prerequisites
+  subscriptions:
+    - openshift-nfd/nfd
+    - openshift-operators/servicemeshoperator3
+    - openshift-operators/rhcl-operator
+    - openshift-lws-operator/leader-worker-set
+    - redhat-ods-operator/rhods-operator
 
 registries:
   - location: "registry.redhat.io/rhcl-1"

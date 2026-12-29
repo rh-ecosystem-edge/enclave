@@ -15,6 +15,9 @@ from enclave.reconcile.cluster_upgrade import (
 )
 from enclave.reconcile.fleet_operator_approval import (
     FleetOperatorApprovalError,
+    FleetOperatorTarget,
+    enable_automatic_approvals,
+    fleet_operator_target,
     restore_manual_approval,
 )
 from enclave.reconcile.operator_config import (
@@ -159,22 +162,26 @@ def _reconcile_operator_entries(entries: list[OperatorEntry], dry_run: bool) -> 
         )
 
 
-def _load_plugin_operators(plugin_name: str) -> list[OperatorEntry]:
-    """Load and validate the operators of plugins/<plugin_name>/plugin.yaml."""
+def _load_plugin_operators(
+    plugin_name: str,
+) -> tuple[list[OperatorEntry], FleetOperatorTarget | None]:
+    """Load the selected plugin's hub operators and optional fleet upgrade target."""
     plugin_file = find_plugin_descriptor(package_data_path("plugins"), plugin_name)
     try:
         descriptor = read_operator_config(plugin_file)
     except FileNotFoundError as exc:
         raise click.ClickException(f"Plugin {plugin_name!r} not found") from exc
 
-    if descriptor.get("installOperators") is False:
+    target = fleet_operator_target(plugin_name, descriptor)
+    if descriptor.get("installOperators") is not False:
+        return validate_operator_entries(
+            descriptor.get("operators"), f"Plugin {plugin_name!r}"
+        ), target
+    if target is None and descriptor.get("type") != "addon":
         raise click.ClickException(
             f"Plugin {plugin_name!r} has installOperators set to false"
         )
-
-    return validate_operator_entries(
-        descriptor.get("operators"), f"Plugin {plugin_name!r}"
-    )
+    return [], target
 
 
 @click.group(cls=KubeconfigGroup)
@@ -274,9 +281,17 @@ def operator_versions(
 )
 @click.option("--dry-run/--no-dry-run", default=False)
 def plugin_operator_versions(plugins: tuple[str, ...], dry_run: bool) -> None:
-    """Reconcile operator versions defined in plugins/<name>/plugin.yaml."""
-    entries = [entry for plugin in plugins for entry in _load_plugin_operators(plugin)]
-    _reconcile_operator_entries(entries, dry_run)
+    """Reconcile selected plugin operators and their opted-in fleet approvals."""
+    try:
+        selected = [_load_plugin_operators(plugin) for plugin in plugins]
+        _reconcile_operator_entries(
+            [entry for entries, _ in selected for entry in entries], dry_run
+        )
+        enable_automatic_approvals(
+            [target for _, target in selected if target is not None], dry_run=dry_run
+        )
+    except FleetOperatorApprovalError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @cli.command(hidden=True)

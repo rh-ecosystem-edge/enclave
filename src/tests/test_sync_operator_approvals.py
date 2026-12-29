@@ -1,4 +1,4 @@
-"""Exercise sync startup through the real Enclave CLI and an inert hub client."""
+"""Exercise fleet approval changes through upgrade and sync with an inert hub."""
 
 import json
 import os
@@ -9,8 +9,11 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+import yaml
+from jinja2 import Environment, StrictUndefined
 
 REPO = Path(__file__).resolve().parents[2]
+POLICY_NAMESPACE = "openshift-acm-policies"
 POLICY_RESOURCE = "policies.policy.open-cluster-management.io"
 REPLICA_LABEL = "policy.open-cluster-management.io/root-policy"
 ANNOTATION = "enclave.redhat.com/restore-spoke-install-plan-approval"
@@ -113,6 +116,10 @@ def landing_zone(tmp_path: Path) -> Path:
     (tmp_path / ".version").write_text("fixture\n", encoding="utf-8")
     (tmp_path / "config").mkdir()
     (tmp_path / "config/global.yaml").touch()
+    (tmp_path / "defaults").mkdir()
+    (tmp_path / "defaults/platforms.yaml").touch()
+    (tmp_path / "playbooks/common").mkdir(parents=True)
+    (tmp_path / "playbooks/common/load-vars.yaml").touch()
     _executable(
         fixture_bin / "python", 'printf \'{"workingDir":"%s"}\\n\' "$FIXTURE_DIR"'
     )
@@ -124,6 +131,14 @@ def landing_zone(tmp_path: Path) -> Path:
     _executable(fixture_bin / "oc", 'exec "$FIXTURE_PYTHON" "$FIXTURE_CLIENT" "$@"')
     _executable(
         fixture_bin / "enclave",
+        'if [[ "$1 $2" == "reconcile plugin-operator-versions" ]]; then\n'
+        '    printf "upgrade-cli %s\\n" "${*:3}" >> "$FIXTURE_DIR/events"\n'
+        '    exec "$FIXTURE_PYTHON" -m enclave.cli "$@"\n'
+        "fi\n"
+        'if [[ "$*" == "reconcile operator-versions --use-defaults" ]]; then\n'
+        '    echo hub-operators >> "$FIXTURE_DIR/events"\n'
+        "    exit 0\n"
+        "fi\n"
         'if [[ "$*" == "reconcile sync-operator-approvals" ]]; then\n'
         '    echo restore-cli >> "$FIXTURE_DIR/events"\n'
         '    exec "$FIXTURE_PYTHON" -m enclave.cli "$@"\n'
@@ -139,6 +154,18 @@ def landing_zone(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def _fixture_env(root: Path) -> dict[str, str]:
+    """Point subprocesses at fixture state and the current Enclave source."""
+    return {
+        "HOME": str(Path.home()),
+        "PATH": str(root / "bin"),
+        "PYTHONPATH": str(REPO / "src"),
+        "FIXTURE_DIR": str(root),
+        "FIXTURE_PYTHON": sys.executable,
+        "FIXTURE_CLIENT": str(Path(__file__).resolve()),
+    }
+
+
 def _run_sync(root: Path) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the isolated sync entry point with its real restore subcommand."""
     events = root / "events"
@@ -146,20 +173,313 @@ def _run_sync(root: Path) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     run = subprocess.run(
         [str(root / "bin/bash"), "./sync.sh"],
         cwd=root,
-        env={
-            "HOME": str(Path.home()),
-            "PATH": str(root / "bin"),
-            "PYTHONPATH": str(REPO / "src"),
-            "FIXTURE_DIR": str(root),
-            "FIXTURE_PYTHON": sys.executable,
-            "FIXTURE_CLIENT": str(Path(__file__).resolve()),
-        },
+        env=_fixture_env(root),
         check=False,
         capture_output=True,
         text=True,
         timeout=30,
     )
     return run, events.read_text(encoding="utf-8").splitlines()
+
+
+def _descriptor(name: str) -> Document:
+    """Load a shipped descriptor so fixtures use the real addon ownership data."""
+    return cast(
+        "Document",
+        yaml.safe_load(
+            (REPO / "plugins" / name / "plugin.yaml").read_text(encoding="utf-8")
+        ),
+    )
+
+
+def _write_descriptor(root: Path, descriptor: Document) -> None:
+    """Make a descriptor available to discovery and the real CLI in the fixture."""
+    path = root / "plugins" / descriptor["name"] / "plugin.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(descriptor), encoding="utf-8")
+
+
+def _render_policy(path: str, descriptor: Document, manual: set[str]) -> Document:
+    """Render the deployment's real root Policy, with a site's Manual overrides."""
+    template = Environment(undefined=StrictUndefined, autoescape=True).from_string(
+        (REPO / path).read_text(encoding="utf-8")
+    )
+    policy: Document = yaml.safe_load(
+        template.render(
+            plugin=descriptor,
+            catalog_mirror="fixture-catalog",
+            fleet_rh_operator_catalog="fixture-redhat",
+        )
+    )
+    policy["metadata"]["resourceVersion"] = "10"
+    for obj in _objects(policy):
+        if obj["kind"] == "Subscription" and _identity(obj) in manual:
+            obj["spec"]["installPlanApproval"] = "Manual"
+    assert manual <= _approvals(policy).keys()
+    return policy
+
+
+def _identity(subscription: Document) -> str:
+    """Return the identity used by an embedded Subscription record."""
+    metadata = subscription["metadata"]
+    return f"{metadata['namespace']}/{metadata['name']}"
+
+
+def _approvals(policy: Document) -> dict[str, str]:
+    """Return the approval values in the fixture's literal Subscriptions."""
+    return {
+        _identity(obj): obj["spec"]["installPlanApproval"]
+        for obj in _objects(policy)
+        if obj["kind"] == "Subscription"
+    }
+
+
+def _run_upgrade(
+    root: Path, enabled: list[str], upgrade_operators: bool
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run the real upgrade and discovery plays with unrelated tasks stubbed out."""
+    playbooks = root / "playbooks"
+    for relative in ("upgrade.yaml", "tasks/upgrade/discover-plugin-operators.yaml"):
+        path = playbooks / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / "playbooks" / relative, path)
+    for relative in (
+        "tasks/upgrade/metal3-components.yaml",
+        "tasks/enclave_operation/record.yaml",
+    ):
+        path = playbooks / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[]\n", encoding="utf-8")
+    (playbooks / "tasks/migrations.yaml").write_text(
+        '- ansible.builtin.shell: echo migrations >> "$FIXTURE_DIR/events"\n',
+        encoding="utf-8",
+    )
+    (playbooks / "common/load-vars.yaml").write_text(
+        "- ansible.builtin.set_fact:\n"
+        "    resolved_platforms_vars_file: fixture-missing.yaml\n"
+        "    r_platforms_override: {stat: {exists: false}}\n",
+        encoding="utf-8",
+    )
+    caller = root.with_name(f"{root.name}-caller")
+    caller.mkdir()
+    config = caller / "ansible.cfg"
+    config.write_text("[defaults]\n", encoding="utf-8")
+    args = yaml.safe_dump({
+        "workingDir": str(root),
+        "enabled_plugins": enabled,
+        "upgrade_operators": upgrade_operators,
+        "upgrade_mgmt_cluster": False,
+    })
+    (caller / "vars.yaml").write_text(args, encoding="utf-8")
+    events = root / "events"
+    events.write_text("", encoding="utf-8")
+    run = subprocess.run(
+        [
+            str(Path(sys.executable).with_name("ansible-playbook")),
+            "-i",
+            "localhost,",
+            "-c",
+            "local",
+            str(playbooks / "upgrade.yaml"),
+            "-e",
+            "@vars.yaml",
+        ],
+        cwd=caller,
+        env={
+            **_fixture_env(root),
+            "PATH": os.environ["PATH"],
+            "ANSIBLE_CONFIG": str(config),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+    return run, events.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize("upgrade_operators", [True, False])
+def test_addon_upgrade_and_next_sync(
+    landing_zone: Path, upgrade_operators: bool
+) -> None:
+    """Activate only selected opt-ins after migrations and restore them before mirroring."""
+    generated = "files/plugin-fleet-configuration/10-policy-operators.yaml.j2"
+    cma = _descriptor("cma")
+    ai = _descriptor("openshift-ai")
+    gpu = _descriptor("nvidia-gpu")
+    assert all(not addon["fleetOperatorUpgrade"]["enabled"] for addon in (cma, ai, gpu))
+    for addon in (cma, ai, gpu):
+        addon["fleetOperatorUpgrade"]["enabled"] = True
+        _write_descriptor(landing_zone, addon)
+    default_off = {
+        key: val for key, val in cma.items() if key != "fleetOperatorUpgrade"
+    }
+    default_off["name"] = "default-off"
+    catalog = {**cma, "name": "catalog-only", "installOperatorsFleet": False}
+    for addon in (default_off, catalog):
+        _write_descriptor(landing_zone, addon)
+
+    cma_id = "openshift-keda/openshift-custom-metrics-autoscaler-operator"
+    ai_id = "redhat-ods-operator/rhods-operator"
+    other = "cert-manager-operator/openshift-cert-manager-operator"
+    vars_file = landing_zone / "state.json"
+    original = [
+        _render_policy(generated, cma, {cma_id}),
+        _render_policy(
+            "plugins/openshift-ai/files/10-policy-operators.yaml.j2", ai, {ai_id, other}
+        ),
+        _render_policy(
+            "plugins/nvidia-gpu/files/10-policy.yaml.j2",
+            gpu,
+            {"nvidia-gpu-operator/gpu-operator-certified"},
+        ),
+        _render_policy(generated, default_off, {cma_id}),
+        _render_policy(generated, catalog, {cma_id}),
+    ]
+    # Same Subscription name in an unrelated namespace in the intended root Policy.
+    templates = original[0]["spec"]["policy-templates"][0]["objectDefinition"]["spec"][
+        "object-templates"
+    ]
+    templates.append({
+        "objectDefinition": _subscription(
+            "other", cma["operators"][0]["name"], "Manual"
+        )
+    })
+    _write_json(vars_file, {"acm": True, "policies": original})
+
+    run, events = _run_upgrade(
+        landing_zone,
+        ["cma", "openshift-ai", "default-off", "catalog-only"],
+        upgrade_operators,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    policies = _read_json(vars_file)["policies"]
+    if not upgrade_operators:
+        assert events == ["migrations"]
+        assert policies == original
+        return
+
+    assert events == [
+        "migrations",
+        "hub-operators",
+        "upgrade-cli --plugin=cma --plugin=openshift-ai",
+        "crd",
+        "get:cma-operators",
+        "get:model-prerequisites",
+        "patch",
+        "patch",
+    ]
+    for policy, before, identity in zip(
+        policies[:2], original[:2], (cma_id, ai_id), strict=True
+    ):
+        assert json.loads(policy["metadata"]["annotations"][ANNOTATION]) == [identity]
+        assert _approvals(policy) == {**_approvals(before), identity: "Automatic"}
+    assert policies[2:] == original[2:]
+
+    for addon in (cma, ai):
+        addon["fleetOperatorUpgrade"]["enabled"] = False
+        _write_descriptor(landing_zone, addon)
+    run, events = _run_sync(landing_zone)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert events[:4] == ["auth", "setup-env", "setup-cli", "restore-cli"]
+    assert events[-5:] == ["crd", "list", "patch", "patch", "mirror"]
+    for policy, before in zip(_read_json(vars_file)["policies"], original, strict=True):
+        assert policy["spec"] == before["spec"]
+        assert policy["metadata"]["annotations"] == before["metadata"]["annotations"]
+
+
+def _explicit_fixture_policy(problem: str) -> Document:
+    """Build the named GPU Policy with the specified hub-side test condition."""
+    policy = _policy(
+        _subscription("nvidia-gpu-operator", "gpu-operator-certified", "Manual")
+    )
+    policy["metadata"].update(
+        name="nvidia-gpu-configuration", namespace=POLICY_NAMESPACE
+    )
+    config = policy["spec"]["policy-templates"][0]["objectDefinition"]
+    templates = config["spec"]["object-templates"]
+    if problem == "missing-subscription":
+        templates.clear()
+    elif problem == "ambiguous-subscription":
+        templates.extend(templates[:])
+    elif problem == "replica":
+        policy["metadata"]["labels"] = {REPLICA_LABEL: "existing-root"}
+    elif problem == "disabled":
+        policy["spec"]["disabled"] = True
+    elif problem == "invalid-approval":
+        templates[0]["objectDefinition"]["spec"]["installPlanApproval"] = "Invalid"
+    return policy
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("missing-policy", "Missing explicitly selected Policy"),
+        ("missing-subscription", "Subscriptions missing"),
+        ("ambiguous-subscription", "Duplicate Subscription"),
+        ("replica", "got a replica"),
+        ("invalid-reference", "requires unique namespace/name"),
+        ("invalid-approval", "Invalid installPlanApproval"),
+        ("disabled", ""),
+        ("disabled-opt-in", ""),
+        ("omitted-opt-in", ""),
+    ],
+)
+def test_explicit_fleet_references_are_checked_before_patching(
+    landing_zone: Path, problem: str, message: str
+) -> None:
+    """Protect all selected Policies when an explicit route is invalid or ambiguous."""
+    cma, gpu = (_descriptor(name) for name in ("cma", "nvidia-gpu"))
+    for addon in (cma, gpu):
+        addon["fleetOperatorUpgrade"]["enabled"] = True
+    if problem == "invalid-reference":
+        gpu["fleetOperatorUpgrade"]["subscriptions"] = ["gpu-operator-certified"]
+    if problem == "disabled-opt-in":
+        gpu["fleetOperatorUpgrade"]["enabled"] = False
+    if problem == "omitted-opt-in":
+        del gpu["fleetOperatorUpgrade"]
+    for addon in (cma, gpu):
+        _write_descriptor(landing_zone, addon)
+
+    cma_policy = _render_policy(
+        "files/plugin-fleet-configuration/10-policy-operators.yaml.j2",
+        cma,
+        {"openshift-keda/openshift-custom-metrics-autoscaler-operator"},
+    )
+    gpu_policy = _explicit_fixture_policy(problem)
+    policies = [cma_policy] if problem == "missing-policy" else [cma_policy, gpu_policy]
+    path = landing_zone / "state.json"
+    _write_json(path, {"acm": True, "policies": policies})
+    events = landing_zone / "events"
+    events.touch()
+    run = subprocess.run(
+        [
+            str(landing_zone / "bin/enclave"),
+            "reconcile",
+            "plugin-operator-versions",
+            "--plugin=cma",
+            "--plugin=nvidia-gpu",
+        ],
+        cwd=landing_zone,
+        env={
+            **_fixture_env(landing_zone),
+            "KUBECONFIG": str(landing_zone / "ocp-cluster/auth/kubeconfig"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+    after = _read_json(path)["policies"]
+    if not message:
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert after[1] == gpu_policy
+        assert events.read_text(encoding="utf-8").splitlines().count("patch") == 1
+    else:
+        assert run.returncode == 1, run.stdout + run.stderr
+        assert message in run.stderr
+        assert after == policies
+        assert "patch" not in events.read_text(encoding="utf-8").splitlines()
 
 
 @pytest.mark.parametrize("has_acm", [False, True])
@@ -300,11 +620,13 @@ def _apply_change(policy: Document, change: Document) -> None:
     key = key.replace("~1", "/")
     if change["op"] == "remove":
         del parent[key]
+    elif change["op"] == "add":
+        assert key in {ANNOTATION, "annotations"}
+        parent[key] = change["value"]
     else:
         assert change["op"] == "replace"
         assert key == "installPlanApproval"
-        assert parent[key] == "Automatic"
-        assert change["value"] == "Manual"
+        assert {parent[key], change["value"]} == {"Automatic", "Manual"}
         parent[key] = change["value"]
 
 
@@ -344,14 +666,11 @@ def _fake_patch(root: Path, state: Document, args: list[str]) -> int:
     return 0
 
 
-def _fake_oc(args: list[str]) -> int:
-    """Serve only auth, the named CRD, and filtered Policy reads and patches."""
-    root = Path(os.environ["FIXTURE_DIR"])
-    assert os.environ["KUBECONFIG"] == str(root / "ocp-cluster/auth/kubeconfig")
-    state = _read_json(root / "state.json")
+def _oc_event(args: list[str]) -> str:
+    """Recognize only the hub requests supported by this fixture."""
     match args:
         case ["whoami", "--request-timeout=10s"]:
-            event = "auth"
+            return "auth"
         case [
             "--request-timeout=10s",
             "get",
@@ -362,7 +681,20 @@ def _fake_oc(args: list[str]) -> int:
             "name",
         ]:
             assert resource == POLICY_RESOURCE
-            event = "crd"
+            return "crd"
+        case [
+            "--request-timeout=10s",
+            "get",
+            resource,
+            name,
+            "-n",
+            namespace,
+            "--ignore-not-found",
+            "-o",
+            "json",
+        ]:
+            assert (resource, namespace) == (POLICY_RESOURCE, POLICY_NAMESPACE)
+            return f"get:{name}"
         case [
             "--request-timeout=10s",
             "get",
@@ -374,12 +706,20 @@ def _fake_oc(args: list[str]) -> int:
             "json",
         ]:
             assert (resource, selector) == (POLICY_RESOURCE, f"!{REPLICA_LABEL}")
-            event = "list"
+            return "list"
         case ["--request-timeout=10s", "patch", resource, *_]:
             assert resource == POLICY_RESOURCE
-            event = "patch"
+            return "patch"
         case _:
             raise AssertionError(f"Unexpected fake oc invocation: {args}")
+
+
+def _fake_oc(args: list[str]) -> int:
+    """Serve only auth, the named CRD, and filtered Policy reads and patches."""
+    root = Path(os.environ["FIXTURE_DIR"])
+    assert os.environ["KUBECONFIG"] == str(root / "ocp-cluster/auth/kubeconfig")
+    state = _read_json(root / "state.json")
+    event = _oc_event(args)
     with (root / "events").open("a", encoding="utf-8") as events:
         events.write(f"{event}\n")
     if state.get("failure") == event:
@@ -391,6 +731,18 @@ def _fake_oc(args: list[str]) -> int:
         )
     if event == "list":
         json.dump({"items": state["policies"]}, sys.stdout)
+    if event.startswith("get:"):
+        policy = next(
+            (
+                p
+                for p in state["policies"]
+                if (p["metadata"]["namespace"], p["metadata"]["name"])
+                == (POLICY_NAMESPACE, event[4:])
+            ),
+            None,
+        )
+        if policy is not None:
+            json.dump(policy, sys.stdout)
     if event == "patch":
         return _fake_patch(root, state, args[3:])
     return 0

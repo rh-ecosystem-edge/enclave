@@ -11,6 +11,11 @@ operators:
     init_version: 25.10.1
 
 installOperators: false
+fleetOperatorUpgrade:
+  enabled: false
+  policy: nvidia-gpu-configuration
+  subscriptions:
+    - nvidia-gpu-operator/gpu-operator-certified
 
 registries:
   - location: "nvcr.io/nvidia"

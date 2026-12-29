@@ -90,20 +90,46 @@ Each Enclave tarball release includes:
     commands are done, run `./upgrade.sh` again with both steps enabled, so that the history
     records a complete upgrade.
 
-### Restore recorded fleet operator approvals
+### Temporarily enable fleet operator approvals
 
-Before mirroring, `./sync.sh` restores `Manual` approval for the Subscriptions
-listed in the `enclave.redhat.com/restore-spoke-install-plan-approval` annotation
-on ACM root Policies. The annotation is a JSON list of exact `namespace/name`
-identities. Sync clears it when every listed entry is back to `Manual`.
+Fleet approval changes are off by default. To opt in, edit the addon's
+`plugins/<name>/plugin.yaml`. For an addon that generates an operator Policy
+through `clusterSelector`, use:
 
-Sync uses the hub installation kubeconfig for this step. A replacement identity
-needs permission to read the ACM Policy CRD, list Policies across namespaces, and
-patch the marked root Policies. Sync skips restoration when the Policy CRD is
-absent or there are no records. If restoration fails, sync stops before mirroring
-and keeps the affected record for retry. ACM propagates the restored desired
-state asynchronously. Allow time for operator upgrades to finish before starting
-sync.
+```yaml
+fleetOperatorUpgrade:
+  enabled: true
+```
+
+For an addon that supplies its own Policy, specify the root Policy in
+`openshift-acm-policies` and the exact `namespace/name` of each addon Subscription:
+
+```yaml
+fleetOperatorUpgrade:
+  enabled: true
+  policy: nvidia-gpu-configuration
+  subscriptions:
+    - nvidia-gpu-operator/gpu-operator-certified
+```
+
+Include the addon in `enabled_plugins`, including addons that install only on
+spokes. The addon operator step runs after migrations when `upgrade_operators`
+is enabled. It changes matching `Manual` entries to `Automatic` and records
+those identities in the root Policy annotation
+`enclave.redhat.com/restore-spoke-install-plan-approval`. It leaves existing
+pending Manual InstallPlans for you to review separately.
+
+Allow time for the intended upgrades before starting the next `./sync.sh`, and
+run upgrade and sync separately. Sync restores recorded entries to `Manual`
+before mirroring, even if you disable the opt-in or remove the addon from
+`enabled_plugins`. ACM propagates both changes asynchronously. Redeploying the
+plugin or applying its Policy manifest during this interval can replace the live
+approval settings. If restoration fails, sync stops before mirroring and keeps
+the affected record for retry.
+
+Sync and upgrade use the hub installation kubeconfig. A replacement identity
+needs permission to read the ACM Policy CRD, read and patch the applicable root
+Policies, and list Policies across namespaces for sync recovery.
 
 ---
 

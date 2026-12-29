@@ -1,17 +1,19 @@
-"""Restore recorded fleet Subscription approvals in the hub's ACM root Policies."""
+"""Temporarily change addon Subscription approvals in the hub's ACM root Policies."""
 
 import json
 import logging
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NamedTuple, TypeGuard
 
+from enclave.reconcile.operator_config import validate_operator_entries
 from enclave.utils import run_oc_command
 
 logger = logging.getLogger(__name__)
 
 POLICY_API = "policy.open-cluster-management.io/v1"
 POLICY_RESOURCE = "policies.policy.open-cluster-management.io"
+POLICY_NAMESPACE = "openshift-acm-policies"
 REPLICA_LABEL = "policy.open-cluster-management.io/root-policy"
 ANNOTATION = "enclave.redhat.com/restore-spoke-install-plan-approval"
 ANNOTATION_PATH = "/metadata/annotations/" + ANNOTATION.replace("/", "~1")
@@ -22,7 +24,67 @@ type Document = dict[str, Any]
 
 
 class FleetOperatorApprovalError(RuntimeError):
-    """A recorded fleet approval could not be restored safely."""
+    """A fleet approval change could not be applied or restored safely."""
+
+
+class FleetOperatorTarget(NamedTuple):
+    """One addon's intended Subscriptions in an ACM root Policy."""
+
+    plugin: str
+    policy: str
+    subscriptions: set[str]
+    explicit: bool = False
+
+
+def _valid_identities(value: object) -> TypeGuard[list[str]]:
+    """Check for a nonempty list of literal namespace/name Subscription identities."""
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(
+            isinstance(entry, str) and SUBSCRIPTION_ID.fullmatch(entry)
+            for entry in value
+        )
+    )
+
+
+def fleet_operator_target(
+    plugin: str, descriptor: dict[str, object]
+) -> FleetOperatorTarget | None:
+    """Resolve the generated Policy or exact references for an opted-in addon."""
+    if descriptor.get("type") != "addon" or "fleetOperatorUpgrade" not in descriptor:
+        return None
+
+    setting = descriptor["fleetOperatorUpgrade"]
+    source = f"Plugin {plugin!r} fleetOperatorUpgrade"
+    if not isinstance(setting, dict) or not isinstance(setting.get("enabled"), bool):
+        raise FleetOperatorApprovalError(f"{source} requires a boolean enabled setting")
+    if not setting["enabled"]:
+        return None
+
+    if "policy" in setting or "subscriptions" in setting:
+        name = setting.get("policy")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][-a-z0-9.]*", name):
+            raise FleetOperatorApprovalError(f"{source} requires a valid Policy name")
+        targets = setting.get("subscriptions")
+        if not _valid_identities(targets) or len(targets) != len(set(targets)):
+            raise FleetOperatorApprovalError(
+                f"{source} requires unique namespace/name Subscription identities"
+            )
+        return FleetOperatorTarget(plugin, name, set(targets), explicit=True)
+
+    if not descriptor.get("clusterSelector"):
+        raise FleetOperatorApprovalError(
+            f"{source} requires clusterSelector or explicit Policy references"
+        )
+    if descriptor.get("installOperatorsFleet") is False:
+        return None
+    entries = validate_operator_entries(descriptor.get("operators"), source)
+    return FleetOperatorTarget(
+        plugin,
+        f"{plugin}-operators",
+        {f"{entry.namespace}/{entry.name}" for entry in entries},
+    )
 
 
 def _oc(*args: str) -> str:
@@ -39,25 +101,23 @@ def _oc(*args: str) -> str:
     return result.stdout.strip()
 
 
+def _has_acm_policies() -> bool:
+    """Detect an absent Policy API without ignoring other hub errors."""
+    return bool(_oc("get", "crd", POLICY_RESOURCE, "--ignore-not-found", "-o", "name"))
+
+
 def _recorded_identities(annotation: str, location: str) -> set[str]:
     """Decode the exact Subscription identities from a recovery annotation."""
     try:
         entries = json.loads(annotation)
     except (ValueError, TypeError) as exc:
         raise FleetOperatorApprovalError(f"Invalid {ANNOTATION} on {location}") from exc
-    if (
-        not isinstance(entries, list)
-        or not entries
-        or not all(
-            isinstance(entry, str) and SUBSCRIPTION_ID.fullmatch(entry)
-            for entry in entries
-        )
-    ):
+    if not _valid_identities(entries):
         raise FleetOperatorApprovalError(f"Invalid {ANNOTATION} on {location}")
     return set(entries)
 
 
-def _subscriptions(policy: Document) -> Iterator[tuple[str, str, str | None]]:
+def _subscriptions(policy: Document) -> Iterator[tuple[str, str, object]]:
     """Yield literal embedded OLM Subscription identities, paths, and approvals."""
     for i, template in enumerate(policy["spec"].get("policy-templates") or []):
         config = template.get("objectDefinition") or {}
@@ -80,57 +140,190 @@ def _subscriptions(policy: Document) -> Iterator[tuple[str, str, str | None]]:
             yield identity, path, (sub.get("spec") or {}).get("installPlanApproval")
 
 
-def _restore_policy(policy: Document, annotation: str) -> None:
-    """Restore all recorded entries and remove the record in one conditional edit."""
+def _matching_subscriptions(
+    policy: Document, wanted: set[str], *, require_all: bool
+) -> dict[str, tuple[str, object]]:
+    """Find unambiguous Subscription references before modifying the Policy."""
     metadata = policy["metadata"]
-    namespace, name = metadata["namespace"], metadata["name"]
-    location = f"Policy {namespace}/{name}"
-    recorded = _recorded_identities(annotation, location)
-    changes: list[Document] = [
-        {
-            "op": "test",
-            "path": "/metadata/resourceVersion",
-            "value": metadata["resourceVersion"],
-        }
-    ]
-    seen: set[str] = set()
+    location = f"Policy {metadata['namespace']}/{metadata['name']}"
+    found: dict[str, tuple[str, object]] = {}
     for identity, path, approval in _subscriptions(policy):
-        if identity not in recorded:
+        if identity not in wanted:
             continue
-        if identity in seen:
+        if identity in found:
             raise FleetOperatorApprovalError(
                 f"Duplicate Subscription {identity} in {location}"
             )
-        seen.add(identity)
+        found[identity] = path, approval
+    if require_all and (missing := wanted - found.keys()):
+        raise FleetOperatorApprovalError(
+            f"Subscriptions missing from {location}: {', '.join(sorted(missing))}"
+        )
+    return found
+
+
+def _patch_policy(policy: Document, changes: list[Document]) -> None:
+    """Protect the Policy revision that supplied the annotation and field paths."""
+    metadata = policy["metadata"]
+    revision = {
+        "op": "test",
+        "path": "/metadata/resourceVersion",
+        "value": metadata["resourceVersion"],
+    }
+    _oc(
+        "patch",
+        POLICY_RESOURCE,
+        metadata["name"],
+        "-n",
+        metadata["namespace"],
+        "--type=json",
+        "-p",
+        json.dumps([revision, *changes]),
+        "-o",
+        "name",
+    )
+
+
+def _restore_policy(policy: Document, annotation: str) -> None:
+    """Restore all recorded entries and remove the record in one conditional edit."""
+    metadata = policy["metadata"]
+    location = f"Policy {metadata['namespace']}/{metadata['name']}"
+    recorded = _recorded_identities(annotation, location)
+    entries = _matching_subscriptions(policy, recorded, require_all=True)
+    changes: list[Document] = []
+    for identity, (path, approval) in entries.items():
         if approval == "Automatic":
             changes.append({"op": "replace", "path": path, "value": "Manual"})
         elif approval != "Manual":
             raise FleetOperatorApprovalError(
                 f"Recorded Subscription {identity} has no valid explicit approval in {location}"
             )
-    if missing := recorded - seen:
-        raise FleetOperatorApprovalError(
-            f"Recorded Subscriptions missing from {location}: {', '.join(sorted(missing))}"
-        )
     changes.append({"op": "remove", "path": ANNOTATION_PATH})
-    _oc(
-        "patch",
-        POLICY_RESOURCE,
-        name,
-        "-n",
-        namespace,
-        "--type=json",
-        "-p",
-        json.dumps(changes),
-        "-o",
-        "name",
-    )
+    _patch_policy(policy, changes)
     logger.info("Restored Manual fleet operator approval in %s", location)
+
+
+def _load_root_policy(target: FleetOperatorTarget) -> Document | None:
+    """Read the named root Policy and distinguish missing explicit references."""
+    location = f"Policy {POLICY_NAMESPACE}/{target.policy} for plugin {target.plugin!r}"
+    output = _oc(
+        "get",
+        POLICY_RESOURCE,
+        target.policy,
+        "-n",
+        POLICY_NAMESPACE,
+        "--ignore-not-found",
+        "-o",
+        "json",
+    )
+    if not output:
+        if target.explicit:
+            raise FleetOperatorApprovalError(f"Missing explicitly selected {location}")
+        return None
+    try:
+        policy = json.loads(output)
+    except ValueError as exc:
+        raise FleetOperatorApprovalError(f"Invalid JSON for {location}") from exc
+    if not isinstance(policy, dict) or not isinstance(policy.get("metadata"), dict):
+        raise FleetOperatorApprovalError(f"Expected a root ACM {location}")
+    metadata = policy["metadata"]
+    if (metadata.get("namespace"), metadata.get("name")) != (
+        POLICY_NAMESPACE,
+        target.policy,
+    ):
+        raise FleetOperatorApprovalError(
+            f"Returned Policy identity does not match {location}"
+        )
+    if REPLICA_LABEL in (metadata.get("labels") or {}):
+        raise FleetOperatorApprovalError(
+            f"Expected a root ACM {location}, got a replica"
+        )
+    return policy
+
+
+def _automatic_changes(policy: Document, target: FleetOperatorTarget) -> list[Document]:
+    """Record only the opted-in entries whose explicit Manual approval changes."""
+    if policy["spec"].get("disabled") is True:
+        return []
+    entries = _matching_subscriptions(
+        policy, target.subscriptions, require_all=target.explicit
+    )
+    if target.explicit:
+        for identity, (_, approval) in entries.items():
+            if approval is not None and (
+                not isinstance(approval, str) or approval not in {"Manual", "Automatic"}
+            ):
+                raise FleetOperatorApprovalError(
+                    f"Invalid installPlanApproval for Subscription {identity} in Policy "
+                    f"{POLICY_NAMESPACE}/{target.policy}"
+                )
+    manual = {
+        identity: path
+        for identity, (path, approval) in entries.items()
+        if approval == "Manual"
+    }
+    if not manual:
+        return []
+    annotations = policy["metadata"].get("annotations")
+    recorded = (
+        _recorded_identities(
+            annotations[ANNOTATION], f"Policy {POLICY_NAMESPACE}/{target.policy}"
+        )
+        if annotations and ANNOTATION in annotations
+        else set()
+    )
+    marker = json.dumps(sorted(recorded | manual.keys()))
+    changes: list[Document] = [
+        {"op": "replace", "path": path, "value": "Automatic"}
+        for path in manual.values()
+    ]
+    changes.append({
+        "op": "add",
+        "path": "/metadata/annotations" if annotations is None else ANNOTATION_PATH,
+        "value": {ANNOTATION: marker} if annotations is None else marker,
+    })
+    return changes
+
+
+def enable_automatic_approvals(
+    targets: list[FleetOperatorTarget], *, dry_run: bool
+) -> None:
+    """Validate the selected root Policies, then enable their Manual entries."""
+    if not targets or not _has_acm_policies():
+        return
+    owners: dict[str, FleetOperatorTarget] = {}
+    for target in targets:
+        owner = owners.setdefault(target.policy, target)
+        if owner != target:
+            raise FleetOperatorApprovalError(
+                f"Policy {POLICY_NAMESPACE}/{target.policy} is selected by both {owner.plugin!r} and {target.plugin!r}"
+            )
+    pending = []
+    for target in owners.values():
+        policy = _load_root_policy(target)
+        if policy is not None and (changes := _automatic_changes(policy, target)):
+            pending.append((policy, changes))
+
+    for policy, changes in pending:
+        name = policy["metadata"]["name"]
+        if dry_run:
+            logger.info(
+                "[DRY-RUN] Would enable Automatic fleet operator approval in %s/%s",
+                POLICY_NAMESPACE,
+                name,
+            )
+        else:
+            _patch_policy(policy, changes)
+            logger.info(
+                "[UPDATE] Enabled Automatic fleet operator approval in %s/%s",
+                POLICY_NAMESPACE,
+                name,
+            )
 
 
 def restore_manual_approval() -> None:
     """Restore recorded approvals across the hub before sync can mirror."""
-    if not _oc("get", "crd", POLICY_RESOURCE, "--ignore-not-found", "-o", "name"):
+    if not _has_acm_policies():
         return
     output = _oc("get", POLICY_RESOURCE, "-A", "-l", f"!{REPLICA_LABEL}", "-o", "json")
     try:
