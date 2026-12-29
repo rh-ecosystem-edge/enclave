@@ -16,7 +16,7 @@ dnf install -y \
     make \
     nmstate \
     openssl \
-    'podman-5.*' \
+    podman \
     python3 \
     rsync \
     skopeo \
