@@ -53,7 +53,7 @@
   ansible.builtin.fail:
     msg: >-
       AnsibleAutomationPlatform CRD not found. Deploy the aap plugin
-      (order 103) before OSAC: make deploy-plugin PLUGIN=aap
+      (order 103) before OSAC: ./deploy-plugin.sh aap
   when: __r_aap_crd.resources | default([]) | length == 0
 
 # 4. AAP license file exists

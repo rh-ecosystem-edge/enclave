@@ -66,7 +66,7 @@ or plugin order — derive everything from these files:
    - Every `run:` step in order (each `make -f Makefile.ci <target>` call)
    - Conditional steps (`if:` clauses — e.g., steps that only run for certain storage
      plugins or only for a given mode)
-   - The plugin deployment order (the sequence of `deploy-plugin PLUGIN=<name>` steps)
+   - The plugin deployment order (the sequence of `./ci/deployment/deploy_plugin.sh <name>` steps)
 
 2. **`Makefile.ci`** — understand target dependencies and the `clean` target
 
@@ -504,7 +504,9 @@ to bootstrap step name (and therefore log file) is:
 | `deploy-cluster-operators` | `operators` | `deployment_bootstrap_operators.log` |
 | `deploy-cluster-day2` | `day2` | `deployment_bootstrap_day2.log` |
 | `deploy-cluster-discovery` | `discovery` | `deployment_bootstrap_discovery.log` |
-| `deploy-plugin PLUGIN=<name>` | (plugin) | `deployment_plugin_<name>.log` |
+
+Plugin deployments write `~/sessions/1/logs/<timestamp>-deploy-plugin-<name>`
+on the Landing Zone. The deployment output prints the exact log path.
 
 Steps that run directly on the hypervisor (e.g., `environment`,
 `provision-landing-zone`, `generate-ironic-cert`, `setup-ceph`) do not produce a
@@ -623,14 +625,14 @@ user skipped in Step 9, ask again (addon plugins, experience, or skip).
 
 For each plugin in the ordered list, run:
 ```bash
-ssh <host> "cd ~/enclave && <env-block> make -f Makefile.ci deploy-plugin PLUGIN=<name>"
+ssh <host> "cd ~/enclave && <env-block> ./ci/deployment/deploy_plugin.sh <name>"
 ```
 
 Include plugin steps in the progress bar, extending `TOTAL_STEPS` accordingly.
-Show the log path for each plugin:
+Show the plugin log path printed by the deployment command:
 ```
-[██████████████░░] 19/21 — deploy-plugin PLUGIN=trust-manager
-  Log: ssh <host> "ssh cloud-user@<LZ_IP> 'tail -f ~/enclave/deployment_plugin_trust-manager.log'"
+[██████████████░░] 19/21 — deploy-plugin.sh trust-manager
+  Log: ssh <host> "ssh cloud-user@<LZ_IP> 'tail -f ~/sessions/1/logs/<timestamp>-deploy-plugin-trust-manager'"
 ```
 
 If a plugin fails, report the error and ask the user whether to:

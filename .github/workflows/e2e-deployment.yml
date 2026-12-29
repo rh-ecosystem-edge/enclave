@@ -427,32 +427,32 @@ jobs:
       - name: Deploy trust-manager plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',trust-manager,')
         id: deploy_trust_manager
-        run: make -f Makefile.ci deploy-plugin PLUGIN=trust-manager
+        run: ./ci/deployment/deploy_plugin.sh trust-manager
 
       - name: Deploy rhbk plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',rhbk,')
         id: deploy_rhbk
-        run: make -f Makefile.ci deploy-plugin PLUGIN=rhbk
+        run: ./ci/deployment/deploy_plugin.sh rhbk
 
       - name: Deploy aap plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',aap,')
         id: deploy_aap
-        run: make -f Makefile.ci deploy-plugin PLUGIN=aap
+        run: ./ci/deployment/deploy_plugin.sh aap
 
       - name: Deploy cnv plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',cnv,')
         id: deploy_cnv
-        run: make -f Makefile.ci deploy-plugin PLUGIN=cnv
+        run: ./ci/deployment/deploy_plugin.sh cnv
 
       - name: Deploy amq-streams plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',amq-streams,')
         id: deploy_amq_streams
-        run: make -f Makefile.ci deploy-plugin PLUGIN=amq-streams
+        run: ./ci/deployment/deploy_plugin.sh amq-streams
 
       - name: Deploy osac plugin
         if: contains(format(',{0},', env.ENABLED_PLUGINS), ',osac,')
         id: deploy_osac
-        run: make -f Makefile.ci deploy-plugin PLUGIN=osac
+        run: ./ci/deployment/deploy_plugin.sh osac
 
       # End-to-end check that the fulfillment API is reachable through its route
       # and OAuth authz works, using the osac CLI. Complements the OSAC plugin's

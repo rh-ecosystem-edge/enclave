@@ -35,8 +35,8 @@ For that, download the diagnostics bundle.
 
 ## 2. Download the diagnostics bundle
 
-Every e2e job runs `ci/verification/collect_ci_artifacts.sh full artifacts` and
-uploads the result as an artifact (7-day retention):
+Every E2E job collects deployment artifacts and uploads them with a 7-day
+retention period. Failed runs also collect full diagnostics.
 
 - `e2e-connected-<cluster>-<run_id>`
 - `e2e-disconnected-<cluster>-<run_id>`
@@ -56,14 +56,14 @@ mistake is reading only the step log and guessing; the bundle usually contains t
 
 ## 3. Collection levels
 
-`collect_ci_artifacts.sh <level> <output_dir>` supports increasing depth. CI uses `full`
-on e2e jobs; lighter jobs use `basic`/`infra`.
+`collect_ci_artifacts.sh <level> <output_dir>` supports increasing depth. E2E jobs
+use `deployment` on every run and `full` on failures. Lighter jobs use `basic` or `infra`.
 
 | Level | Adds |
 | --- | --- |
 | `basic` | System info and process list of the runner. |
 | `infra` | Runner performance/logs, libvirt VMs/networks/storage, host network, BMC. |
-| `deployment` | Landing Zone: system info, DNS, cloud-init, RHSM subscription state, deployment + pipeline logs, services, mirror registry, redacted enclave config files, redacted rendered plugin Helm values. |
+| `deployment` | Landing Zone: system info, DNS, cloud-init, RHSM subscription state, deployment, plugin and pipeline logs, services, mirror registry, redacted enclave config files, redacted rendered plugin Helm values. |
 | `full` | Cluster diagnostics via the kubeconfig (see the map below). Runs on failure. |
 
 ## 4. Artifact map
@@ -81,6 +81,7 @@ artifacts/
 │   ├── rhsm.txt                 Subscription state: registration status, enabled repo IDs (rhsm.log and identity are intentionally not collected)
 │   ├── config/                 Redacted enclave config: every *.yaml/*.yml under config/ (recurses into config/plugins/), examples excluded
 │   ├── helm-values/            Redacted rendered plugin Helm values (helm-values-<plugin>-<release>.yaml)
+│   ├── plugin-deployment-logs/ Ansible logs from deploy-plugin.sh (<timestamp>-deploy-plugin-<name>)
 │   └── pipeline-logs/          oc-mirror progress, helm logs, mirroring_errors_*
 └── cluster/                    Only present when the cluster came up (level: full)
     ├── cluster-status.txt      clusterversion, nodes, ClusterOperators, MCPs, degraded COs

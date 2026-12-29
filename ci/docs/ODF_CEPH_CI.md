@@ -326,7 +326,7 @@ sudo rm -f /etc/systemd/system/ceph-loopback.service
 | `ci/infrastructure/setup_ceph_on_lz.sh` | SSH wrapper; writes `config/plugins/odf.yaml` and appends RGW config to `config/global.yaml` |
 | `ci/infrastructure/ceph-attach-loops.sh` | Boot-time loop device re-attachment helper |
 | `ci/deployment/deploy_phase.sh` | Runs an Ansible playbook phase on the Landing Zone |
-| `ci/deployment/deploy_plugin.sh` | Deploys a single plugin on the Landing Zone |
+| `ci/deployment/deploy_plugin.sh` | Runs `./deploy-plugin.sh <name>` on the Landing Zone |
 | `ci/infrastructure/generate_enclave_vars.sh` | Overrides `storage_plugin` and `quayBackend` when ODF |
 | `.github/workflows/e2e-deployment.yml` | Adds setup-ceph step (conditional on ODF) |
 | `.github/workflows/slash-command.yml` | Adds `/test e2e-*-odf` commands |

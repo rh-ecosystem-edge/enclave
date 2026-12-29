@@ -251,19 +251,20 @@ Foundation plugins deploy before core operators (Quay, GitOps). This ordering en
 
 ### Standalone Deploy
 
-Plugins can be deployed independently:
+Plugins can be deployed independently from the Landing Zone:
 
 ```bash
-make deploy-plugin PLUGIN=openshift-ai
-# or directly:
-./ci/deployment/deploy_plugin.sh openshift-ai
-# or with Ansible:
-ansible-playbook playbooks/deploy-plugin.yaml -e plugin_name=openshift-ai -e workingDir=/home/cloud-user
+./deploy-plugin.sh openshift-ai
 ```
 
-The `deploy_plugin.sh` script accepts the same environment variables as `deploy_phase.sh`:
-- `STORAGE_PLUGIN` -- overrides the storage plugin (e.g., `odf`)
-- `ENABLED_PLUGINS` -- comma-separated list of enabled plugins (e.g., `lvms,openshift-ai`)
+The script uses `workingDir` from `config/global.yaml` unless you supply
+`WORKING_DIR`. It writes the Ansible log to
+`<workingDir>/logs/<timestamp>-deploy-plugin-<name>`. You can pass Make variable
+overrides after the plugin name, for example `./deploy-plugin.sh openshift-ai DISCONNECTED=false`.
+
+The CI SSH helper, `ci/deployment/deploy_plugin.sh`, runs this same command on
+the Landing Zone and accepts CI-specific `STORAGE_PLUGIN` and `ENABLED_PLUGINS`
+overrides.
 
 ### Automatic `storage_plugin` Inclusion
 

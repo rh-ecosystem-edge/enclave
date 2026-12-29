@@ -99,7 +99,7 @@ emits its facts in `cluster-env.sh`; it does not know what the VM is used for.
 ### Discovery of the SNO VM
 
 Discovery is done by the `node-management` addon plugin, which the e2e workflow deploys after the
-cluster install (`make -f Makefile.ci deploy-plugin PLUGIN=node-management`).
+cluster install (`./deploy-plugin.sh node-management` on the Landing Zone).
 `ci/infrastructure/generate_enclave_vars.sh` adds the VM to `nodeManagementConfig.discovery_hosts`
 in `config/plugins/node-management.yaml` when `ENCLAVE_SNO_VM_ENABLED=true`, the same way it builds
 `agent_hosts` for masters: MAC and IP of the cluster NIC, `redfish` set to the sushy endpoint,
@@ -131,8 +131,8 @@ owns the cluster's full lifecycle. The klusterlet and add-on images come from th
 
 ### Parallel openshift-ai deployment and SNO install
 
-The openshift-ai plugin is deployed as a day-2 plugin (`make -f Makefile.ci deploy-plugin
-PLUGIN=openshift-ai`): the deploy-plugin playbook mirrors its content into the hub Quay and creates
+The openshift-ai plugin is deployed as a day-2 plugin (`./deploy-plugin.sh openshift-ai`
+on the Landing Zone): the deploy-plugin playbook mirrors its content into the hub Quay and creates
 its policies on the hub. Nothing happens on a cluster until one is labeled, so it is independent of
 the SNO install, which takes about 45 minutes. Running them one after the other wastes the shorter
 of the two.
@@ -201,7 +201,7 @@ Callers that do not set the input are unchanged. After the bootstrap phases:
 | Step | What |
 |---|---|
 | Deploy node-management plugin | existing step; discovers the SNO VM as an unbound Agent |
-| Deploy openshift-ai ∥ deploy SNO | `deploy-plugin PLUGIN=openshift-ai` and `deploy-sno` in parallel |
+| Deploy openshift-ai ∥ deploy SNO | `./ci/deployment/deploy_plugin.sh openshift-ai` and `deploy-sno` in parallel |
 | Verify SNO | SNO health + ManagedCluster Joined/Available |
 | Verify update service patch | policy Compliant, `ClusterVersion.spec.upstream` points to the hub |
 | Label SNO for openshift-ai | ManagedCluster label |

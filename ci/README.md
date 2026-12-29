@@ -108,7 +108,7 @@ Scripts for deploying OpenShift clusters on the provisioned infrastructure.
 |--------|---------|
 | `install_enclave.sh` | Install Enclave Lab on Landing Zone VM and generate configuration |
 | `deploy_phase.sh` | Deploy specific phase of deployment (for phased workflows) |
-| `deploy_plugin.sh` | Deploy a single plugin on the Landing Zone |
+| `deploy_plugin.sh` | Run `./deploy-plugin.sh <name>` on the Landing Zone |
 | `deploy_sno.sh` | Deploy an SNO managed cluster on the additional SNO VM from its discovered agent, import it into ACM and extract its kubeconfig (disconnected) |
 | `label_sno.sh` | Label the SNO ManagedCluster on the hub (e.g. for openshift-ai's policies) |
 | `generate_ironic_cert.sh` | Generate TLS certificate for the Ironic ISO server; self-signed (local CA) by default, or a real DNS-01 certificate from a public CA when `ENCLAVE_CERT_TYPE` is set |

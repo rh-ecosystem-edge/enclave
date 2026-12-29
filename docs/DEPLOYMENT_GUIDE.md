@@ -499,9 +499,7 @@ Place these values in `config/certificates.yaml`:
 ```yaml
 # API Server Certificate
 sslAPICertificateKey: |
-  -----BEGIN EC PRIVATE KEY-----
-  ...
-  -----END EC PRIVATE KEY-----
+  <paste the complete API server private key PEM block here>
 
 sslAPICertificateFullChain: |
   -----BEGIN CERTIFICATE-----
@@ -513,9 +511,7 @@ sslAPICertificateFullChain: |
 
 # Ingress Certificate (for *.apps domain)
 sslIngressCertificateKey: |
-  -----BEGIN EC PRIVATE KEY-----
-  ...
-  -----END EC PRIVATE KEY-----
+  <paste the complete ingress private key PEM block here>
 
 sslIngressCertificateFullChain: |
   -----BEGIN CERTIFICATE-----
@@ -614,7 +610,7 @@ Each operator in the `operators` list requires:
 ### SSL Certificates
 
 Certificates are stored in `config/certificates.yaml` and must be provided in PEM format:
-- Private keys: `-----BEGIN EC PRIVATE KEY-----` or `-----BEGIN RSA PRIVATE KEY-----`
+- Private keys: Include the entire `EC PRIVATE KEY` or `RSA PRIVATE KEY` PEM block, including its header and footer.
 - Certificate chains: Full chain including intermediate certificates
 
 ## Running the Deployment
@@ -704,9 +700,6 @@ make deploy-cluster-operators     # Phase 5: Install operators
 make deploy-cluster-day2          # Phase 6: Day-2 operations
 make deploy-cluster-discovery     # Phase 7: Hardware discovery
 
-# Deploy a single plugin
-make deploy-plugin PLUGIN=openshift-ai
-
 # Full deployment
 make deploy-cluster
 ```
@@ -746,6 +739,12 @@ ansible-playbook playbooks/07-configure-discovery.yaml -e workingDir=/home/cloud
 # Full disconnected deployment (all phases)
 ansible-playbook playbooks/main.yaml -e workingDir=/home/cloud-user
 ```
+
+### Deploying Individual Plugins
+
+Run `./deploy-plugin.sh openshift-ai` from the Enclave checkout on the Landing
+Zone. The command saves the Ansible log under
+`<workingDir>/logs/<timestamp>-deploy-plugin-openshift-ai`.
 
 ## Troubleshooting
 

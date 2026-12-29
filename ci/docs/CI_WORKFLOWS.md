@@ -162,9 +162,9 @@ the plugin fleet mirrors (`playbooks/tasks/configure_plugin_fleet_mirrors.yaml`,
 step (`deploy-sno-openshift-ai`, through `ci/utils/run_parallel.sh`) runs in parallel:
 - the SNO install on the discovered VM, without the `openshift-samples` capability, and
   its ACM import (`deploy_sno.sh`);
-- the openshift-ai plugin deployment (`deploy_plugin.sh openshift-ai`), which mirrors its
-  content into the hub Quay and creates its policies without rolling out the hub. It is
-  deployed only here, never through `enabled-plugins`.
+ - the openshift-ai plugin deployment (`./deploy-plugin.sh openshift-ai` on the Landing Zone),
+   which mirrors its content into the hub Quay and creates its policies without rolling out
+   the hub. It is deployed only here, never through `enabled-plugins`.
 
 The SNO/OpenShift AI job uses the dedicated storage-less runner regardless of whether the storage plugin is LVMS or ODF. The step waits for both and reports each result and duration (step outputs `sno` and
 `openshift_ai`). Then: the SNO health (`verify-sno`), the update service patch of its

@@ -114,7 +114,7 @@ help:
 	@echo "  make -f Makefile.ci label-sno-openshift-ai                - Label the SNO ManagedCluster for openshift-ai"
 	@echo ""
 	@echo "Plugin deployment (via SSH to Landing Zone):"
-	@echo "  make -f Makefile.ci deploy-plugin PLUGIN=<name>      - Deploy a specific plugin"
+	@echo "  ./ci/deployment/deploy_plugin.sh <name>             - Deploy a specific plugin on the Landing Zone"
 	@echo ""
 	@echo "Optional configuration:"
 	@echo "  WORKING_DIR        - Working directory (default: /opt/clusters)"

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Deploy a plugin to the OpenShift cluster
 #
-# This script connects to the Landing Zone VM and runs the
-# deploy-plugin.yaml playbook for the specified plugin.
+# This script connects to the Landing Zone VM and runs
+# deploy-plugin.sh for the specified plugin.
 #
 # Usage: ./deploy_plugin.sh <plugin-name> [ansible-playbook extra args]
 # Example: ./deploy_plugin.sh openshift-ai
@@ -33,7 +33,6 @@ fi
 
 PLUGIN_NAME="$1"
 shift
-ANSIBLE_EXTRA_ARGS="$*"
 
 # Validate plugin name format (prevent path traversal)
 if [[ ! "$PLUGIN_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
@@ -93,9 +92,8 @@ if ! ssh_file_exists "$LZ_ENCLAVE_DIR/config/global.yaml"; then
     exit 1
 fi
 
-# Build ansible-playbook command with extra vars
-EXTRA_VARS_CONTENT="workingDir: /home/${LZ_USER}/sessions/1
-plugin_name: ${PLUGIN_NAME}
+LZ_WORKING_DIR="/home/${LZ_USER}/sessions/1"
+EXTRA_VARS_CONTENT="workingDir: ${LZ_WORKING_DIR}
 "
 
 # Set disconnected mode based on DEPLOYMENT_MODE
@@ -192,26 +190,34 @@ RHBK_EOF
     fi
 fi
 
-# Create the extra vars file on Landing Zone
-# shellcheck disable=SC2087,SC2086  # We want client-side expansion of $EXTRA_VARS_CONTENT
-ssh $SSH_OPTS "$LZ_SSH" "cat > $LZ_ENCLAVE_DIR/phase_vars.yaml" <<EOF
-$EXTRA_VARS_CONTENT
-EOF
+# Quote each extra argument for the recipe shell and escape dollars for Make.
+extra_args=""
+if [ "$#" -gt 0 ]; then
+    printf -v extra_args ' %q' "$@"
+    extra_args="${extra_args//\$/\$\$}"
+fi
+printf -v extra_args_q '%q' "$extra_args"
+printf -v enclave_dir_q '%q' "$LZ_ENCLAVE_DIR"
 
-# Run ansible-playbook with the extra vars file
-LOG_FILE="deployment_plugin_${PLUGIN_NAME}.log"
-info "Running playbook (logging to $LOG_FILE)..."
+info "Running deploy-plugin.sh for $PLUGIN_NAME..."
 # shellcheck disable=SC2086  # SSH_OPTS needs word splitting
-set +e
-ssh -t $SSH_OPTS "$LZ_SSH" "cd $LZ_ENCLAVE_DIR && bash -c 'export PATH=/home/${LZ_USER}/sessions/1/bin:\$PATH KUBECONFIG=/home/${LZ_USER}/sessions/1/ocp-cluster/auth/kubeconfig; set -o pipefail; ansible-playbook playbooks/deploy-plugin.yaml -e @phase_vars.yaml $ANSIBLE_EXTRA_ARGS 2>&1 | tee $LOG_FILE'"
-PLUGIN_EXIT_CODE=$?
-set -e
-
-echo ""
-if [ $PLUGIN_EXIT_CODE -eq 0 ]; then
+if ssh $SSH_OPTS "$LZ_SSH" "
+    set -e
+    cd $enclave_dir_q
+    export PATH='$LZ_WORKING_DIR/bin':\"\$PATH\"
+    export KUBECONFIG='$LZ_WORKING_DIR/ocp-cluster/auth/kubeconfig'
+    # Keep potentially sensitive task warnings out of shared logs.
+    export ANSIBLE_ACTION_WARNINGS=false ANSIBLE_DEPRECATION_WARNINGS=false
+    vars_file=\$(mktemp /tmp/enclave-plugin-vars.XXXXXXXX)
+    trap 'rm -f -- \"\$vars_file\"' EXIT
+    cat > \"\$vars_file\"
+    extra_args=$extra_args_q
+    ./deploy-plugin.sh '$PLUGIN_NAME' 'WORKING_DIR=$LZ_WORKING_DIR' \
+        \"AP_FLAGS=-e @\$vars_file\$extra_args\"
+" <<< "$EXTRA_VARS_CONTENT"; then
     success "Plugin deployed successfully: $PLUGIN_NAME"
 else
+    PLUGIN_EXIT_CODE=$?
     error "Plugin deployment failed: $PLUGIN_NAME (exit code: $PLUGIN_EXIT_CODE)"
-    info "Check logs: ssh ${LZ_SSH} 'cat $LZ_ENCLAVE_DIR/$LOG_FILE'"
-    exit 1
+    exit "$PLUGIN_EXIT_CODE"
 fi

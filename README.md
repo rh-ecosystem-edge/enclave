@@ -142,7 +142,7 @@ There are two Makefiles:
 - **`Makefile`** — runs directly on the Landing Zone (deploy, bootstrap, sync)
 - **`Makefile.ci`** — CI infrastructure and validation targets (use `make -f Makefile.ci <target>`)
 
-#### Landing Zone Targets (`Makefile`)
+#### Landing Zone Commands
 
 ```bash
 # Deployment
@@ -155,7 +155,7 @@ make deploy-cluster-post-install     # Phase 4: Cluster configuration
 make deploy-cluster-operators        # Phase 5: Install operators
 make deploy-cluster-day2             # Phase 6: Day-2 operations
 make deploy-cluster-discovery        # Phase 7: Configure hardware discovery
-make deploy-plugin PLUGIN=<name>     # Deploy a single plugin
+./deploy-plugin.sh <name>             # Deploy a single plugin and save its Ansible log
 
 # Setup & utilities
 make bootstrap                       # Bootstrap the Landing Zone
