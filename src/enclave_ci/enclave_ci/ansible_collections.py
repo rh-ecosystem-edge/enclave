@@ -32,11 +32,14 @@ CHECKSUM = re.compile(
     r"([a-f0-9]{64}) \*collections/([a-z0-9_]+-[a-z0-9_]+-"
     r"(\d+\.\d+\.\d+)\.tar\.gz)"
 )
-GALAXY_OUTAGE = (
+GALAXY_OUTAGE_1 = (
     "[ERROR]: Error when finding available api versions from default "
     "(https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)"
 )
-
+GALAXY_OUTAGE_2 = (
+    "ERROR! Error when finding available api versions from default "
+    "(https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)"
+)
 
 class CollectionFallbackError(Exception):
     """The published artifact cannot satisfy the checkout's collection pins."""
@@ -194,9 +197,13 @@ def _install(checkout: Path, download: bool) -> int:
         diagnostics = [
             line
             for line in galaxy.stdout.splitlines()
-            if line.startswith(("[ERROR]:", "[WARNING]:"))
+            if line.startswith(("[ERROR]:", "[WARNING]:", "ERROR!"))
         ]
-        if galaxy.returncode != 1 or diagnostics != [GALAXY_OUTAGE]:
+        if (
+            galaxy.returncode != 1 or
+            diagnostics != [GALAXY_OUTAGE_1] or
+            diagnostics != [GALAXY_OUTAGE_2]
+        ):
             return galaxy.returncode
         sys.stderr.write(
             "Public Ansible Galaxy API returned HTTP 503. Trying the pinned Enclave artifact.\n"
