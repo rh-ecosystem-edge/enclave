@@ -1,4 +1,9 @@
-"""Temporarily change addon Subscription approvals in the hub's ACM root Policies."""
+"""Temporarily change addon Subscription approvals in the hub's ACM root Policies.
+
+Upgrade records the exact Subscriptions it switches to Automatic in the root
+Policy annotation. Sync restores those entries to Manual. A resourceVersion
+test guards each patch that updates the approval fields and their record.
+"""
 
 import json
 import logging

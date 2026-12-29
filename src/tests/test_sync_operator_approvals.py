@@ -1,4 +1,8 @@
-"""Exercise fleet approval changes through upgrade and sync with an inert hub."""
+"""Exercise fleet approval changes through upgrade and sync with an inert hub.
+
+A temporary Landing Zone uses executable stubs for host setup and mirroring.
+The fake oc executable and in-process transport share JSON fixture state.
+"""
 
 import json
 import os
@@ -447,6 +451,53 @@ def _explicit_fixture_policy(problem: str) -> Document:
     elif problem == "invalid-approval":
         templates[0]["objectDefinition"]["spec"]["installPlanApproval"] = "Invalid"
     return policy
+
+
+def test_upgrade_discovers_explicit_spoke_addon_without_operators(
+    landing_zone: Path,
+) -> None:
+    """Pass a Policy-only addon to the upgrade CLI without relaxing other routes."""
+    spoke = _descriptor("nvidia-gpu")
+    del spoke["operators"]
+    spoke["fleetOperatorUpgrade"]["enabled"] = True
+    cma = _descriptor("cma")
+    cma["fleetOperatorUpgrade"]["enabled"] = True
+    selected = [
+        spoke,
+        {**spoke, "name": "hub-without-operators", "installOperators": True},
+        {**cma, "name": "generated-without-operators", "operators": []},
+        {**cma, "name": "catalog-only", "installOperatorsFleet": False},
+        {"name": "foundation-without-operators", "type": "foundation"},
+        {
+            **spoke,
+            "name": "opted-out",
+            "fleetOperatorUpgrade": {**spoke["fleetOperatorUpgrade"], "enabled": False},
+        },
+    ]
+    for descriptor in [*selected, {**spoke, "name": "unselected"}]:
+        _write_descriptor(landing_zone, descriptor)
+    path = landing_zone / "state.json"
+    _write_json(path, {"acm": True, "policies": [_explicit_fixture_policy("")]})
+
+    run, events = _run_upgrade(
+        landing_zone,
+        [descriptor["name"] for descriptor in selected],
+        upgrade_operators=True,
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert events == [
+        "migrations",
+        "hub-operators",
+        "upgrade-cli --plugin=nvidia-gpu",
+        "crd",
+        "get:nvidia-gpu-configuration",
+        "patch",
+    ]
+    (policy,) = _read_json(path)["policies"]
+    identity = "nvidia-gpu-operator/gpu-operator-certified"
+    assert _approvals(policy) == {identity: "Automatic"}
+    assert json.loads(policy["metadata"]["annotations"][ANNOTATION]) == [identity]
 
 
 @pytest.mark.parametrize(
