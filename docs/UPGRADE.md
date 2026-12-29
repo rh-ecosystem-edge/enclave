@@ -125,27 +125,37 @@ spoke_operator_upgrade:
 ```
 
 Use a root Policy with one matching Subscription in a literal ConfigurationPolicy
-`object-templates` list and an established placement that targets only spokes. Enclave
-uses ACM's effective per-cluster Policy status and aborts if that set changes during the
-window. It conditionally patches the root Policy and observes each spoke through
-ACM `ManagedClusterView` resources in the hub's managed-cluster namespaces. The hub
-identity needs get and patch on the root Policy and get, create, and delete on those
-views. The managed clusters need a working ACM view controller that can read the
-Subscription and CSV. The command leaves existing `Automatic` Subscriptions and
-placement objects alone.
+`object-templates` list and an established placement that targets only spokes. Keep the Policy
+and its placement stable during the window. Enclave compares binding decisions with ACM's
+per-cluster Policy status and stops if they disagree or the selected set changes. Use
+Placement or PlacementRule bindings without restricted subfilters. A binding through a
+PolicySet must have no exclusions for the target Policy.
 
-The command waits for the Subscription's `status.installedCSV` to match the requested CSV
-and for that CSV to reach `Succeeded` on every placed spoke. The default window is 30 minutes.
+Enclave patches the root Policy and observes each spoke through ACM `ManagedClusterView`
+resources in the hub's managed-cluster namespaces. The hub identity needs get and patch on the
+root Policy and get, create, and delete on those views. It also needs list on PlacementBindings
+in the Policy namespace and ManagedClusters on the hub, get on any referenced PolicySets and
+Placement or PlacementRule objects, and list on PlacementDecisions when using Placement.
+Each spoke needs a working ACM view controller that can read the Subscription and CSV.
+
+Enclave verifies Manual approval on every spoke before switching the root Policy to Automatic.
+It then waits for Automatic approval, the exact installed CSV, and that CSV's `Succeeded` phase
+on every spoke. The default time budget for setup and observation is 30 minutes.
 An existing Manual InstallPlan can remain in `RequiresApproval` even after switching the
 Subscription to Automatic. Enclave leaves InstallPlans untouched. On timeout, it reports the
 observed CSV, phase, InstallPlan name, and Subscription conditions for each pending spoke.
 Use those details to inspect the specific blocked plan before retrying.
 
-Enclave restores `Manual` in the root Policy after success or failure. ACM then propagates
-that desired setting asynchronously. Run one invocation per owning Policy at a time.
-After a hard interruption or a failed restore, rerun with the same inputs. The annotation
-on the Policy lets the command resume within the original deadline or restore an expired
-window without reopening it. A stopped process cannot restore approval while it is offline.
+Enclave attempts to restore `Manual` in the root Policy after success, failure, or a handled
+interrupt. ACM then propagates that desired setting asynchronously. The command reserves the
+root Policy for one invocation at a time and keeps its recovery annotation until view cleanup
+succeeds.
+
+After a hard interruption or failed restore, rerun with the same inputs once the original
+deadline has passed. If Manual was already restored but view cleanup failed, rerun immediately.
+Recovery restores the root Policy and deletes the temporary views, then exits with an error
+because the upgrade outcome is unknown. A further invocation starts a new window. A stopped
+process cannot restore approval while it is offline.
 
 ---
 

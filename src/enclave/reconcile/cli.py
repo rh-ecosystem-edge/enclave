@@ -1,7 +1,9 @@
 """Click commands for ``enclave reconcile``."""
 
 import re
+import signal
 from pathlib import Path
+from types import FrameType
 from typing import cast
 
 import click
@@ -279,6 +281,11 @@ def plugin_operator_versions(plugins: tuple[str, ...], dry_run: bool) -> None:
     _reconcile_operator_entries(entries, dry_run)
 
 
+def _interrupt_spoke_upgrade(_signum: int, _frame: FrameType | None) -> None:
+    """Unwind a terminated CLI run so it can restore the root Policy."""
+    raise KeyboardInterrupt
+
+
 @cli.command(no_args_is_help=True)
 @click.option("--policy-namespace", required=True, help="Hub root Policy namespace")
 @click.option("--policy-name", required=True, help="Hub root Policy name")
@@ -294,7 +301,7 @@ def plugin_operator_versions(plugins: tuple[str, ...], dry_run: bool) -> None:
     type=click.IntRange(min=1),
     default=1800,
     show_default=True,
-    help="Automatic approval window in seconds",
+    help="Time budget for preparing the spokes and observing the upgrade in seconds",
 )
 def spoke_operator_upgrade(
     policy_namespace: str,
@@ -305,6 +312,7 @@ def spoke_operator_upgrade(
     timeout: int,
 ) -> None:
     """Upgrade one Subscription across its existing ACM placement."""
+    original_handler = signal.signal(signal.SIGTERM, _interrupt_spoke_upgrade)
     try:
         spoke_operator_upgrade_reconcile(
             policy_namespace,
@@ -316,6 +324,8 @@ def spoke_operator_upgrade(
         )
     except SpokeUpgradeError as exc:
         raise click.ClickException(str(exc)) from exc
+    finally:
+        signal.signal(signal.SIGTERM, original_handler)
 
 
 @cli.command(no_args_is_help=True)

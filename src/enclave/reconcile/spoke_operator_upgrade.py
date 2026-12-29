@@ -8,24 +8,27 @@ and the recovery record. The command never writes through a spoke kubeconfig.
 import json
 import logging
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep, time
-from typing import Any
+from typing import Any, Never
 from uuid import uuid4
 
 from enclave.utils import run_oc_command
 
 logger = logging.getLogger(__name__)
 
-POLICY = "policies.policy.open-cluster-management.io"
+POLICY_GROUP = "policy.open-cluster-management.io"
+CLUSTER_GROUP = "cluster.open-cluster-management.io"
+POLICY = "policies." + POLICY_GROUP
 ROOT_LABEL = "policy.open-cluster-management.io/root-policy"
 VIEW = "managedclusterviews.view.open-cluster-management.io"
 ANNOTATION = "enclave.redhat.com/spoke-operator-approval-window"
 MARKER_PATH = "/metadata/annotations/" + ANNOTATION.replace("/", "~1")
 OLM_API = "operators.coreos.com/v1alpha1"
 POLL_SECONDS = 10
+CLEANUP_SECONDS = 60
 
 type Document = dict[str, Any]
 
@@ -64,17 +67,19 @@ def _get(
     resource: str, namespace: str, name: str, *flags: str, deadline: float | None = None
 ) -> Document:
     """Read a single hub object, allowing empty output for optional reads."""
-    result = _oc(
-        "get", resource, name, "-n", namespace, "-o", "json", *flags, deadline=deadline
-    )
+    scope = ("-n", namespace) if namespace else ()
+    return _get_json(resource, name, *scope, *flags, deadline=deadline)
+
+
+def _get_json(resource: str, *args: str, deadline: float | None) -> Document:
+    """Decode one named object or a list from the hub."""
+    result = _oc("get", resource, *args, "-o", "json", deadline=deadline)
     try:
         document = json.loads(result) if result else {}
     except ValueError as exc:
-        raise SpokeUpgradeError(
-            f"Invalid JSON for {resource} {namespace}/{name}"
-        ) from exc
+        raise SpokeUpgradeError(f"Invalid JSON for {resource}") from exc
     if not isinstance(document, dict):
-        raise SpokeUpgradeError(f"Invalid object for {resource} {namespace}/{name}")
+        raise SpokeUpgradeError(f"Invalid object for {resource}")
     return document
 
 
@@ -88,6 +93,11 @@ class Window:
     csv: str
     expires: float
     clusters: list[str]
+    closing: bool = False
+
+    def marker(self) -> str:
+        """Encode the recovery record for the Policy annotation."""
+        return json.dumps(asdict(self))
 
     @classmethod
     def read(cls, marker: str) -> "Window":
@@ -100,12 +110,14 @@ class Window:
             valid_deadline = isfinite(data["expires"])
         except (TypeError, ValueError, OverflowError) as exc:
             raise SpokeUpgradeError(f"Invalid {ANNOTATION} on the root Policy") from exc
+        closing: object = data.get("closing", False)
         valid_token = isinstance(token, str) and re.fullmatch(r"[a-f0-9]{32}", token)
+        valid_clusters = isinstance(clusters, list) and bool(clusters)
         if (
             not valid_token
             or not valid_deadline
-            or not isinstance(clusters, list)
-            or not clusters
+            or not isinstance(closing, bool)
+            or not valid_clusters
             or not all(
                 map(
                     _valid_name,
@@ -121,35 +133,131 @@ class Window:
         return f"enclave-operator-{self.token}-{suffix}"
 
 
-def _clusters(policy: Document) -> list[str]:
-    """Read ACM's effective per-cluster decisions, including pending replicas."""
+def _status_clusters(policy: Document) -> set[str]:
+    """Read the placements last reported by ACM, including pending replicas."""
     decisions = (policy.get("status") or {}).get("status") or []
     clusters = {item.get("clusternamespace") for item in decisions}
     if not clusters or not all(map(_valid_name, clusters)):
         raise SpokeUpgradeError("Root Policy has no usable ACM placement status")
-    if "local-cluster" in clusters:
+    return clusters
+
+
+def _places_policy(binding: Document, root: "RootPolicy", deadline: float) -> bool:
+    """Identify bindings that select the Policy directly or through a PolicySet."""
+    subjects = [
+        subject
+        for subject in binding.get("subjects") or []
+        if subject.get("apiGroup") == POLICY_GROUP
+    ]
+    if any((s.get("kind"), s.get("name")) == ("Policy", root.name) for s in subjects):
+        return True
+    for subject in subjects:
+        if subject.get("kind") != "PolicySet":
+            continue
+        policy_set = _get(
+            "policysets." + POLICY_GROUP,
+            root.namespace,
+            subject["name"],
+            "--ignore-not-found",
+            deadline=deadline,
+        )
+        spec = policy_set.get("spec") or {}
+        if root.name in (spec.get("policies") or []):
+            if any(
+                exclusion.get("policyName") == root.name
+                for exclusion in spec.get("exclusions") or []
+            ):
+                raise SpokeUpgradeError("PolicySet exclusions are unsupported")
+            return True
+    return False
+
+
+def _binding_clusters(binding: Document, namespace: str, deadline: float) -> set[str]:
+    """Read all decision shards for a binding's Placement or PlacementRule."""
+    ref = binding["placementRef"]
+    name = ref["name"]
+    match ref.get("kind"), ref.get("apiGroup"):
+        case "Placement", group if group == CLUSTER_GROUP:
+            _get("placements." + group, namespace, name, deadline=deadline)
+            decisions = _get_json(
+                "placementdecisions." + group,
+                "-n",
+                namespace,
+                "-l",
+                f"{group}/placement={name}",
+                deadline=deadline,
+            )["items"]
+        case "PlacementRule", "apps.open-cluster-management.io":
+            decisions = [
+                _get(
+                    "placementrules." + ref["apiGroup"],
+                    namespace,
+                    name,
+                    deadline=deadline,
+                )
+            ]
+        case _:
+            raise SpokeUpgradeError(
+                "Root Policy has an unsupported placement reference"
+            )
+    return {
+        decision["clusterName"]
+        for item in decisions
+        for decision in (item.get("status") or {}).get("decisions") or []
+    }
+
+
+def _clusters(root: "RootPolicy", policy: Document, deadline: float) -> list[str]:
+    """Verify the root's published placement against current binding decisions."""
+    reported = _status_clusters(policy)
+    bindings = _get_json(
+        "placementbindings." + POLICY_GROUP,
+        "-n",
+        root.namespace,
+        deadline=deadline,
+    )
+    selected: set[str] = set()
+    for binding in bindings["items"]:
+        if not _places_policy(binding, root, deadline):
+            continue
+        if binding.get("subFilter"):
+            raise SpokeUpgradeError("Restricted placement bindings are unsupported")
+        selected.update(_binding_clusters(binding, root.namespace, deadline))
+    if reported != selected:
+        raise SpokeUpgradeError(
+            "Root Policy placement changed or has not caught up to its decisions"
+        )
+    if "local-cluster" in selected:
         raise SpokeUpgradeError("Root Policy also targets the hub local-cluster")
-    return sorted(clusters)
+    local = _get_json(
+        "managedclusters." + CLUSTER_GROUP,
+        "-l",
+        "local-cluster=true",
+        deadline=deadline,
+    )
+    if selected.intersection(item["metadata"]["name"] for item in local["items"]):
+        raise SpokeUpgradeError("Root Policy also targets a hub-managed local cluster")
+    return sorted(selected)
 
 
 def _find_subscription(
-    policy: Document, namespace: str, name: str
+    policy: Document, namespace: str, name: str, *, restoring: bool = False
 ) -> tuple[str, str | None, bool]:
     """Locate one literal present Subscription and its exact JSON patch path."""
     matches = []
     spec = policy["spec"]
     for template_index, template in enumerate(spec.get("policy-templates") or []):
-        config = template["objectDefinition"]
+        config = template.get("objectDefinition") or {}
         if (config.get("apiVersion"), config.get("kind")) != (
             "policy.open-cluster-management.io/v1",
             "ConfigurationPolicy",
         ):
             continue
         config_spec = config.get("spec") or {}
-        if config_spec.get("object-templates-raw"):
+        if not restoring and config_spec.get("object-templates-raw") is not None:
             raise SpokeUpgradeError("Root Policy uses object-templates-raw")
         for object_index, entry in enumerate(config_spec.get("object-templates") or []):
-            obj = entry["objectDefinition"]
+            obj = entry.get("objectDefinition") or {}
             meta = obj.get("metadata") or {}
             if (
                 obj.get("apiVersion"),
@@ -157,6 +265,23 @@ def _find_subscription(
                 meta.get("namespace"),
                 meta.get("name"),
             ) != (OLM_API, "Subscription", namespace, name):
+                if (
+                    not restoring
+                    and obj.get("kind") == "Subscription"
+                    and any(
+                        "{{" in str(meta.get(field)) for field in ("name", "namespace")
+                    )
+                ):
+                    raise SpokeUpgradeError(
+                        "A templated Subscription identity can overlap the target"
+                    )
+                if (
+                    not restoring
+                    and obj.get("kind") == "Subscription"
+                    and meta.get("name") == name
+                    and not meta.get("namespace")
+                ):
+                    raise SpokeUpgradeError("A Subscription namespace must be explicit")
                 continue
             action = spec.get("remediationAction") or config_spec.get(
                 "remediationAction"
@@ -187,6 +312,31 @@ def _find_subscription(
 def _annotations(policy: Document) -> Document:
     """Read the root Policy's metadata annotations."""
     return policy["metadata"].get("annotations") or {}
+
+
+def _cleanup_changes(
+    policy: Document, current: Window, *, release: bool
+) -> list[Document]:
+    """Build a patch that fences opening requests before releasing the record."""
+    path, approval, _ = _find_subscription(
+        policy, current.namespace, current.name, restoring=True
+    )
+    if release:
+        if not current.closing or approval != "Manual":
+            raise SpokeUpgradeError("Approval changed before view cleanup ended")
+        return [{"op": "remove", "path": MARKER_PATH}]
+    if approval not in {"Manual", "Automatic"}:
+        raise SpokeUpgradeError("Approval changed unexpectedly during the window")
+    changes = []
+    if approval == "Automatic":
+        changes.append({"op": "replace", "path": path, "value": "Manual"})
+    if changes or not current.closing:
+        changes.append({
+            "op": "replace",
+            "path": MARKER_PATH,
+            "value": replace(current, closing=True).marker(),
+        })
+    return changes
 
 
 @dataclass(frozen=True)
@@ -226,67 +376,51 @@ class RootPolicy:
             deadline=deadline,
         )
 
-    def restore(self, uid: str, window: Window) -> None:
-        """Restore only this window on fresh reads, retrying version conflicts."""
+    def update_cleanup(
+        self, uid: str, window: Window, deadline: float, *, release: bool = False
+    ) -> bool:
+        """Restore Manual before deleting views, then release the recovery record."""
+        last_error = None
         for _ in range(3):
-            policy = self.get()
+            policy = self.get(deadline)
             marker = _annotations(policy).get(ANNOTATION)
             if policy["metadata"]["uid"] != uid or marker is None:
-                return
-            if Window.read(marker) != window:
-                return
-            path, approval, _ = _find_subscription(
-                policy, window.namespace, window.name
-            )
-            if approval not in {"Manual", "Automatic"}:
-                raise SpokeUpgradeError(
-                    "Approval changed unexpectedly during the window"
-                )
-            changes = [{"op": "remove", "path": MARKER_PATH}]
-            if approval == "Automatic":
-                changes.insert(0, {"op": "replace", "path": path, "value": "Manual"})
+                return False
+            current = Window.read(marker)
+            if replace(current, closing=window.closing) != window:
+                return False
+            changes = _cleanup_changes(policy, current, release=release)
+            if not changes:
+                return True
             try:
-                self.patch(policy, *changes)
-            except SpokeUpgradeError:
+                self.patch(policy, *changes, deadline=deadline)
+            except SpokeUpgradeError as exc:
                 if (
-                    self.get()["metadata"]["resourceVersion"]
+                    self.get(deadline)["metadata"]["resourceVersion"]
                     == policy["metadata"]["resourceVersion"]
                 ):
                     raise
+                last_error = exc
             else:
-                logger.info(
-                    "[UPDATE] Restored Manual approval in Policy %s/%s",
-                    self.namespace,
-                    self.name,
-                )
-                return
+                if changes[0].get("value") == "Manual":
+                    logger.info(
+                        "[UPDATE] Restored Manual approval in Policy %s/%s",
+                        self.namespace,
+                        self.name,
+                    )
+                return True
         raise SpokeUpgradeError(
-            "Could not restore Manual after concurrent Policy updates"
-        )
+            "Could not update cleanup state after concurrent Policy updates"
+        ) from last_error
 
 
 def _start_view(cluster: str, window: Window, suffix: str, deadline: float) -> None:
     """Create a read-only ACM view scoped to one named OLM object."""
-    kind, resource = _view_resource(window, suffix)
-    name = window.view_name(suffix)
-    expected = {
-        "apiGroup": "operators.coreos.com",
-        "version": "v1alpha1",
-        "kind": kind,
-        "namespace": window.namespace,
-        "name": resource,
-        "updateIntervalSeconds": POLL_SECONDS,
-    }
-    existing = _get(VIEW, cluster, name, "--ignore-not-found", deadline=deadline)
-    if existing:
-        if existing.get("spec", {}).get("scope") != expected:
-            raise SpokeUpgradeError(f"Unexpected view scope on {cluster}/{name}")
-        return
     view = {
         "apiVersion": "view.open-cluster-management.io/v1beta1",
         "kind": "ManagedClusterView",
-        "metadata": {"namespace": cluster, "name": name},
-        "spec": {"scope": expected},
+        "metadata": {"namespace": cluster, "name": window.view_name(suffix)},
+        "spec": {"scope": _view_scope(window, suffix)},
     }
     with NamedTemporaryFile(mode="w", encoding="utf-8") as handle:
         json.dump(view, handle)
@@ -294,21 +428,32 @@ def _start_view(cluster: str, window: Window, suffix: str, deadline: float) -> N
         _oc("create", "-f", handle.name, deadline=deadline)
 
 
-def _view_resource(window: Window, suffix: str) -> tuple[str, str]:
-    """Return the kind and name corresponding to a temporary view."""
-    return (
+def _view_scope(window: Window, suffix: str) -> Document:
+    """Return the scope that a temporary view must retain."""
+    kind, name = (
         ("Subscription", window.name)
         if suffix == "sub"
         else ("ClusterServiceVersion", window.csv)
     )
+    return {
+        "apiGroup": "operators.coreos.com",
+        "version": "v1alpha1",
+        "kind": kind,
+        "namespace": window.namespace,
+        "name": name,
+        "updateIntervalSeconds": POLL_SECONDS,
+    }
 
 
 def _observe(
     cluster: str, window: Window, suffix: str, deadline: float
 ) -> tuple[Document, str]:
-    """Return status from a successful view or the controller's pending reason."""
-    kind, expected_name = _view_resource(window, suffix)
-    view = _get(VIEW, cluster, window.view_name(suffix), deadline=deadline)
+    """Return the viewed object or the controller's pending reason."""
+    name = window.view_name(suffix)
+    view = _get(VIEW, cluster, name, deadline=deadline)
+    scope = _view_scope(window, suffix)
+    if (view.get("spec") or {}).get("scope") != scope:
+        raise SpokeUpgradeError(f"Unexpected view scope on {cluster}/{name}")
     status = view.get("status") or {}
     processing: Document = next(
         (
@@ -318,7 +463,10 @@ def _observe(
         ),
         {},
     )
-    if processing.get("status") != "True":
+    if processing.get("status") != "True" or (
+        processing.get("observedGeneration", 0)
+        and processing["observedGeneration"] != view["metadata"].get("generation")
+    ):
         return {}, processing.get("message") or "waiting for ManagedClusterView"
     result = status.get("result") or {}
     meta = result.get("metadata") or {}
@@ -327,49 +475,78 @@ def _observe(
         result.get("kind"),
         meta.get("namespace"),
         meta.get("name"),
-    ) != (OLM_API, kind, window.namespace, expected_name):
-        raise SpokeUpgradeError(f"Unexpected {kind} result on {cluster}")
-    return result.get("status") or {}, ""
+    ) != (OLM_API, scope["kind"], window.namespace, scope["name"]):
+        raise SpokeUpgradeError(f"Unexpected {scope['kind']} result on {cluster}")
+    if meta.get("deletionTimestamp"):
+        return {}, f"{scope['kind']} is being deleted"
+    return result, ""
 
 
-def _check_placement(root: RootPolicy, window: Window, deadline: float) -> None:
+def _check_placement(
+    root: RootPolicy, uid: str, window: Window, approval: str, deadline: float
+) -> tuple[Document, str]:
     """Stop and restore if propagation scope or ownership changed."""
     policy = root.get(deadline)
     marker = _annotations(policy).get(ANNOTATION)
-    if not marker or Window.read(marker) != window:
+    if policy["metadata"]["uid"] != uid or not marker or Window.read(marker) != window:
         raise SpokeUpgradeError("The Policy approval window changed while waiting")
-    _, approval, enforce = _find_subscription(policy, window.namespace, window.name)
-    if approval != "Automatic" or not enforce:
-        raise SpokeUpgradeError("The root Policy no longer enforces Automatic approval")
-    if _clusters(policy) != window.clusters:
+    path, actual, enforce = _find_subscription(policy, window.namespace, window.name)
+    if actual != approval or not enforce:
+        raise SpokeUpgradeError(
+            f"The root Policy no longer enforces {approval} approval"
+        )
+    if _clusters(root, policy, deadline) != window.clusters:
         raise SpokeUpgradeError(
             "Root Policy placement changed during the approval window"
         )
+    return policy, path
 
 
-def _wait(root: RootPolicy, window: Window, deadline: float) -> None:
+def _wait_for_manual(
+    root: RootPolicy, uid: str, window: Window, deadline: float
+) -> tuple[Document, str]:
+    """Establish a Manual baseline on every spoke before opening the window."""
+    pending = dict.fromkeys(window.clusters, "waiting for ManagedClusterView")
+    while monotonic() < deadline:
+        pending = {}
+        for cluster in window.clusters:
+            subscription, reason = _observe(cluster, window, "sub", deadline)
+            approval = (subscription.get("spec") or {}).get("installPlanApproval")
+            if approval != "Manual":
+                pending[cluster] = reason or f"approval={approval or 'unset'}"
+        policy, path = _check_placement(root, uid, window, "Manual", deadline)
+        if not pending:
+            return policy, path
+        sleep(max(0, min(POLL_SECONDS, deadline - monotonic())))
+    raise SpokeUpgradeError(
+        "Timed out waiting for explicit Manual approval on: "
+        + "; ".join(f"{cluster}: {reason}" for cluster, reason in pending.items())
+    )
+
+
+def _wait(root: RootPolicy, uid: str, window: Window, deadline: float) -> None:
     """Wait within the original deadline for the exact CSV on every placed spoke."""
-    if monotonic() >= deadline:
-        raise SpokeUpgradeError("The interrupted approval window expired")
-    _check_placement(root, window, deadline)
-    for cluster in window.clusters:
-        _start_view(cluster, window, "sub", deadline)
-        _start_view(cluster, window, "csv", deadline)
-
     pending: dict[str, str] = dict.fromkeys(window.clusters, "waiting for OLM views")
     while monotonic() < deadline:
         for cluster in window.clusters:
             if monotonic() >= deadline:
                 break
-            sub, sub_wait = _observe(cluster, window, "sub", deadline)
-            csv, csv_wait = _observe(cluster, window, "csv", deadline)
+            subscription, sub_wait = _observe(cluster, window, "sub", deadline)
+            target_csv, csv_wait = _observe(cluster, window, "csv", deadline)
+            approval = (subscription.get("spec") or {}).get("installPlanApproval")
+            sub = subscription.get("status") or {}
+            csv = target_csv.get("status") or {}
             if (
-                sub.get("installedCSV") == window.csv
+                approval == "Automatic"
+                and sub.get("installedCSV") == window.csv
+                and sub.get("currentCSV") in {None, "", window.csv}
                 and csv.get("phase") == "Succeeded"
             ):
                 pending.pop(cluster, None)
                 continue
-            plan = (sub.get("installPlanRef") or {}).get("name", "unknown")
+            plan = (sub.get("installPlanRef") or sub.get("installplan") or {}).get(
+                "name", "unknown"
+            )
             conditions = ", ".join(
                 str(cond.get("reason") or cond.get("type"))
                 for cond in sub.get("conditions", [])
@@ -378,10 +555,11 @@ def _wait(root: RootPolicy, window: Window, deadline: float) -> None:
             pending[cluster] = (
                 f"installedCSV={sub.get('installedCSV') or sub_wait or 'unset'}, "
                 f"target CSV phase={csv.get('phase') or csv_wait or 'unset'}, "
+                f"approval={approval or 'unset'}, currentCSV={sub.get('currentCSV') or 'unset'}, "
                 f"InstallPlan={plan}, conditions={conditions or 'none'}"
             )
         if monotonic() < deadline:
-            _check_placement(root, window, deadline)
+            _check_placement(root, uid, window, "Automatic", deadline)
             if not pending:
                 return
         sleep(max(0, min(POLL_SECONDS, deadline - monotonic())))
@@ -389,9 +567,11 @@ def _wait(root: RootPolicy, window: Window, deadline: float) -> None:
     raise SpokeUpgradeError(f"Timed out waiting for {window.csv}: {detail}")
 
 
-def _finish(root: RootPolicy, uid: str, window: Window) -> None:
+def _finish(root: RootPolicy, uid: str, window: Window) -> bool:
     """Restore the root first, then remove this operation's temporary views."""
-    root.restore(uid, window)
+    deadline = monotonic() + CLEANUP_SECONDS
+    if not root.update_cleanup(uid, window, deadline):
+        return False
     errors = []
     for cluster in window.clusters:
         try:
@@ -404,6 +584,7 @@ def _finish(root: RootPolicy, uid: str, window: Window) -> None:
                 cluster,
                 "--ignore-not-found",
                 "--wait=false",
+                deadline=deadline,
             )
         except SpokeUpgradeError as exc:
             errors.append(f"{cluster}: {exc}")
@@ -411,6 +592,44 @@ def _finish(root: RootPolicy, uid: str, window: Window) -> None:
         raise SpokeUpgradeError(
             "Could not remove temporary views: " + "; ".join(errors)
         )
+    return root.update_cleanup(uid, window, deadline, release=True)
+
+
+def _recover(
+    root: RootPolicy, uid: str, window: Window, target: tuple[str, str, str]
+) -> Never:
+    """Recover an abandoned window without joining an invocation still running."""
+    if (window.namespace, window.name, window.csv) != target:
+        raise SpokeUpgradeError(
+            "Rerun the existing approval window with its original inputs"
+        )
+    if not window.closing and time() < window.expires:
+        raise SpokeUpgradeError("An approval window is already active on this Policy")
+    if not _finish(root, uid, window):
+        raise SpokeUpgradeError("The Policy approval window changed during recovery")
+    raise SpokeUpgradeError(
+        "Cleaned up the interrupted approval window. Rerun to start a new upgrade."
+    )
+
+
+def _open(root: RootPolicy, uid: str, window: Window, deadline: float) -> None:
+    """Set up observations on all spokes and open Automatic approval once."""
+    for cluster in window.clusters:
+        _start_view(cluster, window, "sub", deadline)
+    policy, path = _wait_for_manual(root, uid, window, deadline)
+    root.patch(
+        policy,
+        {"op": "replace", "path": path, "value": "Automatic"},
+        deadline=deadline,
+    )
+    logger.info(
+        "[UPDATE] Opened Automatic approval window for %s across %s",
+        window.name,
+        ", ".join(window.clusters),
+    )
+    _check_placement(root, uid, window, "Automatic", deadline)
+    for cluster in window.clusters:
+        _start_view(cluster, window, "csv", deadline)
 
 
 def reconcile(
@@ -421,7 +640,7 @@ def reconcile(
     target_csv: str,
     timeout: int,
 ) -> None:
-    """Open or resume a bounded root Policy window and always attempt restoration."""
+    """Open a bounded root Policy window or clean up an interrupted one."""
     target = (subscription_namespace, subscription_name, target_csv)
     if not all(map(_valid_name, (policy_namespace, policy_name, *target))):
         raise SpokeUpgradeError(
@@ -430,42 +649,29 @@ def reconcile(
     root = RootPolicy(policy_namespace, policy_name)
     policy = root.get()
     uid = policy["metadata"]["uid"]
-    path, approval, enforce = _find_subscription(policy, *target[:2])
     marker = _annotations(policy).get(ANNOTATION)
-    changes: list[Document] = []
     if marker is not None:
-        window = Window.read(marker)
-        if (window.namespace, window.name, window.csv) != target:
-            raise SpokeUpgradeError(
-                "Rerun the existing approval window with its original inputs"
-            )
-        logger.info("Recovering the existing spoke operator approval window")
-    else:
-        if not enforce or approval != "Manual":
-            raise SpokeUpgradeError(
-                "Expected an enforced Subscription with explicit Manual approval"
-            )
-        window = Window(uuid4().hex, *target, time() + timeout, _clusters(policy))
-        marker = json.dumps(asdict(window))
-        annotation: Document = {"op": "add", "path": MARKER_PATH, "value": marker}
-        if policy["metadata"].get("annotations") is None:
-            annotation = {
-                "op": "add",
-                "path": "/metadata/annotations",
-                "value": {ANNOTATION: marker},
-            }
-        changes = [{"op": "replace", "path": path, "value": "Automatic"}, annotation]
+        _recover(root, uid, Window.read(marker), target)
 
-    deadline = monotonic() + max(0, window.expires - time())
+    _, approval, enforce = _find_subscription(policy, *target[:2])
+    if not enforce or approval != "Manual":
+        raise SpokeUpgradeError(
+            "Expected an enforced Subscription with explicit Manual approval"
+        )
+    deadline = monotonic() + timeout
+    expires = time() + timeout
+    window = Window(uuid4().hex, *target, expires, _clusters(root, policy, deadline))
+    annotation: Document = {"op": "add", "path": MARKER_PATH, "value": window.marker()}
+    if policy["metadata"].get("annotations") is None:
+        annotation = {
+            "op": "add",
+            "path": "/metadata/annotations",
+            "value": {ANNOTATION: window.marker()},
+        }
     try:
-        if changes:
-            root.patch(policy, *changes, deadline=deadline)
-            logger.info(
-                "[UPDATE] Opened Automatic approval window for %s across %s",
-                subscription_name,
-                ", ".join(window.clusters),
-            )
-        _wait(root, window, deadline)
+        root.patch(policy, annotation, deadline=deadline)
+        _open(root, uid, window, deadline)
+        _wait(root, uid, window, deadline)
     except BaseException:
         try:
             _finish(root, uid, window)
@@ -473,4 +679,5 @@ def reconcile(
             logger.exception("Spoke approval window cleanup failed")
         raise
     else:
-        _finish(root, uid, window)
+        if not _finish(root, uid, window):
+            raise SpokeUpgradeError("The Policy approval window changed during cleanup")
