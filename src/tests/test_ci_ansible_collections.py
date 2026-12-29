@@ -19,6 +19,18 @@ from enclave_ci.ansible_collections import (
 
 DIRECT = "test-direct-2.0.0.tar.gz"
 TRANSITIVE = "test-transitive-1.0.0.tar.gz"
+# ansible-galaxy renders the same 503 outage line with a different error
+# prefix depending on the ansible-core version.
+GALAXY_OUTAGE_OUTPUTS = (
+    (
+        "[ERROR]: Error when finding available api versions from default "
+        "(https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)"
+    ),
+    (
+        "ERROR! Error when finding available api versions from default "
+        "(https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)"
+    ),
+)
 
 
 def _add(archive: tarfile.TarFile, name: str, data: bytes) -> None:
@@ -49,8 +61,11 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.mark.parametrize("download", [False, True], ids=["ci-image", "e2e"])
+@pytest.mark.parametrize(
+    "outage", GALAXY_OUTAGE_OUTPUTS, ids=["bracketed-error", "bang-error"]
+)
 def test_503_installs_verified_files_offline(
-    checkout: Path, monkeypatch: pytest.MonkeyPatch, download: bool
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, download: bool, outage: str
 ) -> None:
     """Both entry modes install only verified files using local requirements."""
     layer = checkout / "fixture.tar.gz"
@@ -72,9 +87,7 @@ def test_503_installs_verified_files_offline(
         if len(steps) == 1:
             assert cwd == checkout
             assert options["stderr"] == subprocess.STDOUT
-            return subprocess.CompletedProcess(
-                command, 1, installer.GALAXY_OUTAGE + "\n"
-            )
+            return subprocess.CompletedProcess(command, 1, f"{outage}\n")
         if command[0] == "skopeo":
             assert installer.ARTIFACT in command
             assert "--src-no-creds" in command
@@ -162,14 +175,23 @@ def test_rejects_incomplete_or_ambiguous_artifacts(
     [
         (0, ""),
         (1, "[ERROR]: Failed to resolve the requested dependencies map"),
-        (
-            1,
-            installer.GALAXY_OUTAGE.replace(
-                "503, Message: Service Unavailable", "401, Message: Unauthorized"
-            ),
-        ),
-        (1, installer.GALAXY_OUTAGE.replace("galaxy.ansible.com", "other.example")),
-        (1, installer.GALAXY_OUTAGE + "\n[ERROR]: Checksum mismatch"),
+        *[
+            (
+                1,
+                outage.replace(
+                    "503, Message: Service Unavailable", "401, Message: Unauthorized"
+                ),
+            )
+            for outage in GALAXY_OUTAGE_OUTPUTS
+        ],
+        *[
+            (1, outage.replace("galaxy.ansible.com", "other.example"))
+            for outage in GALAXY_OUTAGE_OUTPUTS
+        ],
+        *[
+            (1, f"{outage}\n[ERROR]: Checksum mismatch")
+            for outage in GALAXY_OUTAGE_OUTPUTS
+        ],
     ],
 )
 def test_ci_image_falls_back_only_on_the_public_api_outage(

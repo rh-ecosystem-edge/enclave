@@ -32,14 +32,12 @@ CHECKSUM = re.compile(
     r"([a-f0-9]{64}) \*collections/([a-z0-9_]+-[a-z0-9_]+-"
     r"(\d+\.\d+\.\d+)\.tar\.gz)"
 )
-GALAXY_OUTAGE_1 = (
-    "[ERROR]: Error when finding available api versions from default "
-    "(https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)"
+# ansible-galaxy prefixes this 503 line differently across ansible-core versions.
+GALAXY_OUTAGE = re.compile(
+    r"(?:\[ERROR\]:|ERROR!) Error when finding available api versions from default "
+    r"\(https://galaxy\.ansible\.com\) \(HTTP Code: 503, Message: Service Unavailable\)"
 )
-GALAXY_OUTAGE_2 = (
-    "ERROR! Error when finding available api versions from default "
-    "(https://galaxy.ansible.com) (HTTP Code: 503, Message: Service Unavailable)"
-)
+
 
 class CollectionFallbackError(Exception):
     """The published artifact cannot satisfy the checkout's collection pins."""
@@ -200,9 +198,9 @@ def _install(checkout: Path, download: bool) -> int:
             if line.startswith(("[ERROR]:", "[WARNING]:", "ERROR!"))
         ]
         if (
-            galaxy.returncode != 1 or
-            diagnostics != [GALAXY_OUTAGE_1] or
-            diagnostics != [GALAXY_OUTAGE_2]
+            galaxy.returncode != 1
+            or len(diagnostics) != 1
+            or GALAXY_OUTAGE.fullmatch(diagnostics[0]) is None
         ):
             return galaxy.returncode
         sys.stderr.write(
