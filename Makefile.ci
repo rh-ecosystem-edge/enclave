@@ -1,0 +1,536 @@
+# Enclave Lab - CI Makefile
+# Not shipped in tarball
+# Overrides deploy targets to use SSH-based scripts for remote Landing Zone execution
+# Adds CI-only infrastructure, validation, and image build targets
+
+# Cluster identity (ENCLAVE_CLUSTER_NAME, WORKING_DIR) is owned by vm_infra.py: it
+# generates the name when ENCLAVE_CLUSTER_NAME is unset and derives WORKING_DIR from
+# BASE_WORKING_DIR. Both are threaded to later steps via $GITHUB_ENV (CI) or the
+# temp env file in ci-flow (local). They may still be set in the environment to pin
+# a specific cluster.
+
+# CI Image
+CI_IMAGE_NAME ?= quay.io/edge-infrastructure/enclave-lab-ci
+CI_IMAGE_TAG ?= latest
+CI_IMAGE_FULL := $(CI_IMAGE_NAME):$(CI_IMAGE_TAG)
+CI_IMAGE_LABELS ?=
+
+include Makefile
+
+.PHONY: validate validate-shell validate-yaml validate-json-schema validate-ansible \
+        validate-tags validate-templates validate-mirror validate-makefile validate-plugins \
+        validate-migrations validate-python validate-osac-values \
+        build-ci-image push-ci-image test-ci-image build-push-ci-image \
+        deploy-cluster-setup deploy-cluster-validate deploy-cluster-acquire-hardware \
+        deploy-cluster-finalize deploy-cluster-plugins deploy-sno \
+        deploy-sno-openshift-ai label-sno-openshift-ai \
+        environment provision-landing-zone verify-landing-zone \
+        install-enclave verify-enclave-installation setup-ceph \
+        verify clean verify-cluster verify-sno verify-sno-update-service \
+        verify-sno-openshift-ai verify-history osac-smoke \
+        preflight-checks collect-artifacts-basic collect-artifacts-deployment \
+        collect-artifacts-full check-no-private-keys ci-flow-connected ci-flow-disconnected \
+	generate-ironic-cert clean-infra reap-stale-vms start-stopped-runners \
+
+# Override default help to show both LZ and CI targets
+help:
+	@echo "Enclave Lab - CI Makefile"
+	@echo ""
+	@echo "Landing Zone targets (from Makefile):"
+	@echo "  make -f Makefile.ci setup              - Run full setup (setup-env + setup-ansible)"
+	@echo "  make -f Makefile.ci setup-env          - Install system packages and dependencies"
+	@echo "  make -f Makefile.ci setup-ansible      - Install Ansible collections and roles"
+	@echo "  make -f Makefile.ci validate-config    - Validate configuration files"
+	@echo "  make -f Makefile.ci validate-schema    - Validate configuration against JSON schemas"
+	@echo "  make -f Makefile.ci bootstrap          - Bootstrap the Landing Zone"
+	@echo "  make -f Makefile.ci sync               - Sync configuration to the Landing Zone"
+	@echo ""
+	@echo "Validation targets (CI):"
+	@echo "  make -f Makefile.ci validate              - Run all validation checks"
+	@echo "  make -f Makefile.ci validate-shell        - Validate shell scripts with shellcheck"
+	@echo "  make -f Makefile.ci validate-yaml         - Validate YAML files with yamllint"
+	@echo "  make -f Makefile.ci validate-json-schema  - Validate JSON schema"
+	@echo "  make -f Makefile.ci validate-ansible      - Validate Ansible playbooks with ansible-lint"
+	@echo "  make -f Makefile.ci validate-tags         - Validate Ansible playbook tags"
+	@echo "  make -f Makefile.ci validate-templates    - Validate template rendering"
+	@echo "  make -f Makefile.ci validate-mirror       - Phase 2.5: Validate mirror artifacts"
+	@echo "  make -f Makefile.ci validate-makefile     - Validate Makefile syntax"
+	@echo "  make -f Makefile.ci validate-plugins      - Validate plugin directory structure"
+	@echo "  make -f Makefile.ci validate-migrations   - Validate migration file timestamps and immutability"
+	@echo "  make -f Makefile.ci validate-osac-values  - Validate OSAC values overlay against pinned chart schema"
+	@echo ""
+	@echo "CI Image targets:"
+	@echo "  make -f Makefile.ci build-ci-image        - Build CI container image locally"
+	@echo "  make -f Makefile.ci push-ci-image         - Push CI image to Quay.io"
+	@echo "  make -f Makefile.ci test-ci-image         - Test CI image locally"
+	@echo "  make -f Makefile.ci build-push-ci-image   - Build and push CI image"
+	@echo ""
+	@echo "CI Infrastructure targets:"
+	@echo "  make -f Makefile.ci environment                      - Create test infrastructure (VMs, networks, BMC emulation)"
+	@echo "  make -f Makefile.ci provision-landing-zone           - Provision Landing Zone VM with CentOS Stream 10"
+	@echo "  make -f Makefile.ci verify-landing-zone              - Verify Landing Zone VM is properly configured"
+	@echo "  make -f Makefile.ci install-enclave                  - Install Enclave Lab on Landing Zone VM"
+	@echo "  make -f Makefile.ci verify-enclave-installation      - Verify Enclave Lab installation"
+	@echo "  make -f Makefile.ci setup-ceph                       - Setup Ceph on Landing Zone (ODF only)"
+	@echo "  make -f Makefile.ci deploy-cluster                   - Deploy OpenShift cluster (all phases, via SSH)"
+	@echo "  make -f Makefile.ci verify                           - Verify infrastructure setup"
+	@echo "  make -f Makefile.ci clean                            - Clean up infrastructure"
+	@echo ""
+	@echo "CI Verification targets:"
+	@echo "  make -f Makefile.ci verify-cluster                   - Verify OpenShift cluster deployment"
+	@echo "  make -f Makefile.ci verify-sno                       - Verify the SNO managed cluster and its ACM import"
+	@echo "  make -f Makefile.ci verify-sno-update-service        - Verify the update service policy patched the SNO"
+	@echo "  make -f Makefile.ci verify-sno-openshift-ai          - Verify OpenShift AI is installed and ready on the SNO"
+	@echo "  make -f Makefile.ci verify-history                   - Verify the installation history of the e2e run"
+	@echo "  make -f Makefile.ci osac-smoke                       - Run OSAC CLI post-install smoke test (connected)"
+	@echo ""
+	@echo "CI Helper targets:"
+	@echo "  make -f Makefile.ci clean-infra                      - Tear down infrastructure"
+	@echo "  make -f Makefile.ci reap-stale-vms                   - Reap leaked CI VMs older than REAP_AGE_HOURS (default 15h)"
+	@echo "  make -f Makefile.ci start-stopped-runners            - Start stopped runner services on this host"
+	@echo "  make -f Makefile.ci preflight-checks                 - Run pre-flight environment checks"
+	@echo "  make -f Makefile.ci collect-artifacts-basic          - Collect basic artifacts"
+	@echo "  make -f Makefile.ci collect-artifacts-deployment     - Collect deployment artifacts"
+	@echo "  make -f Makefile.ci collect-artifacts-full           - Collect all artifacts"
+	@echo "  make -f Makefile.ci check-no-private-keys            - Empty artifact files holding PEM private keys and fail"
+	@echo ""
+	@echo "Local CI Testing targets:"
+	@echo "  make -f Makefile.ci ci-flow-connected                - Run full CI flow locally (connected mode)"
+	@echo "  make -f Makefile.ci ci-flow-disconnected             - Run full CI flow locally (disconnected mode)"
+	@echo ""
+	@echo "Deploy individual phases via bootstrap.sh (via SSH to Landing Zone):"
+	@echo "  make -f Makefile.ci deploy-cluster-setup             - Setup environment on LZ"
+	@echo "  make -f Makefile.ci deploy-cluster-validate          - Validate configuration"
+	@echo "  make -f Makefile.ci deploy-cluster-prepare           - Download dependency content"
+	@echo "  make -f Makefile.ci deploy-cluster-mirror            - Build local cache (mirror registry)"
+	@echo "  make -f Makefile.ci deploy-cluster-acquire-hardware  - Acquire and validate hardware"
+	@echo "  make -f Makefile.ci deploy-cluster-install           - Deploy OpenShift cluster"
+	@echo "  make -f Makefile.ci deploy-cluster-post-install      - Post-install configuration"
+	@echo "  make -f Makefile.ci deploy-cluster-operators         - Install operators"
+	@echo "  make -f Makefile.ci deploy-cluster-day2              - Day-2 operations"
+	@echo "  make -f Makefile.ci deploy-cluster-discovery              - Configure hardware discovery"
+	@echo "  make -f Makefile.ci deploy-cluster-finalize               - Seed migration control file, record the bootstrap"
+	@echo "  make -f Makefile.ci deploy-sno                            - Deploy the SNO managed cluster and import it into ACM"
+	@echo "  make -f Makefile.ci deploy-sno-openshift-ai               - Deploy the SNO and the openshift-ai plugin in parallel"
+	@echo "  make -f Makefile.ci label-sno-openshift-ai                - Label the SNO ManagedCluster for openshift-ai"
+	@echo ""
+	@echo "Plugin deployment (via SSH to Landing Zone):"
+	@echo "  ./ci/deployment/deploy_plugin.sh <name>             - Deploy a specific plugin on the Landing Zone"
+	@echo ""
+	@echo "Optional configuration:"
+	@echo "  WORKING_DIR        - Working directory (default: /opt/clusters)"
+	@echo ""
+	@echo "Current values:"
+	@echo "  WORKING_DIR=$(WORKING_DIR)"
+	@echo "  BASE_WORKING_DIR=$(BASE_WORKING_DIR)"
+	@if [ -n "$(ENCLAVE_CLUSTER_NAME)" ]; then \
+		echo "  ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME)"; \
+	else \
+		echo "  ENCLAVE_CLUSTER_NAME=(will be auto-generated)"; \
+	fi
+	@echo ""
+	@echo "Example workflow (full deployment):"
+	@echo "  make -f Makefile.ci validate                # Validate code quality"
+	@echo "  export BASE_WORKING_DIR=/opt/clusters"
+	@echo ""
+	@echo "  make -f Makefile.ci environment                # Step 1: Create infrastructure"
+	@echo "  make -f Makefile.ci provision-landing-zone     # Step 2: Install OS on Landing Zone"
+	@echo "  make -f Makefile.ci install-enclave            # Step 3: Install Enclave Lab"
+	@echo "  make -f Makefile.ci deploy-cluster             # Step 4: Deploy OpenShift (all phases)"
+	@echo ""
+	@echo "  Or run the complete flow in one command:"
+	@echo "  make -f Makefile.ci ci-flow-connected          # Runs all steps above automatically"
+	@echo ""
+	@echo "Requirements for CI targets:"
+	@echo "  - git"
+	@echo "  - libvirt installed and running"
+	@echo "  - Sufficient resources (64GB+ RAM recommended)"
+
+# --- Override deploy targets to use SSH-based scripts ---
+
+deploy-cluster:
+	@echo "=========================================="
+	@echo "Deploying OpenShift Cluster with Enclave Lab"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_enabled_plugins.sh --check
+	@$(MAKE) -f Makefile.ci deploy-cluster-validate
+	@$(MAKE) -f Makefile.ci deploy-cluster-prepare
+	@$(MAKE) -f Makefile.ci deploy-cluster-mirror
+	@$(MAKE) -f Makefile.ci deploy-cluster-acquire-hardware
+	@$(MAKE) -f Makefile.ci deploy-cluster-install
+	@$(MAKE) -f Makefile.ci deploy-cluster-post-install
+	@$(MAKE) -f Makefile.ci deploy-cluster-operators
+	@$(MAKE) -f Makefile.ci deploy-cluster-day2
+	@$(MAKE) -f Makefile.ci deploy-cluster-discovery
+	@$(MAKE) -f Makefile.ci deploy-cluster-finalize
+	@$(MAKE) -f Makefile.ci deploy-cluster-plugins
+
+# Deploy the app plugins listed in ENABLED_PLUGINS after the cluster phases.
+deploy-cluster-plugins:
+	@./ci/deployment/deploy_enabled_plugins.sh
+
+deploy-cluster-setup:
+	@echo "=========================================="
+	@echo "Setup environment on Landing Zone"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh setup
+
+deploy-cluster-validate:
+	@echo "=========================================="
+	@echo "Validate configuration"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh validate
+
+deploy-cluster-prepare:
+	@echo "=========================================="
+	@echo "Phase 1: Prepare - Download dependency content"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh download-content
+
+deploy-cluster-mirror:
+	@echo "=========================================="
+	@echo "Phase 2: Mirror - Build local cache"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh build-cache
+
+deploy-cluster-acquire-hardware:
+	@echo "=========================================="
+	@echo "Phase 3a: Acquire and validate hardware"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh acquire-hardware
+
+deploy-cluster-install:
+	@echo "=========================================="
+	@echo "Phase 3b: Deploy OpenShift cluster"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh deploy
+
+deploy-cluster-post-install:
+	@echo "=========================================="
+	@echo "Phase 4: Post-Install - Cluster configuration"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh post-install
+
+deploy-cluster-operators:
+	@echo "=========================================="
+	@echo "Phase 5: Operators - Install and configure operators"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh operators
+
+deploy-cluster-day2:
+	@echo "=========================================="
+	@echo "Phase 6: Day-2 - Advanced features and policies"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh day2
+
+deploy-cluster-discovery:
+	@echo "=========================================="
+	@echo "Phase 7: Configure Discovery - Hardware discovery"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_bootstrap_step.sh discovery
+
+deploy-cluster-finalize:
+	@./ci/deployment/deploy_bootstrap_step.sh finalize
+
+deploy-sno:
+	@./ci/deployment/deploy_sno.sh
+
+# The SNO install and the openshift-ai plugin deployment in parallel; results and
+# durations as step outputs (sno, openshift_ai).
+deploy-sno-openshift-ai:
+	@./ci/utils/run_parallel.sh sno './ci/deployment/deploy_sno.sh' \
+		openshift_ai './ci/deployment/deploy_plugin.sh openshift-ai'
+
+label-sno-openshift-ai:
+	@./ci/deployment/label_sno.sh sovcloud.open-cluster-management.io/openshift-ai=true
+
+deploy-plugin:
+	@./ci/deployment/deploy_plugin.sh $(PLUGIN)
+
+# --- Validation targets (CI only) ---
+
+validate:
+	@./ci/verification/validate.sh all
+
+validate-shell:
+	@./ci/verification/validate.sh shell
+
+validate-yaml:
+	@./ci/verification/validate.sh yaml
+
+validate-json-schema:
+	@./ci/verification/validate.sh json-schema
+
+validate-ansible:
+	@./ci/verification/validate.sh ansible
+
+validate-tags:
+	@./ci/verification/validate.sh tags
+
+validate-templates:
+	@./ci/verification/validate.sh templates
+
+validate-mirror:
+	@echo "=========================================="
+	@echo "Phase 2.5: Validate mirror artifacts"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/deploy_phase.sh validation/validate-mirror.yaml
+
+validate-makefile:
+	@./ci/verification/validate.sh makefile
+
+validate-plugins:
+	@./ci/verification/validate.sh plugins
+
+validate-migrations:
+	@./ci/verification/validate.sh migrations
+
+validate-python:
+	@./ci/verification/validate.sh python
+
+validate-osac-values:
+	@./ci/verification/validate.sh osac-values
+
+# --- CI Image targets ---
+
+build-ci-image:
+	@echo "Building CI image: $(CI_IMAGE_FULL)"
+	podman build $(if $(CI_IMAGE_LABELS),--label $(CI_IMAGE_LABELS),) -f .github/workflows/Dockerfile.ci -t $(CI_IMAGE_FULL) .
+	@echo "CI image built successfully: $(CI_IMAGE_FULL)"
+
+push-ci-image:
+	@if [ -z "$$QUAY_USER" ] || [ -z "$$QUAY_TOKEN" ]; then \
+		echo "Error: QUAY_USER and QUAY_TOKEN environment variables must be set"; \
+		exit 1; \
+	fi
+	@echo "$$QUAY_TOKEN" | podman login quay.io -u "$$QUAY_USER" --password-stdin
+	@set -e; \
+	sha=$$(git rev-parse --short HEAD); \
+	sha_image=$(CI_IMAGE_NAME):$$sha; \
+	echo "Tagging $(CI_IMAGE_FULL) as $$sha_image"; \
+	podman tag $(CI_IMAGE_FULL) $$sha_image; \
+	echo "Pushing $(CI_IMAGE_FULL)"; \
+	podman push $(CI_IMAGE_FULL); \
+	echo "Pushing $$sha_image"; \
+	podman push $$sha_image; \
+	echo "CI image pushed successfully: $(CI_IMAGE_FULL), $$sha_image"
+
+# TODO: replace with a proper container structure test (e.g. goss/dgoss)
+test-ci-image:
+	@echo "Testing CI image: $(CI_IMAGE_FULL)"
+	@echo ""
+	@echo "Test 1: Verify shellcheck is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) shellcheck --version
+	@echo ""
+	@echo "Test 2: Verify yamllint is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) yamllint --version
+	@echo ""
+	@echo "Test 3: Verify ansible-lint is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) ansible-lint --version
+	@echo ""
+	@echo "Test 4: Verify ansible-core is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) ansible --version
+	@echo ""
+	@echo "Test 5: Verify make is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) make --version
+	@echo ""
+	@echo "Test 6: Verify docker CLI is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) docker --version
+	@echo ""
+	@echo "Test 7: Verify enclave CLI is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) enclave --help
+	@echo ""
+	@echo "Test 8: Verify ruff is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) ruff --version
+	@echo ""
+	@echo "Test 9: Verify mypy is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) mypy --version
+	@echo ""
+	@echo "Test 10: Verify pytest is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) pytest --version
+	@echo ""
+	@echo "Test 11: Verify jq is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) jq --version
+	@echo ""
+	@echo "Test 12: Verify enclave-ci CLI is installed..."
+	@podman run --rm $(CI_IMAGE_FULL) enclave-ci operator-upgrade-check --help
+	@echo ""
+	@echo "All CI image tests passed!"
+
+build-push-ci-image: build-ci-image push-ci-image
+	@echo "CI image built and pushed successfully!"
+
+# --- Infrastructure lifecycle targets ---
+
+# Tear down test infrastructure (VMs, networks, BMC)
+clean-infra:
+	@./ci/cleanup/cleanup.sh
+
+# Reap leaked CI clusters older than REAP_AGE_HOURS (default 15h) across all runs
+reap-stale-vms:
+	@./ci/cleanup/reap_stale_vms.sh
+
+# Start any self-hosted runner services on this host that are stopped
+start-stopped-runners:
+	@./ci/runners/start-stopped-runners.sh
+
+# --- CI Infrastructure targets ---
+
+# Create test infrastructure. vm_infra.py owns cluster identity (it generates the
+# cluster name when ENCLAVE_CLUSTER_NAME is unset and derives WORKING_DIR from
+# BASE_WORKING_DIR); create_environment.sh captures that and appends it to $GITHUB_ENV.
+environment:
+	@./ci/infrastructure/create_environment.sh
+
+# Provision Landing Zone VM with CentOS Stream 10
+provision-landing-zone:
+	@echo "=========================================="
+	@echo "Provisioning Landing Zone VM"
+	@echo "=========================================="
+	@echo ""
+	@./ci/infrastructure/provision_landing_zone.sh
+	@echo ""
+	@echo "Verifying Landing Zone VM..."
+	@$(MAKE) -f Makefile.ci verify-landing-zone
+	@echo ""
+	@echo "=========================================="
+	@echo "Landing Zone VM provisioned!"
+	@echo "=========================================="
+
+# Verify Landing Zone VM
+verify-landing-zone:
+	@echo "=========================================="
+	@echo "Verifying Landing Zone VM"
+	@echo "=========================================="
+	@echo ""
+	@./ci/verification/verify_landing_zone.sh
+
+# Install Enclave Lab on Landing Zone VM
+install-enclave:
+	@echo "=========================================="
+	@echo "Installing Enclave Lab on Landing Zone"
+	@echo "=========================================="
+	@echo ""
+	@./ci/deployment/install_enclave.sh
+	@echo ""
+	@echo "Verifying Enclave Lab installation..."
+	@$(MAKE) -f Makefile.ci verify-enclave-installation
+	@echo ""
+	@echo "=========================================="
+	@echo "Enclave Lab installation complete!"
+	@echo "=========================================="
+
+# Verify Enclave Lab installation
+verify-enclave-installation:
+	@echo "=========================================="
+	@echo "Verifying Enclave Lab Installation"
+	@echo "=========================================="
+	@echo ""
+	@./ci/verification/verify_enclave_installation.sh
+
+# Setup Ceph on Landing Zone (only when STORAGE_PLUGIN=odf)
+setup-ceph:
+	@if [ "$${STORAGE_PLUGIN:-lvms}" = "odf" ]; then \
+		echo "=========================================="; \
+		echo "Setting up Ceph on Landing Zone for ODF"; \
+		echo "=========================================="; \
+		echo ""; \
+		./ci/infrastructure/setup_ceph_on_lz.sh; \
+	else \
+		echo "Skipping Ceph setup (STORAGE_PLUGIN=$${STORAGE_PLUGIN:-lvms})"; \
+	fi
+
+# Verify infrastructure
+verify:
+	@echo "Verifying infrastructure..."
+	@./ci/verification/verify_infrastructure.sh
+
+# Clean up infrastructure
+clean: clean-infra
+
+# Verification targets
+verify-cluster:
+	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_cluster.sh
+
+verify-sno:
+	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_sno.sh
+
+verify-sno-update-service:
+	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_sno_update_service.sh
+
+verify-sno-openshift-ai:
+	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_sno_openshift_ai.sh
+
+verify-history:
+	@ENCLAVE_CLUSTER_NAME=$(ENCLAVE_CLUSTER_NAME) WORKING_DIR=$(WORKING_DIR) ./ci/verification/verify_history.sh
+
+# OSAC CLI post-install smoke test (connected environments only). Exercises the
+# fulfillment API end-to-end through its route via the osac CLI on the LZ.
+osac-smoke:
+	@./ci/verification/run_osac_smoke.sh
+
+# Helper targets
+preflight-checks:
+	@./ci/setup/preflight_checks.sh
+
+# Artifact collection wrappers (use existing script)
+collect-artifacts-basic:
+	@./ci/verification/collect_ci_artifacts.sh basic artifacts
+
+collect-artifacts-deployment:
+	@./ci/verification/collect_ci_artifacts.sh deployment artifacts
+
+collect-artifacts-full:
+	@./ci/verification/collect_ci_artifacts.sh full artifacts
+
+check-no-private-keys:
+	@./ci/verification/check_no_private_keys.sh artifacts
+
+# Full CI flow for local testing
+# Full flow for local runs. `environment` runs vm_infra.py, which generates the cluster
+# name (when ENCLAVE_CLUSTER_NAME is unset) and derives WORKING_DIR. We point GITHUB_ENV
+# at a temp file so create_environment.sh records the chosen identity there, then source
+# it and export so every subsequent sub-make inherits ENCLAVE_CLUSTER_NAME + WORKING_DIR.
+ci-flow-connected:
+	@echo "=========================================="
+	@echo "Running full CI flow (connected mode)"
+	@echo "=========================================="
+	@set -e; \
+	 export ENCLAVE_DEPLOYMENT_MODE="$${ENCLAVE_DEPLOYMENT_MODE:-connected}"; \
+	 ident_env="$$(mktemp)"; \
+	 trap 'rc=$$?; if [ "$$rc" -eq 0 ]; then rm -f "$$ident_env"; else echo "ci-flow failed (exit $$rc); cluster identity kept for cleanup at $$ident_env:" >&2; cat "$$ident_env" >&2; fi; exit "$$rc"' EXIT; \
+	 $(MAKE) -f Makefile.ci preflight-checks; \
+	 GITHUB_ENV="$$ident_env" $(MAKE) -f Makefile.ci environment; \
+	 ENCLAVE_CLUSTER_NAME="$$(sed -n 's/^ENCLAVE_CLUSTER_NAME=//p' "$$ident_env")"; \
+	 WORKING_DIR="$$(sed -n 's/^WORKING_DIR=//p' "$$ident_env")"; \
+	 export ENCLAVE_CLUSTER_NAME WORKING_DIR; \
+	 echo "Using cluster: $$ENCLAVE_CLUSTER_NAME ($$WORKING_DIR)"; \
+	 $(MAKE) -f Makefile.ci provision-landing-zone; \
+	 $(MAKE) -f Makefile.ci install-enclave; \
+	 $(MAKE) -f Makefile.ci setup-ceph; \
+	 $(MAKE) -f Makefile.ci deploy-cluster; \
+	 $(MAKE) -f Makefile.ci verify-cluster
+	@echo ""
+	@echo "=========================================="
+	@echo "CI flow complete!"
+	@echo "=========================================="
+
+ci-flow-disconnected:
+	@echo "Running full CI flow (disconnected mode)"
+	@ENCLAVE_DEPLOYMENT_MODE=disconnected $(MAKE) -f Makefile.ci ci-flow-connected
+
+generate-ironic-cert:
+	@./ci/deployment/generate_ironic_cert.sh
+	@./ci/verification/check_no_private_keys.sh "$$GITHUB_ENV"

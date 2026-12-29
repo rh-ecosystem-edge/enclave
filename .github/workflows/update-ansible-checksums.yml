@@ -1,0 +1,86 @@
+name: Update Ansible Collection Checksums
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'ansible_collections.txt'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-ansible-checksums-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # CI image that provides the uv-built venv with enclave-ci on PATH.
+  resolve-image:
+    uses: ./.github/workflows/resolve-ci-image.yml
+    secrets: inherit
+
+  update-checksums:
+    name: Update ansible_collections.sha256
+    needs: resolve-image
+    runs-on: [self-hosted, pr-validation-aws]
+    container:
+      image: ${{ needs.resolve-image.outputs.image }}
+      options: --user root
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Unique per run/attempt/job: the runner fleet is non-ephemeral and
+          # jobs share the host workspace.
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Update collection checksums
+        run: enclave-ci update-collection-checksums
+
+      - name: Check for changes
+        id: check_changes
+        run: |
+          if git diff --quiet ansible_collections.sha256; then
+            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "No changes to ansible_collections.sha256"
+          else
+            echo "changed=true" >> $GITHUB_OUTPUT
+            echo "Changes detected in ansible_collections.sha256"
+          fi
+
+      - name: Commit and push changes
+        if: steps.check_changes.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ansible_collections.sha256
+          git commit -m "Update ansible_collections.sha256 for modified collections
+
+          Automated update triggered by changes to ansible_collections.txt
+
+          Assisted-by: GitHub Actions"
+          git push
+
+      - name: Add PR comment
+        if: github.event_name == 'pull_request' && steps.check_changes.outputs.changed == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: '✅ **Automated Update**: `ansible_collections.sha256` has been updated with checksums for the modified collections.'
+            })

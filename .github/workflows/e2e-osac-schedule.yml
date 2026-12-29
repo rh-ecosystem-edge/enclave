@@ -1,0 +1,30 @@
+name: E2E OSAC (Scheduled)
+
+# Scheduled OSAC plugin stack E2E deployment. Dispatches the e2e-osac workflow
+# daily; e2e-osac alternates the configured chart release lines by UTC day.
+
+on:
+  schedule:
+    # Run daily at 06:00 UTC
+    - cron: '0 6 * * *'
+
+jobs:
+  dispatch-osac:
+    name: Dispatch OSAC E2E
+    runs-on: [self-hosted, pr-validation-aws]
+    timeout-minutes: 5
+    permissions:
+      actions: write  # required by gh workflow run to dispatch e2e-osac.yml
+    steps:
+      - name: Trigger OSAC E2E
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run e2e-osac.yml \
+            --ref "${REF}" \
+            -f send-slack-notification=true \
+            -f chart-minor=auto \
+            -R "${REPO}"
+          echo "Dispatched OSAC E2E run with automatic chart line selection" | tee -a $GITHUB_STEP_SUMMARY
