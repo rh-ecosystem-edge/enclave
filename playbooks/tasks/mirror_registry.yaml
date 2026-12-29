@@ -121,6 +121,8 @@
 - name: Start oc-mirror process
   block:
     - name: Run oc-mirror to mirror registry
+      environment:
+        TZ: UTC0
       ansible.builtin.shell: |
         echo "===== oc-mirror attempt started at $(date -Is) =====" >> {{ _oc_mirror_log }}
         {{ workingDir }}/bin/oc-mirror --v2 \

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export TZ=UTC0
 
 # Config file paths — single source of truth is load-vars.yaml inside playbooks.
 # These are only used for shell-level checks and getValue before Ansible runs.

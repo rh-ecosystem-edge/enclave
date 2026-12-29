@@ -47,6 +47,8 @@
     msg: "oc-mirror log file: {{ _oc_mirror_quay_log }}"
 
 - name: Start oc-mirror process to Quay
+  environment:
+    TZ: UTC0
   ansible.builtin.shell: |
     _retry=1
     _max_retries="{{ ocMirrorAnsibleRetries }}"

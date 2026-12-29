@@ -12,6 +12,7 @@
 WORKING_DIR ?= $(HOME)
 DISCONNECTED ?= true
 PLUGIN ?=
+export TZ := UTC0
 
 # Ansible
 AP = ansible-playbook

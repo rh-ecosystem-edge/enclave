@@ -1,6 +1,7 @@
 #!/bin/bash
 
 set -e
+export TZ=UTC0
 
 # Install prerequisites
 # podman is held at 5.x: with podman 6 rootless commands fail because the run

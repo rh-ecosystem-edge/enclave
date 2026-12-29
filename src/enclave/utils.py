@@ -63,6 +63,7 @@ def configure_logging(log_level: str, log_format: str = "full") -> None:
     This helper is shared across all CLI entry points to avoid duplication.
     Logging is only configured if the root logger has no handlers yet, so parent
     CLIs can set up logging once and subcommands will skip reconfiguration.
+    Timestamps in the full format use UTC.
     """
     if not logging.getLogger().handlers:
         fmt = (
@@ -70,11 +71,12 @@ def configure_logging(log_level: str, log_format: str = "full") -> None:
             if log_format == "plain"
             else "%(asctime)s %(levelname)-8s %(message)s"
         )
+        formatter = logging.Formatter(fmt, datefmt="%Y-%m-%dT%H:%M:%S")
+        formatter.converter = time.gmtime
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(formatter)
         logging.basicConfig(
-            level=getattr(logging, log_level.upper()),
-            format=fmt,
-            datefmt="%Y-%m-%dT%H:%M:%S",
-            stream=sys.stderr,
+            level=getattr(logging, log_level.upper()), handlers=[handler]
         )
 
 

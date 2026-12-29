@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export TZ=UTC0
 
 # Upgrade script for Red Hat Sovereign Enclave
 # Run sync.sh BEFORE running this script to ensure content is synchronized

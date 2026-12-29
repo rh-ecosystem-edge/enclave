@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export TZ=UTC0
 
 global_vars=config/global.yaml
 

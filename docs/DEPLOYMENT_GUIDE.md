@@ -711,9 +711,13 @@ WORKING_DIR=/home/cloud-user make deploy-cluster
 DISCONNECTED=false make deploy-cluster    # Connected mode
 ```
 
-Or use the raw `ansible-playbook` commands directly:
+Or use the raw `ansible-playbook` commands directly. Ansible uses the controller
+process's timezone for task timings and file log timestamps. Set `TZ=UTC0` for
+UTC timestamps when running Ansible directly:
 
 ```bash
+export TZ=UTC0
+
 # Phase 1: Download binaries and content (oc, RHCOS images, etc.)
 ansible-playbook playbooks/01-prepare.yaml -e workingDir=/home/cloud-user
 
