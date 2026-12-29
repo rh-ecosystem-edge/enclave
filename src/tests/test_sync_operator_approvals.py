@@ -5,12 +5,19 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 import yaml
+from click.testing import CliRunner, Result
 from jinja2 import Environment, StrictUndefined
+from pytest_mock import MockerFixture
+
+from enclave.cli import cli
 
 REPO = Path(__file__).resolve().parents[2]
 POLICY_NAMESPACE = "openshift-acm-policies"
@@ -164,6 +171,37 @@ def _fixture_env(root: Path) -> dict[str, str]:
         "FIXTURE_PYTHON": sys.executable,
         "FIXTURE_CLIENT": str(Path(__file__).resolve()),
     }
+
+
+@pytest.fixture
+def reconcile_fleet(
+    landing_zone: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> Callable[..., Result]:
+    """Run Click in process with the same fake oc transport used by upgrade and sync."""
+    monkeypatch.chdir(landing_zone)
+    monkeypatch.setenv("FIXTURE_DIR", str(landing_zone))
+    monkeypatch.setenv("KUBECONFIG", str(landing_zone / "ocp-cluster/auth/kubeconfig"))
+    (landing_zone / "events").touch()
+
+    def fake_oc_command(args: list[str]) -> subprocess.CompletedProcess[str]:
+        """Capture the inert client's output as an oc subprocess result."""
+        assert args[0] == "oc"
+        stdout, stderr = StringIO(), StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = _fake_oc(args[1:])
+        return subprocess.CompletedProcess(
+            args, status, stdout.getvalue(), stderr.getvalue()
+        )
+
+    mocker.patch(
+        "enclave.reconcile.fleet_operator_approval.run_oc_command", fake_oc_command
+    )
+
+    def invoke(*args: str) -> Result:
+        """Dispatch a reconcile command through the public CLI entry point."""
+        return CliRunner().invoke(cli, ["reconcile", *args])
+
+    return invoke
 
 
 def _run_sync(root: Path) -> tuple[subprocess.CompletedProcess[str], list[str]]:
@@ -426,7 +464,10 @@ def _explicit_fixture_policy(problem: str) -> Document:
     ],
 )
 def test_explicit_fleet_references_are_checked_before_patching(
-    landing_zone: Path, problem: str, message: str
+    landing_zone: Path,
+    reconcile_fleet: Callable[..., Result],
+    problem: str,
+    message: str,
 ) -> None:
     """Protect all selected Policies when an explicit route is invalid or ambiguous."""
     cma, gpu = (_descriptor(name) for name in ("cma", "nvidia-gpu"))
@@ -451,35 +492,76 @@ def test_explicit_fleet_references_are_checked_before_patching(
     path = landing_zone / "state.json"
     _write_json(path, {"acm": True, "policies": policies})
     events = landing_zone / "events"
-    events.touch()
-    run = subprocess.run(
-        [
-            str(landing_zone / "bin/enclave"),
-            "reconcile",
-            "plugin-operator-versions",
-            "--plugin=cma",
-            "--plugin=nvidia-gpu",
-        ],
-        cwd=landing_zone,
-        env={
-            **_fixture_env(landing_zone),
-            "KUBECONFIG": str(landing_zone / "ocp-cluster/auth/kubeconfig"),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
+    run = reconcile_fleet(
+        "plugin-operator-versions", "--plugin=cma", "--plugin=nvidia-gpu"
     )
     after = _read_json(path)["policies"]
     if not message:
-        assert run.returncode == 0, run.stdout + run.stderr
+        assert run.exit_code == 0, run.output
         assert after[1] == gpu_policy
         assert events.read_text(encoding="utf-8").splitlines().count("patch") == 1
     else:
-        assert run.returncode == 1, run.stdout + run.stderr
-        assert message in run.stderr
+        assert run.exit_code == 1, run.output
+        assert message in run.output
         assert after == policies
         assert "patch" not in events.read_text(encoding="utf-8").splitlines()
+
+
+def test_activation_conflict_preserves_existing_recovery_record(
+    landing_zone: Path, reconcile_fleet: Callable[..., Result]
+) -> None:
+    """Reject stale activation and preserve both old and new records on retry."""
+    addon = _descriptor("nvidia-gpu")
+    addon["fleetOperatorUpgrade"]["enabled"] = True
+    _write_descriptor(landing_zone, addon)
+    policy = _policy(
+        _subscription("nvidia-gpu-operator", "gpu-operator-certified", "Manual"),
+        _subscription("ops", "previous", "Automatic"),
+        _subscription("ops", "unmarked", "Automatic"),
+        record=["ops/previous"],
+    )
+    policy["metadata"].update(
+        name="nvidia-gpu-configuration", namespace=POLICY_NAMESPACE
+    )
+    state_path = landing_zone / "state.json"
+    state = {"acm": True, "policies": [policy], "failure": "conflict"}
+    _write_json(state_path, state)
+    upgrade = ("plugin-operator-versions", "--plugin=nvidia-gpu")
+
+    dry_run = reconcile_fleet(*upgrade, "--dry-run")
+    assert dry_run.exit_code == 0, dry_run.output
+    assert _read_json(state_path) == state
+
+    stale = reconcile_fleet(*upgrade)
+    assert stale.exit_code == 1, stale.output
+    assert "resourceVersion test failed" in stale.output
+    live = _read_json(state_path)
+    (rejected,) = live["policies"]
+    assert rejected["spec"] == policy["spec"]
+    assert json.loads(rejected["metadata"]["annotations"][ANNOTATION]) == [
+        "ops/previous"
+    ]
+    assert rejected["metadata"]["annotations"]["fixture.example/concurrent"] == "keep"
+
+    del live["failure"]
+    _write_json(state_path, live)
+    retry = reconcile_fleet(*upgrade)
+    assert retry.exit_code == 0, retry.output
+    (activated,) = _read_json(state_path)["policies"]
+    assert json.loads(activated["metadata"]["annotations"][ANNOTATION]) == [
+        "nvidia-gpu-operator/gpu-operator-certified",
+        "ops/previous",
+    ]
+    repeated = reconcile_fleet(*upgrade)
+    assert repeated.exit_code == 0, repeated.output
+    assert _read_json(state_path)["policies"] == [activated]
+
+    restored = reconcile_fleet("sync-operator-approvals")
+    assert restored.exit_code == 0, restored.output
+    (current,) = _read_json(state_path)["policies"]
+    assert _approvals(current) == {**_approvals(policy), "ops/previous": "Manual"}
+    assert ANNOTATION not in current["metadata"]["annotations"]
+    assert current["metadata"]["annotations"]["fixture.example/concurrent"] == "keep"
 
 
 @pytest.mark.parametrize("has_acm", [False, True])
