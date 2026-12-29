@@ -133,7 +133,12 @@ ODF_CONFIG=$(cat "${CEPH_CONFIG_DIR}/odf_external_config.json")
 [[ -n "${ODF_CONFIG}" ]] || { echo "ERROR: odf_external_config.json is empty" >&2; exit 1; }
 printf '\nquayBackendRGWConfiguration: %s\n' "${RGW_CONFIG}" >> "${GLOBAL_VARS}"
 mkdir -p "$(dirname "${ODF_VARS}")"
-printf -- '---\nodfExternalConfig: '"'"'%s'"'"'\n' "${ODF_CONFIG}" > "${ODF_VARS}"
+{
+  printf 'odfExternalConfig: |-\n'
+  jq -ce 'map(select(.name != "rook-csi-rbd-node" and
+                     .name != "rook-csi-rbd-provisioner"))' \
+    "${CEPH_CONFIG_DIR}/odf_external_config.json" | sed 's/^/  /'
+} > "${ODF_VARS}"
 chmod 600 "${ODF_VARS}"
 REMOTE_SCRIPT
 success "global.yaml updated with quayBackendRGWConfiguration"
