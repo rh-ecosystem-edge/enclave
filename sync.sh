@@ -127,6 +127,12 @@ echo "Configuring environment .. "  | tee -a ${log}
     bash -e ./setup_ansible.sh 2>&1 | tee -a ${log}
 step_done
 
+echo "Restoring recorded fleet operator approvals .. " | tee -a "${log}"
+    PATH="${workingDir}/bin:${HOME}/.local/bin:${PATH}" \
+        KUBECONFIG="${workingDir}/ocp-cluster/auth/kubeconfig" \
+        enclave reconcile sync-operator-approvals 2>&1 | tee -a "${log}"
+step_done
+
 enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
 
 echo "Validating Config .. " | tee -a ${log}

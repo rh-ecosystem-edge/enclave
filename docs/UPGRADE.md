@@ -90,72 +90,20 @@ Each Enclave tarball release includes:
     commands are done, run `./upgrade.sh` again with both steps enabled, so that the history
     records a complete upgrade.
 
-### Upgrade an ACM-managed spoke operator
+### Restore recorded fleet operator approvals
 
-For a Subscription explicitly set to `Manual` in an enforcing ACM root Policy, run the following
-on the Landing Zone with the **hub** kubeconfig and the session's `bin` directory on `PATH`.
-Supply the full CSV resource name, including its version.
+Before mirroring, `./sync.sh` restores `Manual` approval for the Subscriptions
+listed in the `enclave.redhat.com/restore-spoke-install-plan-approval` annotation
+on ACM root Policies. The annotation is a JSON list of exact `namespace/name`
+identities. Sync clears it when every listed entry is back to `Manual`.
 
-```sh
-enclave reconcile spoke-operator-upgrade \
-  --policy-namespace openshift-acm-policies --policy-name example-operators \
-  --subscription-namespace example-operator --subscription-name example-operator \
-  --target-csv example-operator.v2.0.0 --timeout 1800
-```
-
-Open this window before the new target becomes visible to OLM when possible. Keep the command
-running and allow ACM to propagate `Automatic` to the Subscription on every selected spoke
-before publishing the updated mirrored catalog through the normal mirror workflow. The catalog
-and channel must provide the intended target, its dependencies, and a supported upgrade path
-without exposing later versions during the window.
-
-To run the same command as part of `playbooks/upgrade.yaml`, pass an extra-vars mapping such as
-`-e @spoke-upgrade.yaml` to `ansible-playbook playbooks/upgrade.yaml -e fresh=false`.
-The optional task runs after migrations and before the hub version reconciliation. It is
-independent of the hub upgrade flags and is skipped when the mapping is absent.
-
-```yaml
-spoke_operator_upgrade:
-  policy_namespace: openshift-acm-policies
-  policy_name: example-operators
-  subscription_namespace: example-operator
-  subscription_name: example-operator
-  target_csv: example-operator.v2.0.0
-  timeout: 1800
-```
-
-Use a root Policy with one matching Subscription in a literal ConfigurationPolicy
-`object-templates` list and an established placement that targets only spokes. Keep the Policy
-and its placement stable during the window. Enclave compares binding decisions with ACM's
-per-cluster Policy status and stops if they disagree or the selected set changes. Use
-Placement or PlacementRule bindings without restricted subfilters. A binding through a
-PolicySet must have no exclusions for the target Policy.
-
-Enclave patches the root Policy and observes each spoke through ACM `ManagedClusterView`
-resources in the hub's managed-cluster namespaces. The hub identity needs get and patch on the
-root Policy and get, create, and delete on those views. It also needs list on PlacementBindings
-in the Policy namespace and ManagedClusters on the hub, get on any referenced PolicySets and
-Placement or PlacementRule objects, and list on PlacementDecisions when using Placement.
-Each spoke needs a working ACM view controller that can read the Subscription and CSV.
-
-Enclave verifies Manual approval on every spoke before switching the root Policy to Automatic.
-It then waits for Automatic approval, the exact installed CSV, and that CSV's `Succeeded` phase
-on every spoke. The default time budget for setup and observation is 30 minutes.
-An existing Manual InstallPlan can remain in `RequiresApproval` even after switching the
-Subscription to Automatic. Enclave leaves InstallPlans untouched. On timeout, it reports the
-observed CSV, phase, InstallPlan name, and Subscription conditions for each pending spoke.
-Use those details to inspect the specific blocked plan before retrying.
-
-Enclave attempts to restore `Manual` in the root Policy after success, failure, or a handled
-interrupt. ACM then propagates that desired setting asynchronously. The command reserves the
-root Policy for one invocation at a time and keeps its recovery annotation until view cleanup
-succeeds.
-
-After a hard interruption or failed restore, rerun with the same inputs once the original
-deadline has passed. If Manual was already restored but view cleanup failed, rerun immediately.
-Recovery restores the root Policy and deletes the temporary views, then exits with an error
-because the upgrade outcome is unknown. A further invocation starts a new window. A stopped
-process cannot restore approval while it is offline.
+Sync uses the hub installation kubeconfig for this step. A replacement identity
+needs permission to read the ACM Policy CRD, list Policies across namespaces, and
+patch the marked root Policies. Sync skips restoration when the Policy CRD is
+absent or there are no records. If restoration fails, sync stops before mirroring
+and keeps the affected record for retry. ACM propagates the restored desired
+state asynchronously. Allow time for operator upgrades to finish before starting
+sync.
 
 ---
 

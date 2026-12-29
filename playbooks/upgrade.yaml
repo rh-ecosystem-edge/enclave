@@ -38,22 +38,6 @@
         PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
         KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
       block:
-        - name: Upgrade the explicitly selected spoke operator
-          ansible.builtin.command:
-            argv:
-              - enclave
-              - reconcile
-              - spoke-operator-upgrade
-              - "--policy-namespace={{ spoke_operator_upgrade.policy_namespace }}"
-              - "--policy-name={{ spoke_operator_upgrade.policy_name }}"
-              - "--subscription-namespace={{ spoke_operator_upgrade.subscription_namespace }}"
-              - "--subscription-name={{ spoke_operator_upgrade.subscription_name }}"
-              - "--target-csv={{ spoke_operator_upgrade.target_csv }}"
-              - "--timeout={{ spoke_operator_upgrade.timeout | default(1800) }}"
-          register: r_spoke_operator_upgrade
-          changed_when: "'[UPDATE]' in r_spoke_operator_upgrade.stderr"
-          when: spoke_operator_upgrade is defined
-
         - name: Build management cluster upgrade arguments
           ansible.builtin.set_fact:
             mgmt_cluster_upgrade_argv: >-

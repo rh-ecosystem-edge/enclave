@@ -1,9 +1,7 @@
 """Click commands for ``enclave reconcile``."""
 
 import re
-import signal
 from pathlib import Path
-from types import FrameType
 from typing import cast
 
 import click
@@ -15,6 +13,10 @@ from enclave.reconcile.cluster_upgrade import (
     parse_version,
     reconcile as cluster_upgrade_reconcile,
 )
+from enclave.reconcile.fleet_operator_approval import (
+    FleetOperatorApprovalError,
+    restore_manual_approval,
+)
 from enclave.reconcile.operator_config import (
     OperatorEntry,
     read_operator_config,
@@ -24,10 +26,6 @@ from enclave.reconcile.operator_versions import reconcile as operator_versions_r
 from enclave.reconcile.release_signatures import (
     ReleaseSignaturesError,
     reconcile as release_signatures_reconcile,
-)
-from enclave.reconcile.spoke_operator_upgrade import (
-    SpokeUpgradeError,
-    reconcile as spoke_operator_upgrade_reconcile,
 )
 from enclave.utils import (
     LOG_LEVELS,
@@ -281,51 +279,14 @@ def plugin_operator_versions(plugins: tuple[str, ...], dry_run: bool) -> None:
     _reconcile_operator_entries(entries, dry_run)
 
 
-def _interrupt_spoke_upgrade(_signum: int, _frame: FrameType | None) -> None:
-    """Unwind a terminated CLI run so it can restore the root Policy."""
-    raise KeyboardInterrupt
-
-
-@cli.command(no_args_is_help=True)
-@click.option("--policy-namespace", required=True, help="Hub root Policy namespace")
-@click.option("--policy-name", required=True, help="Hub root Policy name")
-@click.option(
-    "--subscription-namespace", required=True, help="Spoke Subscription namespace"
-)
-@click.option("--subscription-name", required=True, help="Spoke Subscription name")
-@click.option(
-    "--target-csv", required=True, help="Exact target ClusterServiceVersion name"
-)
-@click.option(
-    "--timeout",
-    type=click.IntRange(min=1),
-    default=1800,
-    show_default=True,
-    help="Time budget for preparing the spokes and observing the upgrade in seconds",
-)
-def spoke_operator_upgrade(
-    policy_namespace: str,
-    policy_name: str,
-    subscription_namespace: str,
-    subscription_name: str,
-    target_csv: str,
-    timeout: int,
-) -> None:
-    """Upgrade one Subscription across its existing ACM placement."""
-    original_handler = signal.signal(signal.SIGTERM, _interrupt_spoke_upgrade)
+@cli.command(hidden=True)
+def sync_operator_approvals() -> None:
+    """Restore recorded fleet Subscription approvals at sync startup."""
     try:
-        spoke_operator_upgrade_reconcile(
-            policy_namespace,
-            policy_name,
-            subscription_namespace,
-            subscription_name,
-            target_csv,
-            timeout,
-        )
-    except SpokeUpgradeError as exc:
+        setup_kubeconfig()
+        restore_manual_approval()
+    except (KubeconfigNotFoundError, FleetOperatorApprovalError) as exc:
         raise click.ClickException(str(exc)) from exc
-    finally:
-        signal.signal(signal.SIGTERM, original_handler)
 
 
 @cli.command(no_args_is_help=True)
