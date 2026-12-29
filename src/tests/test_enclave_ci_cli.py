@@ -18,3 +18,10 @@ def test_top_level_help_lists_cert_gen() -> None:
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
     assert "cert-gen" in result.output
+
+
+def test_update_collection_checksums_is_mounted() -> None:
+    """The update-collection-checksums command is mounted."""
+    result = CliRunner().invoke(cli, ["update-collection-checksums", "--help"])
+    assert result.exit_code == 0
+    assert "ansible_collections" in result.output
