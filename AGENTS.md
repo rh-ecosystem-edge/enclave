@@ -87,6 +87,16 @@ root `[tool.uv.workspace] members` and are excluded from the release tarball
   The root project must **not** declare a dependency or `[tool.uv.sources]` entry on
   a member — a workspace-source reference there makes the client `uv tool install .`
   fail once the member's source is excluded from the tarball.
+- Python code lives only under `src/` — in the root package or a workspace
+  member. Never add `.py` files anywhere else: not under `ci/`, `scripts/`,
+  `playbooks/`, `plugins/`, `experiences/`, or `.github/`, and not as
+  stand-alone scripts next to shell scripts. The list is illustrative; any
+  directory added later is equally off-limits.
+- Do not embed Python in shell scripts beyond a single-line `python3 -c`
+  probe. A shell script that needs Python logic calls code under `src/`
+  instead (e.g. an `enclave-ci` subcommand or
+  `python3 src/enclave_ci/enclave_ci/<module>.py`). Python already embedded
+  in shell scripts is legacy — do not extend or copy it.
 
 **CLIs.** Click-based, one console script per package: `enclave = enclave.cli:cli`
 (root), `enclave-ci = enclave_ci.cli:cli` (member). Each is a top-level group with
