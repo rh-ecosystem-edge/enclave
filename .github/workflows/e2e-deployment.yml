@@ -1,0 +1,821 @@
+name: E2E Deployment
+
+# Reusable single-mode end-to-end deployment workflow.
+#
+# Runs ONE E2E deployment for a given mode (connected or disconnected) and
+# storage plugin. It is called via workflow_call by:
+#   - e2e-connected.yml    ("E2E Connected")
+#   - e2e-disconnected.yml ("E2E Disconnected")
+#   - e2e-osac.yml (mode=connected, custom plugin chain)
+# OSAC calls this directly rather than via the connected wrapper: the wrapper's
+# top-level concurrency resolves to the caller name when reused and, at that
+# nesting depth, queues OSAC runs instead of cancelling them.
+#
+# Splitting connected and disconnected into separate top-level workflows that
+# share this body removes the previous duplication and lets e2e-spot-retry.yml
+# retry each mode independently. The paths-filter/decision logic lives in the
+# ./.github/actions/check-e2e-needed composite action.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: 'Deployment mode (connected or disconnected)'
+        type: string
+        required: true
+      force-run:
+        description: 'Run regardless of changed files (schedule/dispatch/merge_group/callers)'
+        type: boolean
+        default: false
+      storage-plugin:
+        description: 'Explicit storage plugin override (empty = auto-decide from changed files)'
+        type: string
+        default: ''
+      skip-cleanup:
+        type: boolean
+        default: false
+      send-slack-notification:
+        type: boolean
+        default: false
+      enabled-plugins:
+        type: string
+        default: ''
+      aap-license-file:
+        type: string
+        default: ''
+      workflow-display-name:
+        type: string
+        default: 'E2E Deployment'
+      osac-chart-version:
+        type: string
+        default: ''
+      cert-type:
+        type: string
+        default: ''
+      additional-sno-vm:
+        description: 'Add an SNO managed cluster on an additional VM, with OpenShift AI on it (disconnected only); false = auto-decide from changed files'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: read  # dorny/paths-filter lists changed files via the REST API on pull_request events
+
+jobs:
+  check-e2e-needed:
+    name: Check if E2E should run
+    runs-on: [self-hosted, pr-validation-aws]
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.decision.outputs.should_run }}
+      storage_plugins: ${{ steps.decision.outputs.storage_plugins }}
+      additional_sno_vm: ${{ steps.decision.outputs.additional_sno_vm }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check if E2E is needed
+        id: decision
+        uses: ./.github/actions/check-e2e-needed
+        with:
+          mode: ${{ inputs.mode }}
+          storage-plugin: ${{ inputs.storage-plugin }}
+          force-run: ${{ inputs.force-run }}
+          additional-sno-vm: ${{ inputs.additional-sno-vm }}
+
+  # ---------------------------------------------------------------------------
+  # Single-mode E2E deployment (connected or disconnected, per inputs.mode)
+  # ---------------------------------------------------------------------------
+  e2e:
+    name: E2E ${{ inputs.mode }} (${{ matrix.storage-plugin }})
+    needs: check-e2e-needed
+    if: needs.check-e2e-needed.outputs.should_run == 'true'
+    # OpenShift AI/SNO gets a dedicated storage-less runner regardless of storage plugin;
+    # disconnected ODF without SNO uses the ODF pool, and other E2E jobs use the standard pool.
+    runs-on: ${{ needs.check-e2e-needed.outputs.additional_sno_vm == 'true' && fromJSON('["self-hosted", "enclave-large-sno-openshift-ai-aws"]') || (inputs.mode == 'disconnected' && matrix.storage-plugin == 'odf') && fromJSON('["self-hosted", "enclave-large-odf-aws"]') || fromJSON('["self-hosted", "enclave-large-aws"]') }}
+    # Connected is fast; disconnected mirrors content (longer, longest on nightly).
+    # The SNO managed cluster (disconnected only) and the openshift-ai plugin deployed
+    # with it (its mirror into the hub Quay is the long pole) add about four hours.
+    timeout-minutes: ${{ inputs.mode == 'connected' && 210 || (needs.check-e2e-needed.outputs.additional_sno_vm == 'true' && (github.event_name == 'schedule' && 840 || 600) || (github.event_name == 'schedule' && 600 || 360)) }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        storage-plugin: ${{ fromJSON(needs.check-e2e-needed.outputs.storage_plugins) }}
+
+    concurrency:
+      group: enclave-ci-${{ inputs.mode }}-${{ matrix.storage-plugin }}-${{ github.run_id }}
+      cancel-in-progress: false
+
+    env:
+      BASE_WORKING_DIR: ${{ vars.BASE_WORKING_DIR }}
+      PULL_SECRET: ${{ secrets.PULL_SECRET }}
+      ENCLAVE_DEPLOYMENT_MODE: ${{ inputs.mode }}
+      CLEANUP_AFTER: 'true'
+      STORAGE_PLUGIN: ${{ matrix.storage-plugin }}
+      ENABLED_PLUGINS: ${{ inputs.enabled-plugins || matrix.storage-plugin }}
+      OPENSHIFT_CI: "true"
+      ENCLAVE_ENABLE_GPU_PASSTHROUGH: "false"
+      LZ_OS_VARIANT: ${{ vars.LZ_OS_VARIANT }}
+      AAP_LICENSE_FILE: ${{ inputs.aap-license-file }}
+      OSAC_CHART_VERSION: ${{ inputs.osac-chart-version }}
+      # Disconnected serves the Ironic ISO over HTTPS; connected does not.
+      ENCLAVE_IRONIC_HTTPS: ${{ inputs.mode == 'disconnected' && 'true' || '' }}
+      # vm_infra.py creates the additional SNO VM; the SNO steps below run only then.
+      ENCLAVE_ADDITIONAL_SNO_VM: ${{ needs.check-e2e-needed.outputs.additional_sno_vm }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # OSAC deployments need the AAP license on the runner to copy into the
+      # landing-zone VM. It is stored out of band in the enclave-ci-infra
+      # runner-secret-files S3 bucket (SSE-KMS) and pulled here at job time via the
+      # runner instance role over IMDS (no credentials in the workflow). Runs only
+      # when a license path is requested (OSAC); other callers pass an empty value.
+      - name: Fetch AAP license
+        if: inputs.aap-license-file != ''
+        run: |
+          dest="${GITHUB_WORKSPACE}/${AAP_LICENSE_FILE}"
+          aws s3 cp "s3://enclave-ci-runner-secret-files/aap-license.zip" "$dest" --region us-east-1
+          echo "AAP_LICENSE_FILE=${dest}" >> "$GITHUB_ENV"
+
+      - name: Determine cluster identity
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # vm_infra.py (run by `make environment`) generates the cluster name and
+          # derives WORKING_DIR; it records both in $GITHUB_ENV for later steps.
+          # nc/nd = nightly (schedule), eci/ecd = everything else; c/d = connected/disconnected.
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            # Nightly: one date-stamped cluster per day.
+            PREFIX=$([ "$MODE" = "connected" ] && echo nc || echo nd)
+            echo "ENCLAVE_CLUSTER_NAME=${PREFIX}-$(date +%Y%m%d)" >> "$GITHUB_ENV"
+          else
+            # e2e: let vm_infra.py generate a unique name from this prefix + run-id seed.
+            PREFIX=$([ "$MODE" = "connected" ] && echo eci || echo ecd)
+            echo "ENCLAVE_CLUSTER_PREFIX=${PREFIX}" >> "$GITHUB_ENV"
+            echo "ENCLAVE_CLUSTER_SEED=${RUN_ID}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Determine certificate type
+        if: inputs.mode == 'disconnected'
+        env:
+          INPUT_CERT_TYPE: ${{ inputs.cert-type }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          CERT_TYPE="${INPUT_CERT_TYPE}"
+          if [ "${CERT_TYPE}" = "self-signed" ]; then
+              CERT_TYPE=""
+          fi
+          if [ "${EVENT_NAME}" = "schedule" ] && [ -z "${CERT_TYPE}" ]; then
+              CERT_TYPE="auto"
+          fi
+          if [ "${CERT_TYPE}" = "auto" ]; then
+              TYPES=(le-rsa le-ecdsa-long le-ecdsa-short zerossl-rsa zerossl-ecdsa)
+              CERT_TYPE="${TYPES[$(( ($(date +%u) - 1) % 5 ))]}"
+          fi
+          if [ -n "${CERT_TYPE}" ]; then
+              case "${CERT_TYPE}" in
+                le-rsa|le-ecdsa-long|le-ecdsa-short|zerossl-rsa|zerossl-ecdsa) ;;
+                *) echo "Invalid cert type: ${CERT_TYPE}" >&2; exit 1 ;;
+              esac
+              echo "ENCLAVE_CERT_TYPE=${CERT_TYPE}" >> "$GITHUB_ENV"
+              echo "ENCLAVE_BASE_DOMAIN=nodns.in" >> "$GITHUB_ENV"
+              echo "Certificate type for this run: ${CERT_TYPE}"
+          fi
+
+      - name: Workflow information
+        run: |
+          echo "## E2E Deployment - ${{ inputs.mode }} mode" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Started at**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
+          echo "**Cluster name**: $ENCLAVE_CLUSTER_NAME" >> $GITHUB_STEP_SUMMARY
+          echo "**Trigger**: ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+      - name: Pre-flight checks
+        uses: ./.github/actions/preflight-checks
+        with:
+          title: E2E Deployment - ${{ inputs.mode }} mode
+          check-pull-secret: 'true'
+          check-system-resources: 'true'
+          check-libvirt: 'true'
+
+      # Self-heal the runner: reap CI VMs left by earlier cancelled/timed-out/killed
+      # runs (which per-run cleanup can never match). Configurable via repo variables;
+      # set ENABLE_PREJOB_REAP=false to disable, REAP_AGE_HOURS to change the threshold.
+      - name: Reap stale cross-run CI VMs
+        if: vars.ENABLE_PREJOB_REAP != 'false'
+        env:
+          REAP_AGE_HOURS: ${{ vars.REAP_AGE_HOURS || '15' }}
+          BASE_WORKING_DIR: ${{ vars.BASE_WORKING_DIR }}
+        run: make -f Makefile.ci reap-stale-vms
+
+      # Start in-flight resource sampling before infrastructure creation so it
+      # covers the whole run. Post-mortem artifact collection runs only after
+      # the host has recovered and misses the transient stalls that cause
+      # failures; this records host/LZ/cluster state and API latency every 15s
+      # into artifacts/inflight for later analysis.
+      - name: Start resource sampler
+        id: start_resource_sampler
+        run: ./ci/verification/sample_resources.sh start artifacts/inflight 15
+
+      - name: Create infrastructure
+        run: |
+          echo "## Creating Infrastructure" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Creating VMs, networks, and BMC emulation..." >> $GITHUB_STEP_SUMMARY
+
+          # vm_infra.py generates the cluster name (unless ENCLAVE_CLUSTER_NAME is set),
+          # derives WORKING_DIR, selects the subnet, and writes cluster-env.sh;
+          # create_environment.sh records ENCLAVE_CLUSTER_NAME + WORKING_DIR in
+          # $GITHUB_ENV so the steps below inherit them.
+          make -f Makefile.ci environment
+
+          # Read back the identity create_environment.sh just recorded, for the summary.
+          WORKING_DIR="$(awk -F= '/^WORKING_DIR=/{v=$2} END{print v}' "$GITHUB_ENV")"
+          # shellcheck disable=SC1091
+          source "${WORKING_DIR}/cluster-env.sh"
+          echo "Cluster: ${ENCLAVE_CLUSTER_NAME:-not-set}" >> $GITHUB_STEP_SUMMARY
+          echo "BMC Network: ${ENCLAVE_BMC_NETWORK:-not-set}" >> $GITHUB_STEP_SUMMARY
+          echo "Cluster Network: ${ENCLAVE_CLUSTER_NETWORK:-not-set}" >> $GITHUB_STEP_SUMMARY
+          echo "Infrastructure created" >> $GITHUB_STEP_SUMMARY
+
+      # The sampler started before cluster-env.sh existed; hand it this run's
+      # copy so it reads the SNO VM identity instead of scraping libvirt.
+      - name: Point the resource sampler at the SNO VM
+        if: needs.check-e2e-needed.outputs.additional_sno_vm == 'true'
+        run: echo "${WORKING_DIR}/cluster-env.sh" > artifacts/inflight/sno-cluster-env
+
+      - name: Provision Landing Zone
+        env:
+          LZ_CLOUD_IMAGE_URL: ${{ vars.LZ_CLOUD_IMAGE_URL }}
+          LZ_CLOUD_IMAGE_NAME: ${{ vars.LZ_CLOUD_IMAGE_NAME }}
+          LZ_RHSM_ORG: ${{ secrets.LZ_RHSM_ORG }}
+          LZ_RHSM_ACTIVATION_KEY: ${{ secrets.LZ_RHSM_ACTIVATION_KEY }}
+        run: |
+          echo "## Provisioning Landing Zone" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Installing ${LZ_OS_VARIANT:-centos-stream10} on Landing Zone VM..." >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci provision-landing-zone
+          echo "Landing Zone provisioned" >> $GITHUB_STEP_SUMMARY
+
+      # ACME/Hetzner/ZeroSSL secrets are only consumed by the disconnected cert
+      # flow; they resolve to empty strings for connected runs.
+      - name: Install Enclave Lab
+        env:
+          ENCLAVE_CI_GALAXY_FALLBACK: '1'
+          HETZNER_API_TOKEN: ${{ inputs.mode == 'disconnected' && secrets.HETZNER_API_TOKEN || '' }}
+          ACME_EMAIL: ${{ inputs.mode == 'disconnected' && vars.ACME_EMAIL || '' }}
+          ZEROSSL_EAB_KID: ${{ inputs.mode == 'disconnected' && secrets.ZEROSSL_EAB_KID || '' }}
+          ZEROSSL_EAB_HMAC_KEY: ${{ inputs.mode == 'disconnected' && secrets.ZEROSSL_EAB_HMAC_KEY || '' }}
+        run: |
+          echo "## Installing Enclave Lab" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Installing required packages on Landing Zone..." >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci install-enclave
+          echo "Enclave Lab installed" >> $GITHUB_STEP_SUMMARY
+
+      - name: Generate Ironic ISO server TLS certificate
+        id: generate_ironic_cert
+        if: env.ENCLAVE_IRONIC_HTTPS == 'true'
+        env:
+          HETZNER_API_TOKEN: ${{ secrets.HETZNER_API_TOKEN }}
+          ACME_EMAIL: ${{ vars.ACME_EMAIL }}
+          ZEROSSL_EAB_KID: ${{ secrets.ZEROSSL_EAB_KID }}
+          ZEROSSL_EAB_HMAC_KEY: ${{ secrets.ZEROSSL_EAB_HMAC_KEY }}
+        run: make -f Makefile.ci generate-ironic-cert
+
+      - name: Setup Ceph on Landing Zone
+        if: env.STORAGE_PLUGIN == 'odf'
+        id: setup_ceph
+        run: |
+          echo "## Ceph Setup on Landing Zone" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci setup-ceph
+          echo "Ceph cluster deployed on Landing Zone" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Validate configuration
+        id: bootstrap_validate
+        run: |
+          echo "## Bootstrap: Validate" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-validate
+          echo "Validation complete" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Download content
+        id: bootstrap_download_content
+        run: |
+          echo "## Bootstrap: Download Content" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-prepare
+          echo "Download complete" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Build local cache
+        id: bootstrap_build_cache
+        env:
+          ENCLAVE_CI_CHECK_MIRROR_DURATION: ${{ inputs.mode == 'disconnected' }}
+        run: |
+          echo "## Bootstrap: Build Cache" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-mirror
+          echo "Cache build complete" >> $GITHUB_STEP_SUMMARY
+
+      # Fast-fail gate: validate the mirror artifacts (Quay health, pull secret,
+      # IDMS/ITMS/CatalogSource manifests, TLS cert, rendered imageset config)
+      # right after the mirror is built, before we spend cycles acquiring hardware
+      # and installing a cluster that would fail anyway if the mirror is broken.
+      # Disconnected only — connected has no local mirror. This replaces the
+      # standalone Disconnected Dry-Run workflow, whose sole unique check this was.
+      - name: Phase 2.5 - Validate mirror artifacts
+        if: inputs.mode == 'disconnected'
+        id: validate_mirror
+        run: |
+          echo "## Phase 2.5: Validate Mirror Artifacts" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci validate-mirror
+          echo "Mirror artifacts validated" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Acquire hardware
+        id: bootstrap_acquire_hardware
+        run: |
+          echo "## Bootstrap: Acquire Hardware" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-acquire-hardware
+          echo "Hardware acquired" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Deploy cluster
+        id: bootstrap_deploy
+        run: |
+          echo "## Bootstrap: Deploy Cluster" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-install
+          echo "Cluster deployed" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Post-install
+        id: bootstrap_post_install
+        run: |
+          echo "## Bootstrap: Post-Install" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-post-install
+          echo "Post-install complete" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Operators
+        id: bootstrap_operators
+        run: |
+          echo "## Bootstrap: Operators" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-operators
+          echo "Operators installed" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Day-2
+        id: bootstrap_day2
+        run: |
+          echo "## Bootstrap: Day-2" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-day2
+          echo "Day-2 complete" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Discovery
+        id: bootstrap_discovery
+        run: |
+          echo "## Bootstrap: Discovery" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-discovery
+          echo "Discovery complete" >> $GITHUB_STEP_SUMMARY
+
+      - name: Bootstrap - Finalize
+        id: bootstrap_finalize
+        run: |
+          echo "## Bootstrap: Finalize" >> $GITHUB_STEP_SUMMARY
+          make -f Makefile.ci deploy-cluster-finalize
+          echo "Migration tasks file written and bootstrap recorded" >> $GITHUB_STEP_SUMMARY
+
+      - name: Verify cluster deployment
+        if: success()
+        id: verify_cluster
+        run: make -f Makefile.ci verify-cluster
+
+      # SNO managed cluster: discovery already registered the SNO VM as an Agent. The
+      # SNO install and the openshift-ai plugin deployment (mirror into the hub Quay and
+      # its ACM policies; it doesn't roll out the hub) run in parallel; the step waits
+      # for both and outputs each result (sno, openshift_ai) and duration. openshift-ai
+      # is deployed only here, never through ENABLED_PLUGINS.
+      - name: Deploy SNO managed cluster and openshift-ai
+        if: needs.check-e2e-needed.outputs.additional_sno_vm == 'true'
+        id: deploy_sno
+        run: make -f Makefile.ci deploy-sno-openshift-ai
+
+      # Each SNO check runs once its prerequisites succeeded, even if an earlier check
+      # failed (or openshift-ai did), so every check reports; any failure still fails
+      # the job.
+      - name: Verify SNO managed cluster
+        if: ${{ !cancelled() && steps.deploy_sno.outputs.sno == 'success' }}
+        id: verify_sno
+        run: make -f Makefile.ci verify-sno
+
+      - name: Verify update service patch on the SNO
+        if: ${{ !cancelled() && steps.deploy_sno.outputs.sno == 'success' }}
+        id: verify_sno_update_service
+        run: make -f Makefile.ci verify-sno-update-service
+
+      # Selects the SNO for the openshift-ai policies (and its plugin-mirrors policy).
+      - name: Label the SNO for openshift-ai
+        if: ${{ !cancelled() && steps.deploy_sno.outputs.sno == 'success' }}
+        id: label_sno_openshift_ai
+        run: make -f Makefile.ci label-sno-openshift-ai
+
+      - name: Verify OpenShift AI on the SNO
+        if: ${{ !cancelled() && steps.deploy_sno.outputs.openshift_ai == 'success' && steps.label_sno_openshift_ai.outcome == 'success' }}
+        id: verify_sno_openshift_ai
+        run: make -f Makefile.ci verify-sno-openshift-ai
+
+      - name: Deploy trust-manager plugin
+        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',trust-manager,')
+        id: deploy_trust_manager
+        run: ./ci/deployment/deploy_plugin.sh trust-manager
+
+      - name: Deploy rhbk plugin
+        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',rhbk,')
+        id: deploy_rhbk
+        run: ./ci/deployment/deploy_plugin.sh rhbk
+
+      - name: Deploy aap plugin
+        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',aap,')
+        id: deploy_aap
+        run: ./ci/deployment/deploy_plugin.sh aap
+
+      - name: Deploy cnv plugin
+        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',cnv,')
+        id: deploy_cnv
+        run: ./ci/deployment/deploy_plugin.sh cnv
+
+      - name: Deploy amq-streams plugin
+        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',amq-streams,')
+        id: deploy_amq_streams
+        run: ./ci/deployment/deploy_plugin.sh amq-streams
+
+      - name: Deploy osac plugin
+        if: contains(format(',{0},', env.ENABLED_PLUGINS), ',osac,')
+        id: deploy_osac
+        run: ./ci/deployment/deploy_plugin.sh osac
+
+      # End-to-end check that the fulfillment API is reachable through its route
+      # and OAuth authz works, using the osac CLI. Complements the OSAC plugin's
+      # post-validate (which only checks pod/replica health). Connected only
+      # (fetches the CLI binary from GitHub); runs only when osac was deployed.
+      - name: Run OSAC CLI smoke test
+        if: success() && inputs.mode == 'connected' && contains(format(',{0},', env.ENABLED_PLUGINS), ',osac,')
+        id: osac_smoke
+        run: make -f Makefile.ci osac-smoke
+
+      # Runs last: the history must hold exactly the operations this run performed.
+      - name: Verify installation history
+        if: success()
+        id: verify_history
+        run: make -f Makefile.ci verify-history
+
+      # Stop the in-flight sampler before post-mortem collection so its logs
+      # under artifacts/inflight are flushed and shipped by Upload artifacts.
+      - name: Stop resource sampler
+        if: always()
+        run: ./ci/verification/sample_resources.sh stop artifacts/inflight || true
+
+      - name: Collect artifacts
+        if: always()
+        uses: ./.github/actions/collect-artifacts
+        with:
+          artifact-type: deployment
+          output-directory: artifacts
+
+      - name: Collect full diagnostics on failure
+        if: failure()
+        run: |
+          echo "## Collecting Full Diagnostics (failure)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if ! ./ci/verification/collect_ci_artifacts.sh full artifacts 2>&1 | tee artifact-collection-full.log; then
+            echo "Full artifact collection failed; continuing with must-gather" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          LZ_IP=$(./ci/utils/get_landing_zone_ip.sh)
+          if [ -n "$LZ_IP" ]; then
+            SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10"
+
+            if ssh $SSH_OPTS cloud-user@$LZ_IP "test -f /home/cloud-user/enclave/ci/diagnostics/gather.sh" 2>/dev/null; then
+              echo "" >> $GITHUB_STEP_SUMMARY
+              echo "### Running must-gather..." >> $GITHUB_STEP_SUMMARY
+
+              mkdir -p artifacts/must-gather
+              GATHER_OUT=$(ssh $SSH_OPTS cloud-user@$LZ_IP \
+                "cd /home/cloud-user/enclave/ci/diagnostics && \
+                 export KUBECONFIG=/home/cloud-user/sessions/1/ocp-cluster/auth/kubeconfig && \
+                 GITHUB_RUN_ID='${{ github.run_id }}' ./gather.sh --must-gather=full ../../config/global.yaml 2>&1" || true)
+              echo "$GATHER_OUT" >> artifacts/must-gather/gather-output.txt
+
+              scp $SSH_OPTS "cloud-user@${LZ_IP}:/home/cloud-user/enclave/ci/diagnostics/lz-logs-*.tar.gz" artifacts/must-gather/ 2>/dev/null || true
+              scp $SSH_OPTS "cloud-user@${LZ_IP}:/home/cloud-user/enclave/ci/diagnostics/cluster-logs-*.tar.gz" artifacts/must-gather/ 2>/dev/null || true
+
+              if ls artifacts/must-gather/*-logs-*.tar.gz 1>/dev/null 2>&1; then
+                echo "Collected must-gather archives" >> $GITHUB_STEP_SUMMARY
+              else
+                echo "Must-gather failed (see must-gather/gather-output.txt)" >> $GITHUB_STEP_SUMMARY
+              fi
+            fi
+          fi
+
+      # Empties any artifact file holding a PEM private key and fails the job.
+      # The upload below runs only if every file was scanned and every key
+      # removed, so unverified files are never published.
+      - name: Verify no private keys in collected artifacts
+        if: always()
+        id: private_key_scan
+        run: mkdir -p artifacts && make -f Makefile.ci check-no-private-keys
+
+      - name: Upload artifacts
+        if: always() && steps.private_key_scan.outputs.upload_safe == 'true'
+        id: upload_artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ inputs.mode }}-${{ env.ENCLAVE_CLUSTER_NAME }}-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Get artifact download URL
+        if: always()
+        id: artifact_url
+        run: |
+          ARTIFACT_ID=""
+          for attempt in 1 2 3 4 5; do
+            sleep $((attempt * 2))
+            ARTIFACT_ID=$(gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts \
+              --jq '[.artifacts[] | select(.name == "e2e-${{ inputs.mode }}-${{ env.ENCLAVE_CLUSTER_NAME }}-${{ github.run_id }}")] | sort_by(.created_at) | last // empty | .id')
+            if [ -n "$ARTIFACT_ID" ]; then
+              break
+            fi
+          done
+
+          if [ -n "$ARTIFACT_ID" ]; then
+            ARTIFACT_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/${ARTIFACT_ID}"
+            echo "ARTIFACT_URL=${ARTIFACT_URL}" >> $GITHUB_OUTPUT
+          else
+            echo "ARTIFACT_URL=" >> $GITHUB_OUTPUT
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Cleanup infrastructure
+        if: always() && inputs.skip-cleanup != true
+        run: |
+          echo "## Cleanup Infrastructure" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Removing infrastructure for cluster: $ENCLAVE_CLUSTER_NAME" >> $GITHUB_STEP_SUMMARY
+
+          mkdir -p cleanup-logs
+
+          set +e
+          make -f Makefile.ci clean 2>&1 | tee cleanup-logs/cleanup.log
+          CLEANUP_EXIT_CODE=$?
+          set -e
+
+          if grep -q "WARNING:" cleanup-logs/cleanup.log; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Cleanup completed with warnings:" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            grep "WARNING:" cleanup-logs/cleanup.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          elif [ $CLEANUP_EXIT_CODE -eq 0 ]; then
+            echo "Infrastructure cleaned up successfully" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "Cleanup completed with errors (exit code: $CLEANUP_EXIT_CODE)" >> $GITHUB_STEP_SUMMARY
+            echo "Check cleanup-logs/cleanup.log for details" >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Cleanup skipped notice
+        if: always() && inputs.skip-cleanup == true
+        run: |
+          echo "## Cleanup Skipped" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Infrastructure cleanup was skipped as requested." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**IMPORTANT**: Remember to manually clean up the infrastructure:" >> $GITHUB_STEP_SUMMARY
+          echo '```bash' >> $GITHUB_STEP_SUMMARY
+          echo "make clean" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Cluster name**: $ENCLAVE_CLUSTER_NAME" >> $GITHUB_STEP_SUMMARY
+
+      - name: Collect post-cleanup state
+        if: always()
+        run: |
+          mkdir -p cleanup-state/libvirt cleanup-state/system
+
+          sudo virsh pool-list --all --details > cleanup-state/libvirt/storage-pools.txt 2>&1 || true
+          sudo virsh net-list --all > cleanup-state/libvirt/networks.txt 2>&1 || true
+          sudo virsh list --all > cleanup-state/libvirt/vms.txt 2>&1 || true
+          df -h > cleanup-state/system/disk-usage.txt 2>&1 || true
+
+      # Cleanup-leak check (ported from the retired infra-verify workflow): assert
+      # `make clean` removed this cluster's libvirt resources. Report-only — leaks
+      # are flagged for host hygiene (the reap/cleanup workflows sweep them later),
+      # not failed, so a successful deploy with a lingering resource still merges.
+      - name: Verify cleanup completion
+        if: always() && inputs.skip-cleanup != true
+        run: |
+          mkdir -p cleanup-logs
+          echo "## Cleanup Verification" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          LEFTOVER_POOLS=$(sudo virsh pool-list --all --name | grep -F "$ENCLAVE_CLUSTER_NAME" || true)
+          LEFTOVER_NETWORKS=$(sudo virsh net-list --all --name | grep -F "$ENCLAVE_CLUSTER_NAME" || true)
+          LEFTOVER_VMS=$(sudo virsh list --all --name | grep -F "$ENCLAVE_CLUSTER_NAME" || true)
+
+          {
+            echo "=== Cleanup Verification Results ==="
+            echo "Timestamp: $(date -u +"%Y%m%d-%H%M%S")"
+            echo "Cluster: $ENCLAVE_CLUSTER_NAME"
+            echo ""
+            if [ -z "$LEFTOVER_POOLS$LEFTOVER_NETWORKS$LEFTOVER_VMS" ]; then
+              echo "No leftover resources detected"
+            else
+              echo "Leftover resources detected:"
+              [ -n "$LEFTOVER_POOLS" ] && echo "- Pools: $LEFTOVER_POOLS"
+              [ -n "$LEFTOVER_NETWORKS" ] && echo "- Networks: $LEFTOVER_NETWORKS"
+              [ -n "$LEFTOVER_VMS" ] && echo "- VMs: $LEFTOVER_VMS"
+            fi
+          } | tee cleanup-logs/verification.txt
+
+          if [ -z "$LEFTOVER_POOLS$LEFTOVER_NETWORKS$LEFTOVER_VMS" ]; then
+            echo "No leftover resources detected for \`$ENCLAVE_CLUSTER_NAME\`" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "**Leftover resources detected for \`$ENCLAVE_CLUSTER_NAME\`:**" >> $GITHUB_STEP_SUMMARY
+            [ -n "$LEFTOVER_POOLS" ] && echo "- **Pools**: $(echo "$LEFTOVER_POOLS" | tr '\n' ' ')" >> $GITHUB_STEP_SUMMARY
+            [ -n "$LEFTOVER_NETWORKS" ] && echo "- **Networks**: $(echo "$LEFTOVER_NETWORKS" | tr '\n' ' ')" >> $GITHUB_STEP_SUMMARY
+            [ -n "$LEFTOVER_VMS" ] && echo "- **VMs**: $(echo "$LEFTOVER_VMS" | tr '\n' ' ')" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "These should be swept by the reap/cleanup workflows." >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Upload post-cleanup artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: post-cleanup-${{ inputs.mode }}-${{ github.run_id }}
+          path: |
+            cleanup-logs/
+            cleanup-state/
+          retention-days: 7
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "---" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "- **Mode**: ${{ inputs.mode == 'connected' && 'Connected' || 'Disconnected (Air-gapped)' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Storage Plugin**: $STORAGE_PLUGIN" >> $GITHUB_STEP_SUMMARY
+          echo "- **Cluster**: $ENCLAVE_CLUSTER_NAME" >> $GITHUB_STEP_SUMMARY
+          echo "- **Branch**: ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit**: ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Triggered by**: @${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Completed at**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
+          echo "- **Status**: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+
+      - name: Determine failed step
+        if: failure()
+        id: failed_step
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: |
+          declare -A step_names=(
+            ["generate_ironic_cert"]="Generate Ironic ISO server TLS certificate"
+            ["setup_ceph"]="Setup Ceph on Landing Zone"
+            ["bootstrap_setup"]="Bootstrap: Setup environment"
+            ["bootstrap_validate"]="Bootstrap: Validate configuration"
+            ["bootstrap_download_content"]="Bootstrap: Download content"
+            ["bootstrap_build_cache"]="Bootstrap: Build local cache"
+            ["validate_mirror"]="Phase 2.5: Validate mirror artifacts"
+            ["bootstrap_acquire_hardware"]="Bootstrap: Acquire hardware"
+            ["bootstrap_deploy"]="Bootstrap: Deploy cluster"
+            ["bootstrap_post_install"]="Bootstrap: Post-install"
+            ["bootstrap_operators"]="Bootstrap: Operators"
+            ["bootstrap_day2"]="Bootstrap: Day-2"
+            ["bootstrap_discovery"]="Bootstrap: Discovery"
+            ["bootstrap_finalize"]="Bootstrap: Finalize"
+            ["verify_cluster"]="Verify cluster deployment"
+            ["deploy_sno"]="Deploy SNO managed cluster and openshift-ai"
+            ["verify_sno"]="Verify SNO managed cluster"
+            ["verify_sno_update_service"]="Verify update service patch on the SNO"
+            ["label_sno_openshift_ai"]="Label the SNO for openshift-ai"
+            ["verify_sno_openshift_ai"]="Verify OpenShift AI on the SNO"
+            ["deploy_trust_manager"]="Deploy trust-manager plugin"
+            ["deploy_rhbk"]="Deploy rhbk plugin"
+            ["deploy_aap"]="Deploy aap plugin"
+            ["deploy_cnv"]="Deploy cnv plugin"
+            ["deploy_amq_streams"]="Deploy amq-streams plugin"
+            ["deploy_osac"]="Deploy osac plugin"
+            ["osac_smoke"]="Run OSAC CLI smoke test"
+            ["verify_history"]="Verify installation history"
+          )
+
+          step_order=(
+            generate_ironic_cert
+            setup_ceph
+            bootstrap_setup
+            bootstrap_validate
+            bootstrap_download_content
+            bootstrap_build_cache
+            validate_mirror
+            bootstrap_acquire_hardware
+            bootstrap_deploy
+            bootstrap_post_install
+            bootstrap_operators
+            bootstrap_day2
+            bootstrap_discovery
+            bootstrap_finalize
+            verify_cluster
+            deploy_sno
+            verify_sno
+            verify_sno_update_service
+            label_sno_openshift_ai
+            verify_sno_openshift_ai
+            deploy_trust_manager
+            deploy_rhbk
+            deploy_aap
+            deploy_cnv
+            deploy_amq_streams
+            deploy_osac
+            osac_smoke
+            verify_history
+          )
+
+          FAILED_STEP=""
+          for step_id in "${step_order[@]}"; do
+            outcome=$(printf '%s' "$STEPS_JSON" | jq -r --arg id "$step_id" '.[$id].outcome // "skipped"')
+            if [ "$outcome" == "failure" ]; then
+              FAILED_STEP="${step_names[$step_id]}"
+              break
+            fi
+          done
+
+          if [ -n "$FAILED_STEP" ]; then
+            echo "FAILED_STEP=$FAILED_STEP" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Notify Slack
+        if: always() && (github.event_name == 'schedule' || inputs.send-slack-notification == true)
+        uses: ./.github/actions/notify-slack
+        with:
+          status: ${{ job.status }}
+          # " + SNO" when the run includes the SNO managed cluster (any storage plugin).
+          workflow-name: ${{ inputs.workflow-display-name || 'E2E Deployment' }} - ${{ inputs.mode == 'connected' && 'Connected' || 'Disconnected' }}${{ env.ENCLAVE_ADDITIONAL_SNO_VM == 'true' && ' + SNO' || '' }}
+          cluster-name: ${{ env.ENCLAVE_CLUSTER_NAME }}
+          slack-webhook-urls: ${{ secrets.SLACK_WEBHOOK_URLS }}
+          workflow-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          branch-name: ${{ github.ref_name }}
+          commit-sha: ${{ github.sha }}
+          failed-step: ${{ steps.failed_step.outputs.FAILED_STEP }}
+          artifact-url: ${{ steps.artifact_url.outputs.ARTIFACT_URL }}
+          osac-chart-version: ${{ inputs.osac-chart-version }}
+
+  # ---------------------------------------------------------------------------
+  # Stable, always-reporting gate job.
+  #
+  # This exists so E2E Disconnected can serve as the required PR status check that
+  # replaces the retired Infrastructure Verification workflow. The deploy job's
+  # name varies by storage plugin (e.g. "E2E disconnected (lvms)" / "(odf)"), so
+  # it cannot be named as a required check directly — the plugin that does not run
+  # on a given PR would leave its check permanently pending and block merges.
+  # This job has a FIXED name and always runs (if: always()), so it always reports
+  # a conclusion:
+  #   - passes when the deploy succeeded, or was legitimately skipped because no
+  #     deployment-relevant files changed (docs-only PRs still merge);
+  #   - fails when the deploy failed, was cancelled, or was spot-killed, so nothing
+  #     merges without a green full E2E (an admin may still force-merge).
+  # Mark "E2E Disconnected / E2E disconnected gate" as the required check in branch
+  # protection.
+  # ---------------------------------------------------------------------------
+  e2e-gate:
+    name: E2E ${{ inputs.mode }} gate
+    needs: [check-e2e-needed, e2e]
+    if: always()
+    runs-on: [self-hosted, pr-validation-aws]
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate E2E result
+        env:
+          NEEDED_RESULT: ${{ needs.check-e2e-needed.result }}
+          SHOULD_RUN: ${{ needs.check-e2e-needed.outputs.should_run }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$NEEDED_RESULT" != "success" ]; then
+            echo "check-e2e-needed did not succeed ($NEEDED_RESULT) — failing gate." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$SHOULD_RUN" != "true" ]; then
+            echo "No deployment-relevant changes — E2E $MODE not required; gate passes." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$E2E_RESULT" = "success" ]; then
+            echo "E2E $MODE succeeded — gate passes." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "E2E $MODE result: $E2E_RESULT — gate fails." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1

@@ -1,0 +1,179 @@
+[project]
+name = "enclave"
+version = "0.1.0"
+description = "The Red Hat Sovereign Enclave (RHSE)"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = "==3.12.*"
+dependencies = [
+    "ansible-core ==2.21.7",
+    "cachetools ==7.3.6",
+    "certifi==2026.11.20",
+    "click ==8.5.1",
+    "durationpy ==0.11",
+    "jsonschema ==4.26.0",
+    "kubernetes ==36.0.3",
+    "oauthlib==4.0.1",
+    "pyasn1 ==0.6.5",
+    "pyasn1-modules ==0.4.2",
+    "pyyaml ==6.0.5",
+    "requests-oauthlib ==2.0.0",
+    "rpds-py ==2026.6.3",
+    "rsa ==4.9.1",
+    "ruamel.yaml ==0.19.1",
+    "requests ==2.34.2",
+    "websocket-client ==1.9.2",
+]
+
+[project.scripts]
+enclave = "enclave.cli:cli"
+
+[dependency-groups]
+dev = [
+    "ansible-lint ==26.11.1",
+    "anymarkup ==0.8.1",
+    "mypy ==2.3.1",
+    "pytest ==9.1.1",
+    "pytest-cov ==7.1.0",
+    "pytest-mock ==3.15.1",
+    "ruff ==0.16.10",
+    "yamllint ==1.38.0",
+]
+
+[build-system]
+requires = ["hatchling ==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+constraint-dependencies = [
+    "google-auth >=2.56.2"
+]
+
+[tool.uv.workspace]
+members = ["src/enclave_ci"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "defaults/operators.yaml", "defaults/platforms.yaml", "plugins"]
+exclude = ["/plugins/*/*", "!/plugins/*/plugin.yaml"]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/enclave", "defaults/operators.yaml", "defaults/platforms.yaml", "plugins"]
+exclude = ["/plugins/*/*", "!/plugins/*/plugin.yaml"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = ""
+"defaults" = "enclave/defaults"
+"plugins" = "enclave/plugins"
+
+[tool.ruff]
+line-length = 88
+src = ["src", "src/enclave_ci"]
+extend-exclude = [
+    ".local",
+    ".cache",
+    "tmp",
+    ".venv",
+    "collections",
+]
+
+[tool.ruff.lint]
+preview = true
+# Enable all rules, then selectively disable below
+select = ["ALL"]
+ignore = [
+    "CPY",     # Missing copyright header
+    "D203",    # 1 blank line required before class docstring
+    "D211",    # No blank lines allowed before class docstring
+    "D212",    # multi-line-summary-first-line
+    "D213",    # multi-line-summary-second-line
+    "D4",      # Docstring style
+    "E501",    # Line too long (handled by formatter)
+    "PLR0913", # Too many arguments (some functions need descriptive params)
+    "PLR0917", # Too many positional arguments (Click commands need one param per option)
+    "S404",    # subprocess import
+    "S603",    # subprocess call (we call oc with known args)
+    "S607",    # partial executable path (oc is expected on PATH)
+    "EM101",   # Exception must not use a string literal
+    "EM102",   # Exception must not use an f-string literal
+    "TRY003",  # Avoid specifying long messages outside the exception class
+    "TRY300",  # try-consider-else
+    "FBT001",  # Boolean positional arg (Click uses these)
+    "FBT002",  # Boolean default value (Click uses these)
+    # pydoclint
+    "DOC",
+    # May conflict with the formatter
+    # https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules
+    "W191",
+    "E111",
+    "E114",
+    "E117",
+    "D206",
+    "D300",
+    "Q",
+    "COM812",
+    "COM819",
+    "ISC001",
+]
+
+[tool.ruff.format]
+preview = true
+
+[tool.ruff.lint.per-file-ignores]
+"src/tests/**" = [
+    "PLR2004", # magic values in test assertions are readable without named constants
+    "S101",    # assert is idiomatic in pytest
+    "PLC1901", # empty-string comparisons are fine in test assertions
+    "PLR6301", # test methods don't need to use self
+    "PLC2701", # tests legitimately import private symbols to unit-test internals
+]
+"src/tests/fixtures.py" = [
+    "ANN401",  # anymarkup.parse returns Any; no tighter type available
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.mypy]
+files = ["src"]
+mypy_path = ["src", "src/enclave_ci"]
+enable_error_code = ["truthy-bool", "redundant-expr"]
+no_implicit_optional = true
+check_untyped_defs = true
+warn_unused_ignores = true
+show_error_codes = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true
+
+[[tool.mypy.overrides]]
+module = ["anymarkup"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["yaml"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["ruamel", "ruamel.yaml"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["libvirt"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+branch = true
+omit = [
+    "*/tests/*",
+    # Deliberately untested.
+    "*/enclave_ci/environment/*",
+    "*/enclave_ci/verify/*",
+]
+
+[tool.coverage.report]
+fail_under = 90
+precision = 2
+
+[tool.pytest.ini_options]
+testpaths = ["src/tests"]
+pythonpath = ["src", "src/enclave_ci"]
