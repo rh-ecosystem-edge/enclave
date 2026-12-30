@@ -371,26 +371,45 @@ def _check(wd: Path, *extra: str) -> tuple[int, str]:
 
 @pytest.mark.usefixtures("check_env")
 def test_check_upgrade_passes(mocker: MockerFixture, tmp_path: Path) -> None:
-    """Accept a legacy 4.20.32 site and describe the facts."""
-    _set_cluster(mocker)
+    """Accept a recorded 4.21 installation at the minimum cluster version."""
+    mocker.patch.object(
+        version_cli, "completed_cluster_version", return_value="4.21.32"
+    )
+    assert (
+        _invoke([
+            "history",
+            "record",
+            "--working-dir",
+            str(tmp_path),
+            "--op",
+            "bootstrap",
+        ])[0]
+        == 0
+    )
+    mocker.patch.object(version_cli, "release_line", return_value="4.22")
+    _set_cluster(mocker, "4.21.32")
     code, output = _check(tmp_path)
     assert code == 0
     assert output.strip() == (
-        "Upgrade path check passed for sync: release line 4.21 accepts upgrades "
-        "from 4.20; installed line 4.20 (from the cluster), release line 4.21, "
-        "cluster OpenShift 4.20.32"
+        "Upgrade path check passed for sync: release line 4.22 accepts upgrades "
+        "from 4.21; installed line 4.21 (from the history), release line 4.22, "
+        "cluster OpenShift 4.21.32"
     )
 
 
 @pytest.mark.usefixtures("check_env")
 def test_check_upgrade_rejects(mocker: MockerFixture, tmp_path: Path) -> None:
-    """Reject a 4.20 site below 4.20.32 with the rule's message."""
-    _set_cluster(mocker, "4.20.21")
+    """Reject missing completion even when the cluster meets the minimum."""
+    mocker.patch.object(version_cli, "release_line", return_value="4.22")
+    _set_cluster(mocker, "4.21.32")
     code, output = _check(tmp_path)
     assert code == 1
-    assert "Enclave sync rejected: release line 4.21 does not accept" in output
-    assert "cluster OpenShift 4.20.21" in output
-    assert "OpenShift 4.20.32 or later" in output
+    assert (
+        "Enclave sync rejected: the installation history records no completed Enclave line"
+        in output
+    )
+    assert "release line 4.22, cluster OpenShift 4.21.32" in output
+    assert "history-enabled 4.21 Enclave bundle" in output
     assert "Nothing was changed on the management cluster" in output
 
 
@@ -407,8 +426,23 @@ def test_check_upgrade_rejects_update_to_newer_minor(
 
 @pytest.mark.usefixtures("check_env")
 def test_check_upgrade_override(mocker: MockerFixture, tmp_path: Path) -> None:
-    """Warn and pass when the check is skipped."""
-    _set_cluster(mocker, "4.20.21")
+    """Warn and pass when overriding a rejection below the cluster floor."""
+    mocker.patch.object(
+        version_cli, "completed_cluster_version", return_value="4.21.31"
+    )
+    assert (
+        _invoke([
+            "history",
+            "record",
+            "--working-dir",
+            str(tmp_path),
+            "--op",
+            "bootstrap",
+        ])[0]
+        == 0
+    )
+    mocker.patch.object(version_cli, "release_line", return_value="4.22")
+    _set_cluster(mocker, "4.21.31")
     result = CliRunner().invoke(
         cli,
         [
@@ -424,7 +458,7 @@ def test_check_upgrade_override(mocker: MockerFixture, tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert result.stdout == ""
     assert "WARNING: upgrade-path check for upgrade skipped" in result.stderr
-    assert "does not accept installed line 4.20" in result.stderr
+    assert "does not accept installed line 4.21 with OpenShift 4.21.31" in result.stderr
 
 
 @pytest.mark.usefixtures("check_env")
