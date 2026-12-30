@@ -32,7 +32,7 @@ Upgrading to a new Enclave release follows this sequence:
 
 On the public amd64 `stable-4.22` graph, the direct update from 4.21.32 to 4.22.22 is conditional because of `VSphereConfigCloudControllerCrash`. The graph contains ordinary edges to 4.22.22 from 4.21.39 through 4.21.42. The `stable-4.21` graph has no path from 4.21.32 to those intermediates that uses only ordinary edges, so verify available updates on the actual cluster before choosing a route. [4.21 stable graph](https://api.openshift.com/api/upgrades_info/v1/graph?channel=stable-4.21&arch=amd64) · [4.22 stable graph](https://api.openshift.com/api/upgrades_info/v1/graph?channel=stable-4.22&arch=amd64)
 
-Keep the normal upgrade checks enabled. Use the cluster's update recommendations to determine whether the direct conditional update is recommended for its configuration. If the cluster recommends an intermediate patch on its current y-stream, add that patch to the effective `openshift_versions` list and select it with `enclave reconcile mgmt-cluster-version --version X.Y.Z`. On a disconnected deployment, sync after adding an intermediate so the local mirror and OSUS can offer it. Wait for that update to complete, then check the target channel and the cluster's upgrade eligibility again. For clusters still on 4.20, plan the move through 4.21 first.
+Keep the normal upgrade checks enabled. Use the cluster's update recommendations to determine whether the direct conditional update is recommended for its configuration. If the cluster recommends an intermediate patch on its current y-stream, add that patch to the effective `openshift_versions` list and select it with `enclave reconcile mgmt-cluster-version --version X.Y.Z`. On a disconnected deployment, sync after adding an intermediate so the local mirror and OSUS can offer it. Wait for that update to complete, then check the target channel and the cluster's upgrade eligibility again.
 
 During a staged update, keep 4.22.22 as the default in the platform list used by sync so the mirrored catalog aliases follow the bundled catalogs. Select an intermediate explicitly with the management-cluster command above. If you use the upgrade playbook with an intermediate as its target, pass `-e upgrade_operators=false`. Keep operator reconciliation disabled until the management cluster completes its 4.22 update. Then reconcile foundation, core, and addon operators in that order. If you completed the management cluster update separately, you can skip that phase with `-e upgrade_mgmt_cluster=false`.
 
@@ -53,10 +53,16 @@ Each Enclave tarball release includes:
 ### Upgrade Steps
 
 Each release accepts upgrades only from the installations listed in its upgrade paths (see
-[Upgrade paths](VERSION_AND_HISTORY.md#upgrade-paths)). The 4.21 release accepts installations on
-the 4.20 line whose management cluster runs OpenShift 4.20.32 or later. Upgrade to that version
-with the latest 4.20 release before using the 4.21 tarball. `sync.sh` and `upgrade.sh` reject
-other installations before changing the management cluster or the mirror registry.
+[Upgrade paths](VERSION_AND_HISTORY.md#upgrade-paths)). To move to the 4.22 release, first
+complete the installation using a history-enabled 4.21 Enclave bundle so it records a
+completed 4.21 installation. The management cluster must have completed OpenShift 4.21.32
+or later. Enclave accepts later 4.21 z-streams under this prerequisite. Check the cluster's
+update recommendations before choosing the actual OpenShift update.
+
+Sites still on 4.20 must complete a history-enabled 4.21 Enclave release first. The 4.22
+`sync.sh` and `upgrade.sh` reject an installation with no completed line in its history
+even when the cluster already runs an eligible OpenShift version. This check runs before
+either operation changes the management cluster or the mirror registry.
 
 1. **Sync current release contents**
 

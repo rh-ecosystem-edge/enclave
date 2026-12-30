@@ -4,9 +4,10 @@
 rules:
 - dimension: line
   from:
-  - line: "4.20"
-    cluster_version: ">=4.20.32"
-  missing: cluster
+  - line: "4.21"
+    cluster_version: ">=4.21.32"
+  missing: reject
   message: >-
-    Upgrade the management cluster to OpenShift 4.20.32 or later with the
-    latest 4.20 Enclave release first.
+    Complete the installation with a history-enabled 4.21 Enclave bundle
+    first so it records a completed 4.21 installation. Ensure the management
+    cluster has completed OpenShift 4.21.32 or later before retrying.

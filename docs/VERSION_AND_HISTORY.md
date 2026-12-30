@@ -170,12 +170,13 @@ before the migrations. The accepted installations are listed in the shipped `def
 rules:
 - dimension: line
   from:
-  - line: "4.20"
-    cluster_version: ">=4.20.32"
-  missing: cluster
+  - line: "4.21"
+    cluster_version: ">=4.21.32"
+  missing: reject
   message: >-
-    Upgrade the management cluster to OpenShift 4.20.32 or later with the
-    latest 4.20 Enclave release first.
+    Complete the installation with a history-enabled 4.21 Enclave bundle
+    first so it records a completed 4.21 installation. Ensure the management
+    cluster has completed OpenShift 4.21.32 or later before retrying.
 ```
 
 The check compares the installed line with the release line of the running code:
@@ -187,14 +188,17 @@ The check compares the installed line with the release line of the running code:
   on that line: a run with an OpenShift version override for another minor, or whose cluster
   version couldn't be read, doesn't complete it. Syncs, plugin operations and upgrades with a
   step disabled never do, and neither does a manual OpenShift update.
-- When the history has not completed any line (installations older than the history),
-  `missing: cluster` uses the cluster's OpenShift minor instead.
+- The 4.22 policy uses `missing: reject`. Without a completed line in the history, the
+  check rejects the operation even when the management cluster meets the OpenShift minimum.
+  Sites upgrading to 4.22 must first complete and record their installation using a
+  history-enabled 4.21 Enclave bundle.
 
 The check passes when one of these holds:
 
 - The installed line is the release line.
 - A `from` entry names the installed line, and the cluster's OpenShift version is at least its
-  `cluster_version`. A prerelease of that version, such as `4.20.32-rc.0`, is lower.
+  `cluster_version`. For the 4.22 upgrade this is a minimum of `4.21.32`, which includes
+  later 4.21 z-streams. A prerelease such as `4.21.32-rc.0` is below the minimum.
 
 The check compares completed OpenShift versions. During an OpenShift update to the release line,
 it sees the version the cluster is updating from, so you can rerun `sync.sh` or `upgrade.sh`
