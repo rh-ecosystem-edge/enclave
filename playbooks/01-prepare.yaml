@@ -31,6 +31,8 @@
             file: tasks/preflight_plugins.yaml
             apply:
               tags: always
+          vars:
+            plugin_validation_names: "{{ enabled_plugins | union([storage_plugin]) | sort(case_sensitive=true) }}"
           tags:
             - always
             - validate-plugins

@@ -28,7 +28,7 @@
          | map('b64decode')
          | map('from_yaml')
          | selectattr('name', 'defined')
-         | selectattr('name', 'in', effective_enabled_plugins)
+         | selectattr('name', 'in', enabled_plugins)
          | list }}
   ansible.builtin.set_fact:
     _core_plugin_operators: |-

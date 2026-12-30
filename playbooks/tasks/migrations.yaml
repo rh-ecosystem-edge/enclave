@@ -48,11 +48,6 @@
          | sort
          | list }}
 
-- name: Initialize the legacy migration plugin list
-  ansible.builtin.set_fact:
-    enabled_plugins: "{{ effective_enabled_plugins }}"
-  when: _pending_migrations | length > 0
-
 - name: Run pending migrations
   ansible.builtin.include_tasks:
     file: run_single_migration.yaml

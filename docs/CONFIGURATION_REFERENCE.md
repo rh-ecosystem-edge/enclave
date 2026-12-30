@@ -880,7 +880,7 @@ storage_plugin: lvms
 ```
 
 **Notes**:
-- The selected plugin is enabled even when omitted from `enabled_plugins`
+- The selected plugin is automatically added to `enabled_plugins`
 
 #### `enabled_plugins`
 

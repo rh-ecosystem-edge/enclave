@@ -14,9 +14,6 @@
   ansible.builtin.include_vars: "{{ item }}"
   loop: "{{ user_config_files }}"
 
-- name: Include plugin selection variables
-  ansible.builtin.include_vars: plugin-vars.yaml
-
 - name: Resolve sslCACertificate from system trust store if not provided
   when:
     - sslCACertificate is not defined or sslCACertificate | length == 0
@@ -73,6 +70,10 @@
   loop_control:
     loop_var: config_file
 
+- name: Ensure storage plugin is in enabled_plugins
+  ansible.builtin.set_fact:
+    enabled_plugins: "{{ enabled_plugins | union([storage_plugin]) }}"
+
 - name: Find plugin directories
   ansible.builtin.find:
     paths: "{{ playbook_dir }}/../plugins"
@@ -87,7 +88,7 @@
     {{ r_plugin_dirs.files
        | map(attribute='path')
        | map('basename')
-       | select('in', effective_enabled_plugins)
+       | select('in', enabled_plugins)
        | list }}
   register: r_plugin_config_stats
 

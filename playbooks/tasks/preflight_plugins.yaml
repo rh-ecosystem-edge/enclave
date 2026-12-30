@@ -11,13 +11,11 @@
 
 - name: Validate enabled plugin structure
   ansible.builtin.import_tasks: ../common/validate-plugin-structure.yaml
-  vars:
-    plugin_validation_names: "{{ effective_enabled_plugins | sort(case_sensitive=true) }}"
 
 - name: Read enabled plugin descriptors
   ansible.builtin.slurp:
     src: "{{ playbook_dir }}/../plugins/{{ preflight_plugin_name }}/plugin.yaml"
-  loop: "{{ effective_enabled_plugins | sort(case_sensitive=true) }}"
+  loop: "{{ plugin_validation_names }}"
   register: r_preflight_descriptors
   loop_control:
     loop_var: preflight_plugin_name

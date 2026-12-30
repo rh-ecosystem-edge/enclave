@@ -268,7 +268,7 @@ overrides.
 
 ### Automatic `storage_plugin` Inclusion
 
-The effective plugin list includes `storage_plugin` alongside the names in `enabled_plugins`. The storage plugin is mirrored and deployed even when it is omitted from `enabled_plugins`, and listing it explicitly does not deploy it twice.
+The `storage_plugin` value (set in `config/global.yaml`) is automatically unioned into `enabled_plugins` during variable loading. This ensures that even if a user overrides `enabled_plugins` without listing the storage plugin, it will still be mirrored and deployed. If the storage plugin is already in the list, no duplication occurs.
 
 ## Validation
 
