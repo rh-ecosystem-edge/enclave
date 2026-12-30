@@ -364,13 +364,6 @@ jobs:
           make -f Makefile.ci deploy-cluster-discovery
           echo "Discovery complete" >> $GITHUB_STEP_SUMMARY
 
-      - name: Bootstrap - Finalize
-        id: bootstrap_finalize
-        run: |
-          echo "## Bootstrap: Finalize" >> $GITHUB_STEP_SUMMARY
-          make -f Makefile.ci deploy-cluster-finalize
-          echo "Migration tasks file written and bootstrap recorded" >> $GITHUB_STEP_SUMMARY
-
       - name: Verify cluster deployment
         if: success()
         id: verify_cluster
