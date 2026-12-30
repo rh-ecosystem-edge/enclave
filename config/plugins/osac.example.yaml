@@ -90,6 +90,21 @@
 #   #     virtualNetworkIPv4CIDR: "172.16.0.0/16"
 #   #     subnetIPv4CIDR: "172.16.0.0/24"
 #
+# Kubernetes-only profile (no Fabric Manager; requires an OSAC chart with
+# Kubernetes-only support, OSAC-7848). The manager pair selects the profile;
+# there is no separate profile value. VMaaS only, no BMaaS/CaaS. The inbound
+# list defaults to TCP/22 and accepts 1-64 distinct TCP/UDP pairs:
+# osacNetworking:
+#   provisioningEnabled: true
+#   fabricManager: ""
+#   k8sManager: k8s_only
+#   kubernetesOnly:
+#     externalIPProtocolPorts:
+#       - protocol: TCP
+#         port: 22
+#       - protocol: UDP
+#         port: 53
+#
 # Other Netris settings (SSH keys, AWS keys, hosted-cluster domains) are not
 # part of osacNetworking, and Enclave does not set them.
 #

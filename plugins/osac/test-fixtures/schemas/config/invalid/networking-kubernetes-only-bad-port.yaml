@@ -1,0 +1,10 @@
+---
+# Invalid: Service ports are 1-65535.
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacNetworking:
+  fabricManager: ""
+  k8sManager: k8s_only
+  kubernetesOnly:
+    externalIPProtocolPorts:
+      - protocol: TCP
+        port: 0

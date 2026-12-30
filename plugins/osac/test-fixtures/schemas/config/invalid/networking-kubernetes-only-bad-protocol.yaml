@@ -1,0 +1,10 @@
+---
+# Invalid: only TCP and UDP are supported.
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacNetworking:
+  fabricManager: ""
+  k8sManager: k8s_only
+  kubernetesOnly:
+    externalIPProtocolPorts:
+      - protocol: SCTP
+        port: 22

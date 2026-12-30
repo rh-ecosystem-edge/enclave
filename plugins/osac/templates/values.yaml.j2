@@ -19,14 +19,19 @@ global:
 {% set _osac_net = osacNetworking | default({}) %}
 {# Defaults repeated here: include_vars replaces the whole osacNetworking mapping. #}
 {% set _osac_netris = _osac_net.netris | default(none) %}
-{% set _osac_provisioning = _osac_net.provisioningEnabled | default(_osac_netris is not none) | bool %}
 {% set _osac_fabric = _osac_net.fabricManager | default('netris') %}
 {# The chart requires a Kubernetes Manager with VMaaS. #}
 {% set _osac_k8s = _osac_net.k8sManager | default('cudn_evpn' if 'vmaas' in osacProfilesList else '') %}
+{# Netris and Kubernetes-only both run provider networking by default. #}
+{% set _osac_provisioning = _osac_net.provisioningEnabled | default((_osac_netris is not none) or (_osac_k8s == 'k8s_only')) | bool %}
   networking:
     provisioningEnabled: {{ _osac_provisioning | lower }}
     fabricManager: {{ _osac_fabric | to_json }}
     k8sManager: {{ _osac_k8s | to_json }}
+{% if _osac_net.kubernetesOnly is defined %}
+    kubernetesOnly:
+{{ _osac_net.kubernetesOnly | to_nice_yaml(indent=2) | indent(6, first=true) }}
+{% endif %}
 {% if _osac_net.networkClass is defined %}
     networkClass:
 {{ _osac_net.networkClass | to_nice_yaml(indent=2) | indent(6, first=true) }}
