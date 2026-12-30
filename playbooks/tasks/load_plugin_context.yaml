@@ -25,16 +25,13 @@
     plugin_dir: "{{ playbook_dir }}/../plugins/{{ plugin_name }}"
   tags: always
 
-- name: "{{ plugin_name }} | Verify plugin.yaml exists"
-  ansible.builtin.stat:
-    path: "{{ plugin_dir }}/plugin.yaml"
-  register: r_plugin_yaml
-  tags: always
-
-- name: "{{ plugin_name }} | Fail if plugin.yaml is missing"
-  ansible.builtin.assert:
-    that: r_plugin_yaml.stat.exists
-    fail_msg: "Plugin descriptor not found: {{ plugin_dir }}/plugin.yaml"
+- name: "{{ plugin_name }} | Validate plugin structure"
+  ansible.builtin.include_tasks:
+    file: ../common/validate-plugin-structure.yaml
+    apply:
+      tags: always
+  vars:
+    plugin_validation_names: "{{ [plugin_name] }}"
   tags: always
 
 - name: "{{ plugin_name }} | Load plugin descriptor"
@@ -52,14 +49,6 @@
   ansible.builtin.stat:
     path: "{{ plugin_dir }}/defaults.yaml"
   register: r_plugin_defaults_yaml
-  tags: always
-
-- name: "{{ plugin_name }} | Fail if both defaults.yaml and defaults field are defined"
-  ansible.builtin.fail:
-    msg: "Plugin '{{ plugin.name }}' has both defaults.yaml and a defaults: field in plugin.yaml. Only one is allowed."
-  when:
-    - r_plugin_defaults_yaml.stat.exists
-    - plugin.defaults is defined
   tags: always
 
 - name: "{{ plugin_name }} | Load plugin defaults from defaults.yaml"

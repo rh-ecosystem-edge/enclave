@@ -217,9 +217,9 @@ validate_makefile() {
 }
 
 validate_plugins() {
-    print_header "Validating plugin directory structure"
+    print_header "Validating plugin descriptors and directory structure"
 
-    if "${ENCLAVE_DIR}/ci/verification/validate_plugins.sh"; then
+    if enclave tools validate-plugin --enclave-dir "${ENCLAVE_DIR}" --all; then
         print_success "Plugin validation passed"
         return 0
     else

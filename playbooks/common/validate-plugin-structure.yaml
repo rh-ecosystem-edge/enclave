@@ -1,0 +1,12 @@
+---
+- name: Validate plugin descriptors and directory structure
+  ansible.builtin.command:
+    argv: >-
+      {{ ['enclave', 'tools', 'validate-plugin', '--enclave-dir',
+          plugin_validation_enclave_dir | default(playbook_dir ~ '/..')]
+         + (plugin_validation_names | map('regex_replace', '^', '--name=') | list) }}
+    expand_argument_vars: false
+  environment:
+    PATH: "{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+  check_mode: false
+  changed_when: false

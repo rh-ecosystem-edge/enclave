@@ -24,6 +24,11 @@ from enclave.tools.check_certificate_chains import (
 from enclave.tools.node_image_digests import main as collect_node_image_digests_main
 from enclave.tools.quay_registry_ca import main as quay_registry_ca_main
 from enclave.tools.system_ca import find_system_ca_for_chain
+from enclave.tools.validate_plugin import (
+    InvalidPluginNameError,
+    PluginValidationError,
+    validate_plugins,
+)
 from enclave.utils import KubeconfigGroup, find_plugin_descriptor, package_data_path
 
 logger = logging.getLogger(__name__)
@@ -314,11 +319,39 @@ def add_enabled_plugin(config: str, plugin: str) -> None:
         click.echo(f"[OK] {plugin!r} already in enabled_plugins in {config}")
 
 
+@cli.command("validate-plugin")
+@click.option(
+    "--all", "all_plugins", is_flag=True, help="Validate all plugin directories."
+)
+@click.option(
+    "--name", "names", multiple=True, help="Plugin directory name. Repeatable."
+)
+@click.option(
+    "--enclave-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Enclave installation directory. Defaults to the enclosing installation.",
+)
+def validate_plugin(
+    all_plugins: bool, names: tuple[str, ...], enclave_dir: Path | None
+) -> None:
+    """Validate plugin descriptors and directory structure offline."""
+    if all_plugins == bool(names):
+        raise click.UsageError("specify either --all or one or more --name options")
+    try:
+        count = validate_plugins(enclave_dir, names)
+    except InvalidPluginNameError as exc:
+        raise click.BadParameter(str(exc), param_hint="--name") from exc
+    except PluginValidationError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Validated {count} plugin(s)")
+
+
 check_certificate_chains.no_kubeconfig = True  # type: ignore[attr-defined]
 check_certificate_authority.no_kubeconfig = True  # type: ignore[attr-defined]
 get_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
 check_root_ca.no_kubeconfig = True  # type: ignore[attr-defined]
 add_enabled_plugin.no_kubeconfig = True  # type: ignore[attr-defined]
+validate_plugin.no_kubeconfig = True  # type: ignore[attr-defined]
 
 if __name__ == "__main__":
     cli()

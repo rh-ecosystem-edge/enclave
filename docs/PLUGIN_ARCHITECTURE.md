@@ -81,7 +81,7 @@ registries:
 | `requires` | Declarative requirements validated at load time, before any deployment work begins. See [Load-Time Validation](#load-time-validation). |
 | `helm` | List of Helm charts to install after operators, before `tasks/deploy.yaml`. Supports local charts, OCI charts (`oci://`), and remote repos. Each entry specifies `release`, `namespace`, and optional `chart`, `repo`, `version`, `timeout`, `retries`, `wait`, values template, and `extractImages`. When `extractImages: true` is set on a chart (local or OCI), `helm template` is run before mirroring to discover container image references and merge them into `additionalImages` automatically. `timeout` defaults to `15m`, `retries` defaults to `2`, and `wait` defaults to `true`. Set `retries: 0` for charts with long timeouts where failures are structural rather than transient. |
 
-The plugin descriptor is validated by JSON Schema (`schemas/plugin.yaml`) during `make validate`. The validator (`make validate-plugins`) also checks directory structure.
+`enclave tools validate-plugin` checks the descriptor against `schemas/plugin.yaml` and validates the plugin directory structure.
 
 ### Lifecycle Files
 
@@ -219,9 +219,9 @@ Adding a new storage option requires creating `plugins/<name>/tasks/quay.yaml` w
 
 ### Early Validation
 
-Before downloads begin, `validate_enabled_plugins.yaml` runs. It discovers all enabled plugins that declare a `requires` block, loads their defaults, and asserts that required variables and files are present. This happens at the start of Phase 1 (Prepare), so a missing requirement fails the run immediately -- before any binary downloads or mirroring.
+Bootstrap and sync validate the structure of every enabled plugin, including the selected storage plugin. The same check runs when a deployment phase is invoked on its own.
 
-The per-plugin validation in `deploy_plugin.yaml` remains as defense-in-depth during individual plugin deployment.
+At the start of Phase 1 (Prepare), `validate_enabled_plugins.yaml` also checks that the variables and files in enabled plugins' `requires` blocks are present. The standalone deploy and mirror playbooks check the named plugin's structure before loading its descriptor, then check its runtime requirements.
 
 ### Mirroring (disconnected)
 
@@ -272,17 +272,25 @@ The `storage_plugin` value (set in `config/global.yaml`) is automatically unione
 
 ## Validation
 
-Every plugin is validated at two levels:
+Use the offline validator to check a plugin before enabling or deploying it:
 
-1. **JSON Schema** (`schemas/plugin.yaml`) -- validates field types, required fields, enum values, operator structure, and registry entries. Runs via `ansible.utils.validate` during `make validate`. If a plugin provides `schemas/defaults.yaml` or `schemas/config.yaml`, those are validated against defaults and user config files as well. Test fixtures under `test-fixtures/schemas/` are also run automatically: valid fixtures must pass, invalid fixtures must fail.
+```bash
+enclave tools validate-plugin --name my-plugin
+enclave tools validate-plugin --all
+enclave tools validate-plugin --enclave-dir /path/to/enclave --name my-plugin
+```
 
-2. **Shell script** (`ci/verification/validate_plugins.sh`) -- validates directory structure:
-   - `plugin.yaml` exists with required fields
-   - `name` field matches the directory name
-   - Plugin cannot have both `defaults.yaml` and a `defaults:` field in `plugin.yaml`
-   - Top-level property names in `schemas/defaults.yaml` and `schemas/config.yaml` must start with the plugin name prefix (e.g. `lvms` → `lvmsConfig`, `lvmsDefaults`)
-   - Task files are valid Ansible task lists
-   - No unexpected files outside `plugin.yaml`, `defaults.yaml`, `schemas/`, `test-fixtures/`, `tasks/`, `files/`, `charts/`, and `templates/`
+The command finds the enclosing Enclave installation by default. It reads the installation's `plugins/` directory and `schemas/plugin.yaml`. Repeat `--name` to check several plugins. A validation failure exits nonzero and identifies the affected file or field.
+
+The validator checks:
+
+- `plugin.yaml` conforms to `schemas/plugin.yaml`, and `name` matches the directory name.
+- Defaults are declared in at most one place: `defaults.yaml` or the descriptor's `defaults:` field.
+- Top-level property names in `schemas/defaults.yaml` and `schemas/config.yaml` start with the plugin name prefix (e.g. `lvms` → `lvmsConfig`).
+- Top-level `tasks/*.yaml` files contain YAML lists of task mappings.
+- The only top-level plugin entries are `plugin.yaml`, `defaults.yaml`, `schemas/`, `test-fixtures/`, `tasks/`, `files/`, `charts/`, and `templates/`. Hidden entries are ignored.
+
+CI runs the command with `--all` through `make -f Makefile.ci validate-plugins`. The separate Ansible schema checks cover defaults, user config, and schema fixtures.
 
 ## Plugin Configuration
 
@@ -400,7 +408,7 @@ requires:
 1. Add `helm` list if you need Helm chart deployments, with chart sources under `charts/`, OCI references (`oci://`), or from a remote `repo`. Set `extractImages: true` on charts to auto-discover container images for mirroring
 1. Add `tasks/deploy.yaml` with your post-operator (or post-Helm) setup logic
 1. Add `tasks/quay.yaml` if your plugin provides storage for Quay
-1. Run `make validate-plugins` to verify
+1. Run `enclave tools validate-plugin --name your-plugin` to verify
 1. Add your plugin name to `enabled_plugins` in `config/global.yaml`
 
 No core files need to be modified.

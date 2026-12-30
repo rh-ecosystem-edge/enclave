@@ -421,7 +421,7 @@ jobs:
           else
             echo "### ❌ Plugin validation failed" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "Please fix the plugin structure issues below:" >> $GITHUB_STEP_SUMMARY
+            echo "Please fix the plugin validation errors below:" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
             tail -50 plugins.log >> $GITHUB_STEP_SUMMARY

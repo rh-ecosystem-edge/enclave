@@ -55,7 +55,7 @@ help:
 	@echo "  make -f Makefile.ci validate-templates    - Validate template rendering"
 	@echo "  make -f Makefile.ci validate-mirror       - Phase 2.5: Validate mirror artifacts"
 	@echo "  make -f Makefile.ci validate-makefile     - Validate Makefile syntax"
-	@echo "  make -f Makefile.ci validate-plugins      - Validate plugin directory structure"
+	@echo "  make -f Makefile.ci validate-plugins      - Validate plugin descriptors and directory structure"
 	@echo "  make -f Makefile.ci validate-migrations   - Validate migration file timestamps and immutability"
 	@echo "  make -f Makefile.ci validate-osac-values  - Validate OSAC values overlay against pinned chart schema"
 	@echo ""

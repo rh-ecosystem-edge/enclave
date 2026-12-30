@@ -21,6 +21,8 @@
         file: ../common/load-vars.yaml
         apply:
           tags: always
+      vars:
+        plugin_validation_enclave_dir: "{{ playbook_dir }}/../.."
       tags: always
 
     - name: Execute tasks with workingDir in PATH
