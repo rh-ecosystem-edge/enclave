@@ -70,9 +70,6 @@
     - not r_plugin_defaults_yaml.stat.exists
   tags: always
 
-# Load user config for this plugin (config/plugins/<name>.yaml) if it exists.
-# The load-vars.yaml only loads config files for plugins in enabled_plugins,
-# but day-2 plugins deployed via deploy-plugin.yaml may not be in that list.
 - name: "{{ plugin_name }} | Stat plugin user config file"
   ansible.builtin.stat:
     path: "{{ playbook_dir }}/../config/plugins/{{ plugin_name }}.yaml"

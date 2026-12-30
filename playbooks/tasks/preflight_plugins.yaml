@@ -1,0 +1,40 @@
+---
+- name: Check configured plugin selections
+  ansible.builtin.assert:
+    that:
+      - enabled_plugins is sequence
+      - enabled_plugins is not string
+      - enabled_plugins is not mapping
+      - enabled_plugins | reject('string') | list | length == 0
+      - storage_plugin is string
+    fail_msg: "enabled_plugins must be a list of plugin names and storage_plugin must be a plugin name."
+
+- name: Validate enabled plugin structure
+  ansible.builtin.import_tasks: ../common/validate-plugin-structure.yaml
+  vars:
+    plugin_validation_names: "{{ effective_enabled_plugins | sort(case_sensitive=true) }}"
+
+- name: Read enabled plugin descriptors
+  ansible.builtin.slurp:
+    src: "{{ playbook_dir }}/../plugins/{{ preflight_plugin_name }}/plugin.yaml"
+  loop: "{{ effective_enabled_plugins | sort(case_sensitive=true) }}"
+  register: r_preflight_descriptors
+  loop_control:
+    loop_var: preflight_plugin_name
+
+- name: Select enabled plugins with requirements
+  ansible.builtin.set_fact:
+    _preflight_plugins_with_requirements: >-
+      {{ r_preflight_descriptors.results
+         | map(attribute='content')
+         | map('b64decode')
+         | map('from_yaml')
+         | selectattr('requires', 'defined')
+         | list }}
+
+- name: Validate enabled plugin requirements
+  ansible.builtin.include_tasks: validate_single_plugin.yaml
+  loop: "{{ _preflight_plugins_with_requirements }}"
+  loop_control:
+    loop_var: _vp_plugin
+    label: "{{ _vp_plugin.name }}"

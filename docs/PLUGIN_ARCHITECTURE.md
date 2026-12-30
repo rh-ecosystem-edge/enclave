@@ -219,9 +219,9 @@ Adding a new storage option requires creating `plugins/<name>/tasks/quay.yaml` w
 
 ### Early Validation
 
-Bootstrap and sync validate the structure of every enabled plugin, including the selected storage plugin. The same check runs when a deployment phase is invoked on its own.
+At the start of Phase 1 (Prepare), bootstrap and sync check the structure of every enabled plugin, including the selected storage plugin. They then check that the variables and files in those plugins' `requires` blocks are present. To run preflight without downloading content, use `ansible-playbook playbooks/01-prepare.yaml --tags validate-plugins`.
 
-At the start of Phase 1 (Prepare), `validate_enabled_plugins.yaml` also checks that the variables and files in enabled plugins' `requires` blocks are present. The standalone deploy and mirror playbooks check the named plugin's structure before loading its descriptor, then check its runtime requirements.
+The standalone deploy and mirror playbooks check the named plugin's structure before loading its descriptor, then check its runtime requirements.
 
 ### Mirroring (disconnected)
 
@@ -268,7 +268,7 @@ overrides.
 
 ### Automatic `storage_plugin` Inclusion
 
-The `storage_plugin` value (set in `config/global.yaml`) is automatically unioned into `enabled_plugins` during variable loading. This ensures that even if a user overrides `enabled_plugins` without listing the storage plugin, it will still be mirrored and deployed. If the storage plugin is already in the list, no duplication occurs.
+The effective plugin list includes `storage_plugin` alongside the names in `enabled_plugins`. The storage plugin is mirrored and deployed even when it is omitted from `enabled_plugins`, and listing it explicitly does not deploy it twice.
 
 ## Validation
 
@@ -322,7 +322,7 @@ If `config/plugins/lvms.yaml` is absent, LVMS auto-detects all available disks (
 
 Plugins can declare requirements in the `requires` block. These are validated at two points:
 
-1. **Early validation** (`validate_enabled_plugins.yaml`) -- runs at the start of Phase 1 (Prepare), before any downloads or mirroring begins. This is the primary gate that prevents wasting time on long-running operations when a requirement is missing.
+1. **Early validation** (`preflight_plugins.yaml`) -- runs at the start of Phase 1 (Prepare), before any downloads or mirroring begins. This is the primary gate that prevents wasting time on long-running operations when a requirement is missing.
 2. **Per-plugin validation** (`deploy_plugin.yaml`) -- runs when each plugin is individually deployed. Acts as defense-in-depth.
 
 If a requirement isn't met, the run fails with a clear error message.

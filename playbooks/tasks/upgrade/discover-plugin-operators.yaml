@@ -48,7 +48,7 @@
          | map('b64decode')
          | map('from_yaml')
          | selectattr('type', 'equalto', plugin_type)
-         | selectattr('name', 'in', enabled_plugins)
+         | selectattr('name', 'in', effective_enabled_plugins)
          | selectattr('operators', 'defined')
          | selectattr('operators')
          | list }}

@@ -26,19 +26,23 @@
       environment:
         PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
       block:
-        - name: Validate enabled plugin requirements
+        - name: Run enabled plugin preflight
           ansible.builtin.include_tasks:
-            file: tasks/validate_enabled_plugins.yaml
+            file: tasks/preflight_plugins.yaml
             apply:
               tags: always
-          tags: always
+          tags:
+            - always
+            - validate-plugins
 
         - name: Ensure pull secret directory exists
           ansible.builtin.file:
             path: "{{ pullSecretPath | dirname }}"
             state: directory
             mode: "0700"
-          tags: always
+          tags:
+            - download-control-binaries
+            - download-content
 
         - name: Write pull secret to file
           no_log: true
@@ -46,7 +50,9 @@
             content: "{{ pullSecret | to_json }}"
             dest: "{{ pullSecretPath }}"
             mode: "0600"
-          tags: always
+          tags:
+            - download-control-binaries
+            - download-content
 
         - name: Download control binaries
           ansible.builtin.include_tasks:

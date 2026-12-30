@@ -1,0 +1,3 @@
+---
+effective_enabled_plugins: >-
+  {{ [storage_plugin] | union([enabled_plugins] | flatten(levels=1, skip_nulls=false)) }}

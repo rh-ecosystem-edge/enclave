@@ -3,7 +3,7 @@
   ansible.builtin.command:
     argv: >-
       {{ ['enclave', 'tools', 'validate-plugin', '--enclave-dir',
-          plugin_validation_enclave_dir | default(playbook_dir ~ '/..')]
+          playbook_dir ~ '/..']
          + (plugin_validation_names | map('regex_replace', '^', '--name=') | list) }}
     expand_argument_vars: false
   environment:

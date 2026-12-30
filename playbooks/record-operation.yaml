@@ -34,8 +34,8 @@
         file: tasks/enclave_operation/record.yaml
       vars:
         enclave_operation_mirrored_plugins: >-
-          {{ enabled_plugins | default([]) if (disconnected | default(true) | bool) else [] }}
+          {{ effective_enabled_plugins if (disconnected | default(true) | bool) else [] }}
         enclave_operation_declared_plugins: >-
-          {{ enabled_plugins | default([])
+          {{ effective_enabled_plugins
              if enclave_operation in ['bootstrap', 'deploy-cluster'] else [] }}
         enclave_operation_fresh_mirror: "{{ fresh | default(true) | bool }}"

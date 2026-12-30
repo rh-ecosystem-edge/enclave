@@ -225,7 +225,7 @@ step_download_content() {
     echo "Downloading Deps Content .. " | tee -a ${log}
     # Download control binaries (oc, helm, etc.) first - required by download-content tasks
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml $EXTRA_VARS --tags download-control-binaries
-    ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml $EXTRA_VARS --tags download-content
+    ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml $EXTRA_VARS --tags download-content --skip-tags validate-plugins
     step_done
 }
 

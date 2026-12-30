@@ -116,7 +116,7 @@
          | map(attribute='content')
          | map('b64decode')
          | map('from_yaml')
-         | selectattr('name', 'in', enabled_plugins)
+         | selectattr('name', 'in', effective_enabled_plugins)
          | map(attribute='name')
          | list }}
   when: r_pre_install_plugins.files | length > 0

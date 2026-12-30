@@ -2,7 +2,7 @@
 # Auto-discover and deploy all plugins by type
 # sorted by order field.
 #
-# Only plugins listed in enabled_plugins are deployed.
+# Only enabled plugins are deployed.
 #
 # Called from 05-operators.yaml.
 
@@ -30,7 +30,7 @@
          | map('b64decode')
          | map('from_yaml')
          | selectattr('type', 'equalto', plugin_type)
-         | selectattr('name', 'in', enabled_plugins)
+         | selectattr('name', 'in', effective_enabled_plugins)
          | sort(attribute='name')
          | sort(attribute='order' | default(999))
          | list }}

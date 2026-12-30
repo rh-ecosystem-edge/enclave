@@ -14,24 +14,8 @@
   ansible.builtin.include_vars: "{{ item }}"
   loop: "{{ user_config_files }}"
 
-- name: Check configured plugin selections
-  ansible.builtin.assert:
-    that:
-      - enabled_plugins is sequence
-      - enabled_plugins is not string
-      - enabled_plugins is not mapping
-      - enabled_plugins | reject('string') | list | length == 0
-      - storage_plugin is string
-    fail_msg: "enabled_plugins must be a list of plugin names and storage_plugin must be a plugin name."
-
-- name: Validate configured plugins
-  ansible.builtin.include_tasks: validate-plugin-structure.yaml
-  vars:
-    plugin_validation_names: "{{ enabled_plugins | union([storage_plugin]) | sort(case_sensitive=true) }}"
-
-- name: Ensure storage plugin is in enabled_plugins
-  ansible.builtin.set_fact:
-    enabled_plugins: "{{ enabled_plugins | union([storage_plugin]) }}"
+- name: Include plugin selection variables
+  ansible.builtin.include_vars: plugin-vars.yaml
 
 - name: Resolve sslCACertificate from system trust store if not provided
   when:
@@ -103,7 +87,7 @@
     {{ r_plugin_dirs.files
        | map(attribute='path')
        | map('basename')
-       | select('in', enabled_plugins)
+       | select('in', effective_enabled_plugins)
        | list }}
   register: r_plugin_config_stats
 

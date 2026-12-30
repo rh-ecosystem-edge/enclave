@@ -41,8 +41,6 @@
 - name: Include load-vars to resolve user config file paths
   ansible.builtin.include_tasks:
     file: ../../common/load-vars.yaml
-  vars:
-    plugin_validation_enclave_dir: "{{ playbook_dir }}/../.."
 
 - name: Validate global.yaml against global schema
   ansible.utils.validate:
