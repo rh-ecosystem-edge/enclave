@@ -12,6 +12,7 @@
 WORKING_DIR ?= $(HOME)
 DISCONNECTED ?= true
 PLUGIN ?=
+export TZ := UTC0
 
 # Ansible
 AP = ansible-playbook
@@ -43,7 +44,7 @@ help:
 	@echo "  make deploy-cluster-connected         - Deploy in connected mode (DISCONNECTED=false)"
 	@echo ""
 	@echo "Plugin deployment:"
-	@echo "  make deploy-plugin PLUGIN=<name>      - Deploy a single plugin (e.g., openshift-ai)"
+	@echo "  ./deploy-plugin.sh <name>             - Deploy a single plugin and save its Ansible log"
 	@echo "  make mirror-plugin PLUGIN=<name>      - Mirror a single plugin (e.g., openshift-ai)"
 	@echo ""
 	@echo "Convenience targets:"
@@ -53,7 +54,7 @@ help:
 	@echo "Development targets:"
 	@echo "  make dev-env                          - Install all Python dependencies (uv sync)"
 	@echo "  make python-format                    - Format and lint reconcile/ with ruff"
-	@echo "  make python-linter-test               - Check formatting and linting (no fixes)"
+	@echo "  make python-linter-test               - Check formatting, linting, and function docstrings"
 	@echo "  make python-unit-test                 - Run unit tests with coverage"
 	@echo "  make python-types-test                - Run mypy type checks"
 	@echo ""
@@ -70,7 +71,7 @@ help:
 	@echo "  make deploy-cluster                                     # Full disconnected deployment"
 	@echo "  make deploy-cluster-connected                           # Full connected deployment"
 	@echo "  WORKING_DIR=/home/cloud-user make deploy-cluster        # Custom working directory"
-	@echo "  make deploy-plugin PLUGIN=openshift-ai                  # Deploy a plugin"
+	@echo "  ./deploy-plugin.sh openshift-ai                         # Deploy a plugin"
 
 # Setup targets
 setup: setup-env setup-ansible
@@ -122,7 +123,7 @@ deploy-cluster-connected:
 # Plugin deployment
 deploy-plugin:
 	@if [ -z "$(PLUGIN)" ]; then \
-		echo "Error: PLUGIN variable must be set. Usage: make deploy-plugin PLUGIN=<name>"; \
+		echo "Error: PLUGIN variable must be set. Use ./deploy-plugin.sh <name>"; \
 		exit 1; \
 	fi
 	@$(AP) playbooks/deploy-plugin.yaml $(AP_FLAGS) -e 'plugin_name=$(PLUGIN)'
@@ -132,7 +133,7 @@ mirror-plugin:
 		echo "Error: PLUGIN variable must be set. Usage: make mirror-plugin PLUGIN=<name>"; \
 		exit 1; \
 	fi
-	@$(AP) playbooks/deploy-plugin.yaml $(AP_FLAGS) -e 'plugin_name=$(PLUGIN)' -e 'plugin_mirror=true' --tags mirror
+	@$(AP) playbooks/mirror-plugin.yaml $(AP_FLAGS) -e 'plugin_name=$(PLUGIN)'
 
 # Convenience targets
 bootstrap:
@@ -148,12 +149,13 @@ python-format:
 python-linter-test:
 	uv run ruff check --no-fix src/
 	uv run ruff format --check src/
+	uv run python src/enclave_ci/enclave_ci/check_function_docstrings.py
 
 python-unit-test: ## Run unit tests
-	uv run pytest --cov --cov-report=term-missing
+	uv run --all-packages pytest --cov --cov-report=term-missing
 
 python-types-test:
-	uv run mypy src/
+	uv run --all-packages mypy src/
 
 dev-env:
 	uv sync --all-packages

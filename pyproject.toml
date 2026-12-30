@@ -11,7 +11,6 @@ dependencies = [
     "certifi ==2025.11.12",
     "click ==8.3.3",
     "durationpy ==0.10",
-    "google-auth ==2.53.0",
     "jsonschema ==4.26.0",
     "kubernetes ==33.1.0",
     "oauthlib ==3.2.2",
@@ -21,6 +20,7 @@ dependencies = [
     "requests-oauthlib ==2.0.0",
     "rpds-py ==0.30.0",
     "rsa ==4.9.1",
+    "ruamel.yaml ==0.19.1",
     "requests ==2.34.2",
     "websocket-client ==1.9.0",
 ]
@@ -41,21 +41,33 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling ==1.33.0"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+constraint-dependencies = [
+    "google-auth >=2.56.2"
+]
+
+[tool.uv.workspace]
+members = ["src/enclave_ci"]
+
 [tool.hatch.build.targets.sdist]
-only-include = ["src", "defaults/operators.yaml", "defaults/platforms.yaml"]
+only-include = ["src", "defaults/operators.yaml", "defaults/platforms.yaml", "plugins"]
+exclude = ["/plugins/*/*", "!/plugins/*/plugin.yaml"]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["src/enclave", "defaults/operators.yaml", "defaults/platforms.yaml"]
+only-include = ["src/enclave", "defaults/operators.yaml", "defaults/platforms.yaml", "plugins"]
+exclude = ["/plugins/*/*", "!/plugins/*/plugin.yaml"]
 
 [tool.hatch.build.targets.wheel.sources]
 "src" = ""
+"defaults" = "enclave/defaults"
+"plugins" = "enclave/plugins"
 
 [tool.ruff]
 line-length = 88
-src = ["src"]
+src = ["src", "src/enclave_ci"]
 extend-exclude = [
     ".local",
     ".cache",
@@ -70,13 +82,6 @@ preview = true
 select = ["ALL"]
 ignore = [
     "CPY",     # Missing copyright header
-    "D100",    # Missing docstring in public module
-    "D101",    # Missing docstring in public class
-    "D102",    # Missing docstring in public method
-    "D103",    # Missing docstring in public function
-    "D104",    # Missing docstring in public package
-    "D105",    # Missing docstring in magic method
-    "D107",    # Missing docstring in __init__
     "D203",    # 1 blank line required before class docstring
     "D211",    # No blank lines allowed before class docstring
     "D212",    # multi-line-summary-first-line
@@ -130,7 +135,7 @@ combine-as-imports = true
 
 [tool.mypy]
 files = ["src"]
-mypy_path = "src"
+mypy_path = ["src", "src/enclave_ci"]
 enable_error_code = ["truthy-bool", "redundant-expr"]
 no_implicit_optional = true
 check_untyped_defs = true
@@ -138,6 +143,7 @@ warn_unused_ignores = true
 show_error_codes = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
+disallow_any_generics = true
 
 [[tool.mypy.overrides]]
 module = ["anymarkup"]
@@ -147,13 +153,27 @@ ignore_missing_imports = true
 module = ["yaml"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["ruamel", "ruamel.yaml"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["libvirt"]
+ignore_missing_imports = true
+
 [tool.coverage.run]
 branch = true
-omit = ["*/tests/*"]
+omit = [
+    "*/tests/*",
+    # Deliberately untested.
+    "*/enclave_ci/environment/*",
+    "*/enclave_ci/verify/*",
+]
 
 [tool.coverage.report]
 fail_under = 90
+precision = 2
 
 [tool.pytest.ini_options]
 testpaths = ["src/tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "src/enclave_ci"]

@@ -1,6 +1,7 @@
 #!/bin/bash
 
 set -e
+export TZ=UTC0
 
 # Install prerequisites
 # podman is held at 5.x: with podman 6 rootless commands fail because the run
@@ -22,10 +23,24 @@ dnf install -y \
     skopeo \
     tar \
     unzip \
-    vim
+    vim-minimal
+
+# RHEL 10's containers-common package ships its default policy under /usr/share,
+# while Podman looks for the system policy under /etc/containers. Link the
+# vendor policy into the expected path only when no administrator policy exists.
+container_policy_path=/etc/containers/policy.json
+vendor_container_policy_path=/usr/share/containers/policy.json
+if [[ ! -e "${container_policy_path}" && ! -L "${container_policy_path}" ]]; then
+    if [[ ! -f "${vendor_container_policy_path}" ]]; then
+        echo "Error: ${vendor_container_policy_path} is missing; cannot configure Podman policy." >&2
+        exit 1
+    fi
+    [[ -d /etc/containers ]] || install -d -m 0755 /etc/containers
+    ln -s "${vendor_container_policy_path}" "${container_policy_path}"
+fi
 
 # Install AWS CLI v2 from official installer
-AWS_CLI_VERSION=2.34.53
+AWS_CLI_VERSION=2.44.7
 AWSCLI_TMP=$(mktemp -d)
 trap 'rm -rf "${AWSCLI_TMP}"' EXIT
 curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o "${AWSCLI_TMP}/awscliv2.zip"

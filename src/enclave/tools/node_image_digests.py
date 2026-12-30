@@ -1,7 +1,5 @@
 """Collect PinnedImageSet-format digest refs from crictl images JSON on a node."""
 
-from __future__ import annotations
-
 import json
 import logging
 import re
@@ -9,6 +7,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +89,8 @@ def is_excluded(ref: str, exclude_contains: list[str]) -> bool:
     return any(s and str(s) in ref for s in exclude_contains)
 
 
-def _parse_crictl_images_list(text: str) -> list[dict]:
+def _parse_crictl_images_list(text: str) -> list[dict[str, Any]]:
+    """Decode the image list from command output that may contain leading noise."""
     match = re.search(r"\[\s*\{", text)
     if not match:
         return []
@@ -106,7 +106,8 @@ def _parse_crictl_images_list(text: str) -> list[dict]:
     return [img for img in data if isinstance(img, dict)]
 
 
-def _refs_from_field(img: dict, keys: tuple[str, ...]) -> list[str]:
+def _refs_from_field(img: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
+    """Collect valid normalized digest references from the requested image fields."""
     refs: list[str] = []
     for key in keys:
         for repo_ref in img.get(key) or []:
@@ -117,6 +118,7 @@ def _refs_from_field(img: dict, keys: tuple[str, ...]) -> list[str]:
 
 
 def _dedupe_ordered(values: list[str]) -> list[str]:
+    """Remove duplicates while preserving the order of first occurrence."""
     unique: list[str] = []
     for value in values:
         if value not in unique:
@@ -125,6 +127,7 @@ def _dedupe_ordered(values: list[str]) -> list[str]:
 
 
 def _select_repo_digests(rd_vals: list[str]) -> list[str]:
+    """Keep only the last repository digest when multiple aliases are present."""
     if not rd_vals:
         return []
     # crictl can report multiple repoDigests for one image ID (same image mirrored under
@@ -133,13 +136,15 @@ def _select_repo_digests(rd_vals: list[str]) -> list[str]:
 
 
 def _digest_refs_from_image(
-    img: dict,
+    img: dict[str, Any],
     excludes: list[str],
     seen: set[str],
 ) -> list[str]:
+    """Collect new digest references for an image, preferring its repo digest fields."""
     refs: list[str] = []
 
     def emit(out: str) -> None:
+        """Record a reference if it is neither excluded nor already seen."""
         if is_excluded(out, excludes) or out in seen:
             return
         seen.add(out)

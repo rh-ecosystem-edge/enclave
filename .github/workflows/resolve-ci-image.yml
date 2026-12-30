@@ -28,21 +28,24 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check for CI image file changes
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
             changed:
               - '.github/workflows/Dockerfile.ci'
               - 'ansible_collections.txt'
+              - 'ansible_collections.sha256'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.python-version'
               - 'src/**'
               - 'README.md'
+              # Dockerfile.ci installs helm from this file — rebuild on a bump.
+              - 'defaults/control_binaries.yaml'
 
       - name: Build CI image
         if: steps.filter.outputs.changed == 'true'

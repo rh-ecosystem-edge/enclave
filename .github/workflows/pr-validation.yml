@@ -12,7 +12,7 @@ permissions:
 
 # Prevent concurrent runs for the same PR (use run_id as fallback for merge_group)
 concurrency:
-  group: pr-validation-${{ github.event.pull_request.number || github.run_id }}
+  group: pr-validation-aws-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -33,10 +33,20 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Unique checkout dir per run/attempt/job. The pr-validation-aws fleet is
+          # non-ephemeral, so jobs share a host and its _work; a fixed path let a
+          # neighbour's checkout churn the tree out from under a running `make`
+          # (intermittent `make: Makefile.ci: No such file or directory`). A unique path
+          # isolates each job. Paired with the runner's job-completed prune hook in
+          # enclave-ci-infra (which sweeps _work/enclave between jobs). Applied to every
+          # job below the same way.
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run shellcheck
         run: |
@@ -63,10 +73,10 @@ jobs:
 
       - name: Upload shellcheck log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shellcheck-log
-          path: shellcheck.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/shellcheck.log
           retention-days: 7
 
   # Job 2: YAML validation
@@ -81,10 +91,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run yamllint
         run: |
@@ -111,10 +124,10 @@ jobs:
 
       - name: Upload yamllint log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yamllint-log
-          path: yamllint.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/yamllint.log
           retention-days: 7
 
   # Job 3: JSON schema validation
@@ -129,10 +142,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run JSON schema validation
         run: |
@@ -159,10 +175,10 @@ jobs:
 
       - name: Upload JSON schema log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: json-schema-log
-          path: json-schema.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/json-schema.log
           retention-days: 7
 
   # Job 4: Ansible playbook validation
@@ -177,10 +193,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run ansible-lint
         run: |
@@ -207,10 +226,10 @@ jobs:
 
       - name: Upload ansible-lint log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ansible-lint-log
-          path: ansible-lint.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/ansible-lint.log
           retention-days: 7
 
   # Job 5: Ansible playbook tags validation
@@ -225,10 +244,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run tag validation
         run: |
@@ -257,10 +279,10 @@ jobs:
 
       - name: Upload tags log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tags-log
-          path: tags.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/tags.log
           retention-days: 7
 
   # Job 6: Template rendering validation
@@ -276,10 +298,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run template rendering validation
         run: |
@@ -304,10 +329,10 @@ jobs:
 
       - name: Upload template rendering log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: template-rendering-log
-          path: template-rendering.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/template-rendering.log
           retention-days: 7
 
   # Job 7: Makefile validation
@@ -322,10 +347,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run Makefile validation
         run: |
@@ -352,10 +380,10 @@ jobs:
 
       - name: Upload Makefile log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: makefile-log
-          path: makefile.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/makefile.log
           retention-days: 7
 
   # Job 7: Plugin validation
@@ -370,10 +398,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run plugin validation
         run: |
@@ -400,10 +431,10 @@ jobs:
 
       - name: Upload plugin validation log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plugins-log
-          path: plugins.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/plugins.log
           retention-days: 7
 
   # Job 8: Python validation (ruff, mypy, pytest)
@@ -418,10 +449,13 @@ jobs:
     defaults:
       run:
         shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Run Python validation
         run: |
@@ -448,8 +482,96 @@ jobs:
 
       - name: Upload python validation log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-log
-          path: python.log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/python.log
+          retention-days: 7
+
+  # Job 9: OSAC values overlay schema validation
+  # Renders the OSAC values overlay for every profile and validates it against
+  # the pinned OSAC chart's values.schema.json via `helm template`. The job
+  # always runs (so it is safe as a required check) but only does work when
+  # OSAC-relevant files change; otherwise the validation step is skipped and the
+  # job passes trivially. Requires network egress to the chart registry.
+  osac-values:
+    name: OSAC Values Schema Validation
+    needs: resolve-image
+    runs-on: [self-hosted, pr-validation-aws]
+    container:
+      image: ${{ needs.resolve-image.outputs.image }}
+      options: --user root
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+
+      - name: Detect OSAC-relevant changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          # The repo is checked out under a unique subdir (see Checkout step), so point
+          # the filter's git diff at it rather than the default workspace root.
+          working-directory: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          filters: |
+            osac:
+              - 'plugins/osac/**'
+              - 'playbooks/validation/validate-osac-values.yaml'
+              - 'ci/verification/validate_osac_values.sh'
+              - 'ci/verification/validate.sh'
+              - 'Makefile.ci'
+              # A helm bump here changes the version used to schema-check the
+              # overlay (CI image installs helm from this file), so re-validate.
+              - 'defaults/control_binaries.yaml'
+              - '.github/workflows/pr-validation.yml'
+
+      - name: Run OSAC values overlay validation
+        if: >-
+          steps.filter.outputs.osac == 'true' ||
+          github.event_name == 'merge_group'
+        run: |
+          set -o pipefail
+          echo "## OSAC Values Overlay Validation" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if make -f Makefile.ci validate-osac-values 2>&1 | tee osac-values.log; then
+            echo "### ✅ OSAC values overlay validated against the pinned chart schema!" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            tail -20 osac-values.log >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "### ❌ OSAC values overlay validation failed" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "The rendered overlay failed to template against the pinned OSAC chart." >> $GITHUB_STEP_SUMMARY
+            echo "This usually means a chart bump renamed/retyped a key the overlay sets." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            tail -50 osac-values.log >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            exit 1
+          fi
+
+      - name: Skipped (no OSAC-relevant changes)
+        if: >-
+          steps.filter.outputs.osac != 'true' &&
+          github.event_name != 'merge_group'
+        run: |
+          echo "## OSAC Values Overlay Validation" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "No OSAC-relevant files changed — skipping overlay validation." >> $GITHUB_STEP_SUMMARY
+
+      - name: Upload OSAC values validation log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: osac-values-log
+          path: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}/osac-values.log
           retention-days: 7

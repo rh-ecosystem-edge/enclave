@@ -5,7 +5,6 @@ on:
     types: [created]
 
 permissions:
-  contents: write
   pull-requests: write
   actions: write
   checks: write
@@ -17,7 +16,7 @@ jobs:
       (startsWith(github.event.comment.body, '/test') ||
        startsWith(github.event.comment.body, '/retest') ||
        startsWith(github.event.comment.body, '/cancel'))
-    runs-on: [self-hosted, pr-validation]
+    runs-on: [self-hosted, pr-validation-aws]
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
@@ -48,20 +47,24 @@ jobs:
         id: pr
         run: |
           PR_JSON=$(gh pr view "${PR_NUMBER}" -R "${REPO}" \
-            --json headRefName,headRefOid,headRepositoryOwner)
+            --json headRefName,headRefOid,isCrossRepository)
 
           HEAD_BRANCH=$(echo "${PR_JSON}" | jq -r '.headRefName')
           HEAD_SHA=$(echo "${PR_JSON}" | jq -r '.headRefOid')
-          HEAD_REPO_OWNER=$(echo "${PR_JSON}" | jq -r '.headRepositoryOwner.login')
+          IS_CROSS_REPO=$(echo "${PR_JSON}" | jq -r '.isCrossRepository')
 
           echo "head_branch=${HEAD_BRANCH}" >> "$GITHUB_OUTPUT"
           echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          echo "is_fork=${IS_CROSS_REPO}" >> "$GITHUB_OUTPUT"
 
-          if [ "${HEAD_REPO_OWNER}" != "${{ github.repository_owner }}" ]; then
-            echo "is_fork=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_fork=false" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Block commands on fork PRs
+        if: steps.pr.outputs.is_fork == 'true'
+        run: |
+          gh pr comment "${PR_NUMBER}" -R "${REPO}" \
+            --body "CI commands (\`/test\`, \`/retest\`, \`/cancel\`) are not supported on pull requests from forks, since they would run fork-controlled code with access to CI secrets and infrastructure. Ask a maintainer to open this PR from a branch within this repository instead."
+          gh api "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
+            -f content='confused'
+          exit 1
 
       - name: React with eyes
         run: |
@@ -96,49 +99,23 @@ jobs:
 
           | Command | Description | Runner |
           |---------|-------------|--------|
-          | `/test validation` | Lint and validate (shell, YAML, Ansible, Makefile) | pr-validation |
-          | `/test tarball` | Build and push tarball | pr-validation |
-          | `/test infra` | Infrastructure verification | enclave-small |
-          | `/test e2e-connected` | Dispatch E2E (connected only) | enclave-large |
-          | `/test e2e-disconnected` | Dispatch E2E (disconnected only) | enclave-large |
-          | `/test e2e-disconnected-odf` | Dispatch E2E disconnected with ODF storage | enclave-large |
+          | `/test validation` | Lint and validate (shell, YAML, Ansible, Makefile) | pr-validation-aws |
+          | `/test tarball` | Build and push tarball | pr-validation-aws |
+          | `/test e2e-connected` | Dispatch E2E (connected only) | enclave-large-aws |
+          | `/test e2e-disconnected` | Dispatch E2E (disconnected only) | enclave-large-aws |
+          | `/test e2e-disconnected-odf` | Dispatch E2E disconnected with ODF storage | enclave-large-odf-aws |
           | `/test cleanup` | Run cleanup workflow | enclave-small |
-          | `/test all` | Run validation + tarball + infra + e2e (both modes) | multiple |
+          | `/test all` | Run validation + tarball + e2e (both modes) | multiple |
           | `/test ?` or `/test help` | Show this help message | — |
           | `/retest` | Re-run all failed checks on this PR | — |
           | `/cancel <name>` | Cancel a running check (e.g. `/cancel e2e-connected`) | — |
           | `/cancel` | Cancel all running checks on this PR | — |
+          | `/cherry-pick <branch>` | Cherry-pick this merged PR onto `<branch>` and open a backport PR | pr-validation-aws |
           EOF
           )"
 
           gh api "repos/${REPO}/issues/comments/${COMMENT_ID}/reactions" \
             -f content='rocket'
-
-      - name: Create temp branch for fork PRs
-        id: ref
-        if: >-
-          steps.cmd.outputs.command != '?' &&
-          steps.cmd.outputs.command != 'help' &&
-          !startsWith(steps.cmd.outputs.command, 'cancel:')
-        env:
-          IS_FORK: ${{ steps.pr.outputs.is_fork }}
-          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
-        run: |
-          if [ "${IS_FORK}" = "true" ]; then
-            TEMP_BRANCH="test/pr-${PR_NUMBER}"
-            if gh api "repos/${REPO}/git/refs/heads/${TEMP_BRANCH}" \
-                 -X PATCH -f sha="${HEAD_SHA}" 2>/dev/null; then
-              echo "Updated existing temp branch ${TEMP_BRANCH}"
-            else
-              gh api "repos/${REPO}/git/refs" \
-                -f ref="refs/heads/${TEMP_BRANCH}" \
-                -f sha="${HEAD_SHA}"
-              echo "Created temp branch ${TEMP_BRANCH}"
-            fi
-            echo "dispatch_ref=${TEMP_BRANCH}" >> "$GITHUB_OUTPUT"
-          else
-            echo "dispatch_ref=" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Execute command
         if: >-
@@ -150,7 +127,6 @@ jobs:
           COMMAND: ${{ steps.cmd.outputs.command }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
           HEAD_BRANCH: ${{ steps.pr.outputs.head_branch }}
-          DISPATCH_REF: ${{ steps.ref.outputs.dispatch_ref }}
         run: |
           # Re-run a workflow's latest PR run for this commit.
           # The re-run stays associated with the PR in the Checks tab.
@@ -177,9 +153,8 @@ jobs:
           dispatch_workflow() {
             local workflow="$1"
             shift
-            local ref="${DISPATCH_REF:-${HEAD_BRANCH}}"
-            echo "Dispatching ${workflow} on ref ${ref}"
-            gh workflow run "${workflow}" --ref "${ref}" "$@" -R "${REPO}"
+            echo "Dispatching ${workflow} on ref ${HEAD_BRANCH}"
+            gh workflow run "${workflow}" --ref "${HEAD_BRANCH}" "$@" -R "${REPO}"
           }
 
           SUCCEEDED=""
@@ -201,25 +176,16 @@ jobs:
             tarball)
               rerun_pr_workflow build-push-tarball.yml; track_result "Build Tarball" $?
               ;;
-            infra)
-              rerun_pr_workflow infra-verify.yml; track_result "Infra Verify" $?
-              ;;
             e2e-connected)
-              dispatch_workflow e2e-deployment.yml \
-                -f run-connected=true \
-                -f run-disconnected=false
+              dispatch_workflow e2e-connected.yml
               track_result "E2E Connected" $?
               ;;
             e2e-disconnected)
-              dispatch_workflow e2e-deployment.yml \
-                -f run-connected=false \
-                -f run-disconnected=true
+              dispatch_workflow e2e-disconnected.yml
               track_result "E2E Disconnected" $?
               ;;
             e2e-disconnected-odf)
-              dispatch_workflow e2e-deployment.yml \
-                -f run-connected=false \
-                -f run-disconnected=true \
+              dispatch_workflow e2e-disconnected.yml \
                 -f storage-plugin=odf
               track_result "E2E Disconnected ODF" $?
               ;;
@@ -229,11 +195,8 @@ jobs:
             all)
               rerun_pr_workflow pr-validation.yml; track_result "PR Validation" $?
               rerun_pr_workflow build-push-tarball.yml; track_result "Build Tarball" $?
-              rerun_pr_workflow infra-verify.yml; track_result "Infra Verify" $?
-              dispatch_workflow e2e-deployment.yml \
-                -f run-connected=true \
-                -f run-disconnected=true
-              track_result "E2E" $?
+              dispatch_workflow e2e-connected.yml; track_result "E2E Connected" $?
+              dispatch_workflow e2e-disconnected.yml; track_result "E2E Disconnected" $?
               ;;
             *)
               gh pr comment "${PR_NUMBER}" -R "${REPO}" \
@@ -329,10 +292,9 @@ jobs:
             case "$1" in
               validation)           echo "pr-validation.yml" ;;
               tarball)              echo "build-push-tarball.yml" ;;
-              infra)                echo "infra-verify.yml" ;;
-              e2e-connected)        echo "e2e-deployment.yml" ;;
-              e2e-disconnected)     echo "e2e-deployment.yml" ;;
-              e2e-disconnected-odf) echo "e2e-deployment.yml" ;;
+              e2e-connected)        echo "e2e-connected.yml" ;;
+              e2e-disconnected)     echo "e2e-disconnected.yml" ;;
+              e2e-disconnected-odf) echo "e2e-disconnected.yml" ;;
               cleanup)              echo "cleanup.yml" ;;
               *) return 1 ;;
             esac
