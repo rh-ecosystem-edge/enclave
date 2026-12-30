@@ -130,6 +130,20 @@ step_done
 
 enclave version show --working-dir "${workingDir}" 2>&1 | tee -a "${log}" || true
 
+# Reject the sync before it changes anything unless this release accepts the
+# installation. SKIP_VERSION_CHECK=true turns a rejection into a warning.
+echo "Checking upgrade path .. " | tee -a "${log}"
+    check_upgrade_args=(--working-dir "${workingDir}" --operation sync)
+    record_args=()
+    if [ "${SKIP_VERSION_CHECK:-false}" = "true" ]; then
+        check_upgrade_args+=(--skip-version-check)
+        record_args=(-e '{"enclave_operation_details": {"skip_version_check": true}}')
+    fi
+    PATH="${workingDir}/bin:${PATH}" \
+        KUBECONFIG="${workingDir}/ocp-cluster/auth/kubeconfig" \
+        enclave version check-upgrade "${check_upgrade_args[@]}" 2>&1 | tee -a "${log}"
+step_done
+
 echo "Validating Config .. " | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/validation/validate-schema.yaml -e fresh=false --tags validate-config
     bash ./validations.sh --skip-check-leftovers 2>&1 | tee -a "${log}"
@@ -165,5 +179,5 @@ echo "ACM ClusterImageSets .." | tee -a ${log}
 step_done
 
 echo "Recording sync in the installation history .." | tee -a "${log}"
-    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/record-operation.yaml -e fresh=false -e enclave_operation=sync
+    ANSIBLE_LOG_PATH="${log}" ansible-playbook playbooks/record-operation.yaml -e fresh=false -e enclave_operation=sync "${record_args[@]}"
 step_done

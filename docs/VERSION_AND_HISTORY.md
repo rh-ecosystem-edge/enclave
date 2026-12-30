@@ -118,7 +118,10 @@ The file is in [JSON Lines](https://jsonlines.org/) format, one JSON object per 
   reconciled operators (both `false` with `upgrade_mgmt_cluster=false upgrade_operators=false`).
   If you skip either and run the reconcile commands by hand (see the [Upgrade Guide](UPGRADE.md)),
   run `upgrade.sh` again with both enabled once you're done, so that the history records a
-  complete upgrade. The reconciles are idempotent.
+  complete upgrade. The reconciles are idempotent. `skip_version_check: true` is added when
+  the run was started with the [upgrade-path check](#upgrade-paths) skipped.
+- `sync`: `skip_version_check: true` when the run was started with the upgrade-path check
+  skipped.
 - `deploy-plugin`: `plugin` and `type`. A run whose Ansible tags select only some of the phases
   that change the cluster (`operators`, `post-operators`, `helm`, `deploy`) is recorded too, if a
   phase that applies to the plugin ran. `skipped_phases` then lists the phases that apply to the
@@ -155,6 +158,67 @@ recorded. Helm chart versions are not recorded.
 
 The latest recorded parts of each plugin make up the plugin versions of the installation (see
 [Showing the version](#showing-the-version)).
+
+## Upgrade paths
+
+`sync.sh` and `upgrade.sh` check that the release accepts the installation before they change
+the management cluster or the mirror registry. `sync.sh` checks right after it sets up the Landing
+Zone and installs the Enclave tools, and `upgrade.sh` right after it loads the configuration,
+before the migrations. The accepted installations are listed in the shipped `defaults/upgrade_paths.yaml`:
+
+```yaml
+rules:
+- dimension: line
+  from:
+  - line: "4.20"
+    cluster_version: ">=4.20.32"
+  missing: cluster
+  message: >-
+    Upgrade the management cluster to OpenShift 4.20.32 or later with the
+    latest 4.20 Enclave release first.
+```
+
+The check compares the installed line with the release line of the running code:
+
+- The installed line is the lowest of two values: the line the history last completed, and the
+  minor of the newest completed OpenShift version of the management cluster.
+- A fresh install completes a line: a `bootstrap` or `deploy-cluster` entry. So does an `upgrade`
+  entry with both `mgmt_cluster` and `operators` true. The entry's `cluster_version` must also be
+  on that line: a run with an OpenShift version override for another minor, or whose cluster
+  version couldn't be read, doesn't complete it. Syncs, plugin operations and upgrades with a
+  step disabled never do, and neither does a manual OpenShift update.
+- When the history has not completed any line (installations older than the history),
+  `missing: cluster` uses the cluster's OpenShift minor instead.
+
+The check passes when one of these holds:
+
+- The installed line is the release line.
+- A `from` entry names the installed line, and the cluster's OpenShift version is at least its
+  `cluster_version`. A prerelease of that version, such as `4.20.32-rc.0`, is lower.
+
+The check compares completed OpenShift versions. During an OpenShift update to the release line,
+it sees the version the cluster is updating from, so you can rerun `sync.sh` or `upgrade.sh`
+before the update finishes. A rerun of `upgrade.sh` after a failed or interrupted upgrade passes too: the cluster
+version only moves forward, and the history only records a completed line once the upgrade
+succeeds.
+
+It rejects a cluster that runs, or is updating to, a newer OpenShift minor than the release line.
+Downgrades are not supported. It also fails when it can't decide:
+
+- the management cluster API can't be reached;
+- the history has an invalid line, an entry format it doesn't support, or an entry whose fields
+  have the wrong type (the error names the file and line).
+
+The check runs before any change to the management cluster or the mirror registry. A rejection
+shows the installed line, the release line, the cluster version and the rule's message. To run
+anyway, set `SKIP_VERSION_CHECK=true` for `sync.sh` or `upgrade.sh`, or pass
+`-e enclave_skip_version_check=true` to `playbooks/upgrade.yaml`. The check then prints a warning,
+and the history entry of the run records `skip_version_check: true`, whether or not the check
+would have passed. To run the check by itself:
+
+```sh
+enclave version check-upgrade --working-dir <workingDir> --operation upgrade
+```
 
 ## Reading the history
 

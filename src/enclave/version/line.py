@@ -18,6 +18,7 @@ from enclave.utils import package_data_path
 from enclave.version.errors import ReleaseLineError
 
 OPENSHIFT_VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)\.\d+(?:-[A-Za-z0-9.]+)?")
+LINE_PATTERN = re.compile(r"(\d+)\.(\d+)")
 
 
 def minor_of(version: str) -> str | None:

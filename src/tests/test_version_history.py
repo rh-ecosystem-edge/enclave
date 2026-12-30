@@ -206,3 +206,80 @@ def test_append_syncs_new_directories(tmp_path: Path, mocker: MockerFixture) -> 
     spy.reset_mock()
     append_entry(path, _entry("sync"))
     spy.assert_not_called()
+
+
+def test_read_strict_accepts_valid_entries(tmp_path: Path) -> None:
+    """Strict reads return valid entries and skip blank lines."""
+    path = history_path(tmp_path)
+    append_entry(path, _entry("bootstrap"))
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("\n")
+    append_entry(path, _entry("sync"))
+    entries = read_entries(path, strict=True)
+    assert [entry["op"] for entry in entries] == ["bootstrap", "sync"]
+
+
+SUCCESS_SYNC = '{"v": 1, "op": "sync", "result": "success", "line": "4.21"'
+UPGRADE_PREFIX = (
+    '{"v": 1, "op": "upgrade", "result": "success", "line": "4.21", "details": {'
+)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("not json\n", "Invalid installation history line"),
+        ('{"v": 2, "op": "sync"}\n', "Unsupported installation history entry"),
+        ('{"op": "sync"}\n', "Unsupported installation history entry"),
+        ('{"v": true, "op": "sync"}\n', "Unsupported installation history entry"),
+        ('{"v": 1}\n', "Malformed .*:1: 'op' must be a string"),
+        ('{"v": 1, "op": "sync"}\n', "'result' must be a string"),
+        (
+            f'{SUCCESS_SYNC}, "details": []}}\n',
+            "'details' must be an object",
+        ),
+        (
+            f'{SUCCESS_SYNC}, "cluster_version": 4.21}}\n',
+            "'cluster_version' must be an OpenShift version or null",
+        ),
+        (
+            f'{SUCCESS_SYNC}, "cluster_version": "latest"}}\n',
+            "'cluster_version' must be an OpenShift version or null",
+        ),
+        (
+            UPGRADE_PREFIX + '"mgmt_cluster": true, "operators": "true"}}\n',
+            "'details.operators' of an upgrade must be true or false",
+        ),
+        (
+            UPGRADE_PREFIX + '"operators": true}}\n',
+            "'details.mgmt_cluster' of an upgrade must be true or false",
+        ),
+        ('{"v": 1, "op": "sync", "result": "success"}\n', "'line' must be"),
+        (
+            '{"v": 1, "op": "sync", "result": "success", "line": "4.21.1"}\n',
+            "'line' must be",
+        ),
+    ],
+)
+def test_read_strict_rejects_bad_lines(
+    tmp_path: Path, content: str, message: str
+) -> None:
+    """Strict reads raise on invalid lines and unsupported entry formats."""
+    path = tmp_path / "history.jsonl"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(HistoryError, match=message):
+        read_entries(path, strict=True)
+
+
+def test_read_strict_accepts_unknown_operations(tmp_path: Path) -> None:
+    """Strict reads keep unknown operations and non-success entries without a line."""
+    path = tmp_path / "history.jsonl"
+    path.write_text(
+        '{"v": 1, "op": "future-op", "result": "success", "line": "4.22"}\n'
+        '{"v": 1, "op": "upgrade", "result": "failure"}\n',
+        encoding="utf-8",
+    )
+    assert [entry["op"] for entry in read_entries(path, strict=True)] == [
+        "future-op",
+        "upgrade",
+    ]

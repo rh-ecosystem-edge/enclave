@@ -26,6 +26,26 @@
         - (platforms_vars_file | default('', true) | string | trim | length) > 0
         - not r_platforms_override.stat.exists
 
+    - name: Check the upgrade path before changing anything
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['enclave', 'version', 'check-upgrade',
+             '--working-dir', workingDir,
+             '--operation', 'upgrade']
+            + (['--skip-version-check'] if (enclave_skip_version_check | default(false) | bool) else [])
+          }}
+        chdir: "{{ (playbook_dir + '/..') | realpath }}"
+      environment:
+        PATH: "{{ workingDir }}/bin:{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+        KUBECONFIG: "{{ workingDir }}/ocp-cluster/auth/kubeconfig"
+      register: r_upgrade_path_check
+      changed_when: false
+
+    - name: Print the upgrade path check result
+      ansible.builtin.debug:
+        msg: "{{ r_upgrade_path_check.stdout_lines + r_upgrade_path_check.stderr_lines }}"
+
     - name: Run migrations
       ansible.builtin.include_tasks:
         file: tasks/migrations.yaml
@@ -143,7 +163,10 @@
         file: tasks/enclave_operation/record.yaml
       vars:
         enclave_operation: upgrade
-        enclave_operation_details:
-          mgmt_cluster: "{{ upgrade_mgmt_cluster | default(true) | bool }}"
-          operators: "{{ upgrade_operators | default(true) | bool }}"
+        enclave_operation_details: >-
+          {{
+            {'mgmt_cluster': upgrade_mgmt_cluster | default(true) | bool,
+             'operators': upgrade_operators | default(true) | bool}
+            | combine({'skip_version_check': true} if (enclave_skip_version_check | default(false) | bool) else {})
+          }}
         enclave_operation_declared_plugins: "{{ history_reconciled_plugins | default([]) }}"

@@ -9,8 +9,12 @@ from pytest_mock import MockerFixture
 
 from enclave.cli import cli
 from enclave.version import cli as version_cli
-from enclave.version.errors import ReleaseLineError
+from enclave.version.cluster import ClusterVersions
+from enclave.version.errors import ClusterVersionError, ReleaseLineError
 from enclave.version.history import history_path, read_entries
+from enclave.version.upgrade_paths import load_policy
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -322,3 +326,138 @@ def test_show_without_usable_config(
     code, output = _invoke(["version", "show"])
     assert code == 0
     assert output.strip() == "Enclave release line 4.21 | identity 0.1.4"
+
+
+# --- check-upgrade ---
+
+
+@pytest.fixture
+def check_env(mocker: MockerFixture) -> None:
+    """Run check-upgrade as the 4.21 line with the shipped policy."""
+    mocker.patch.object(version_cli, "release_line", return_value="4.21")
+    mocker.patch.object(
+        version_cli,
+        "load_policy",
+        return_value=load_policy(
+            REPO_ROOT / "defaults" / "upgrade_paths.yaml",
+            REPO_ROOT / "schemas" / "upgrade_paths.yaml",
+        ),
+    )
+
+
+def _set_cluster(
+    mocker: MockerFixture, version: str = "4.20.32", desired: str | None = None
+) -> None:
+    """Pin the cluster versions seen by check-upgrade."""
+    mocker.patch.object(
+        version_cli,
+        "read_cluster_versions",
+        return_value=ClusterVersions(completed=version, desired=desired or version),
+    )
+
+
+def _check(wd: Path, *extra: str) -> tuple[int, str]:
+    """Run check-upgrade for a sync against ``wd``."""
+    return _invoke([
+        "version",
+        "check-upgrade",
+        "--working-dir",
+        str(wd),
+        "--operation",
+        "sync",
+        *extra,
+    ])
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_passes(mocker: MockerFixture, tmp_path: Path) -> None:
+    """Accept a legacy 4.20.32 site and describe the facts."""
+    _set_cluster(mocker)
+    code, output = _check(tmp_path)
+    assert code == 0
+    assert output.strip() == (
+        "Upgrade path check passed for sync: release line 4.21 accepts upgrades "
+        "from 4.20; installed line 4.20 (from the cluster), release line 4.21, "
+        "cluster OpenShift 4.20.32"
+    )
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_rejects(mocker: MockerFixture, tmp_path: Path) -> None:
+    """Reject a 4.20 site below 4.20.32 with the rule's message."""
+    _set_cluster(mocker, "4.20.21")
+    code, output = _check(tmp_path)
+    assert code == 1
+    assert "Enclave sync rejected: release line 4.21 does not accept" in output
+    assert "cluster OpenShift 4.20.21" in output
+    assert "OpenShift 4.20.32 or later" in output
+    assert "Nothing was changed on the management cluster" in output
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_rejects_update_to_newer_minor(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Show the version the cluster is updating to when it is newer."""
+    _set_cluster(mocker, "4.21.32", "4.22.22")
+    code, output = _check(tmp_path)
+    assert code == 1
+    assert "cluster OpenShift 4.21.32 (updating to 4.22.22)" in output
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_override(mocker: MockerFixture, tmp_path: Path) -> None:
+    """Warn and pass when the check is skipped."""
+    _set_cluster(mocker, "4.20.21")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "version",
+            "check-upgrade",
+            "--working-dir",
+            str(tmp_path),
+            "--operation",
+            "upgrade",
+            "--skip-version-check",
+        ],
+    )
+    assert result.exit_code == 0
+    assert result.stdout == ""
+    assert "WARNING: upgrade-path check for upgrade skipped" in result.stderr
+    assert "does not accept installed line 4.20" in result.stderr
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_errors(mocker: MockerFixture, tmp_path: Path) -> None:
+    """Fail on a corrupt history or an unreadable cluster."""
+    _set_cluster(mocker)
+    path = history_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text("not json\n", encoding="utf-8")
+    code, output = _check(tmp_path)
+    assert code == 1
+    assert "cannot check the upgrade path: Invalid installation history" in output
+
+    path.unlink()
+    mocker.patch.object(
+        version_cli,
+        "read_cluster_versions",
+        side_effect=ClusterVersionError("no kubeconfig"),
+    )
+    code, output = _check(tmp_path)
+    assert code == 1
+    assert "no kubeconfig" in output
+
+
+@pytest.mark.usefixtures("check_env")
+def test_check_upgrade_error_override(mocker: MockerFixture, tmp_path: Path) -> None:
+    """Skipping the check also passes when it cannot run."""
+    mocker.patch.object(
+        version_cli,
+        "read_cluster_versions",
+        side_effect=ClusterVersionError("no kubeconfig"),
+    )
+    code, output = _check(tmp_path, "--skip-version-check")
+    assert code == 0
+    assert "WARNING: upgrade-path check for sync skipped" in output
+    assert "no kubeconfig" in output

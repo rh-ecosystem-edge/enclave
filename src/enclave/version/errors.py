@@ -15,3 +15,11 @@ class ReleaseLineError(VersionError):
 
 class HistoryError(VersionError):
     """Raised when the installation history cannot be read or written."""
+
+
+class ClusterVersionError(VersionError):
+    """Raised when the cluster's OpenShift version cannot be determined."""
+
+
+class UpgradePolicyError(VersionError):
+    """Raised when the upgrade-path policy cannot be loaded or applied."""

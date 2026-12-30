@@ -1,0 +1,12 @@
+---
+# Installed Enclave states this release accepts for sync and upgrade.
+# A site already on this release line always passes the line rule.
+rules:
+- dimension: line
+  from:
+  - line: "4.20"
+    cluster_version: ">=4.20.32"
+  missing: cluster
+  message: >-
+    Upgrade the management cluster to OpenShift 4.20.32 or later with the
+    latest 4.20 Enclave release first.

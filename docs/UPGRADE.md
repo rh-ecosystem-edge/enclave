@@ -40,6 +40,12 @@ Each Enclave tarball release includes:
 
 ### Upgrade Steps
 
+Each release accepts upgrades only from the installations listed in its upgrade paths (see
+[Upgrade paths](VERSION_AND_HISTORY.md#upgrade-paths)). The 4.21 release accepts installations on
+the 4.20 line whose management cluster runs OpenShift 4.20.32 or later. Upgrade to that version
+with the latest 4.20 release before using the 4.21 tarball. `sync.sh` and `upgrade.sh` reject
+other installations before changing the management cluster or the mirror registry.
+
 1. **Sync current release contents**
 
     ```sh
@@ -88,7 +94,8 @@ Each Enclave tarball release includes:
 
     The installation history records which of the two steps `upgrade.yaml` ran. Once the manual
     commands are done, run `./upgrade.sh` again with both steps enabled, so that the history
-    records a complete upgrade.
+    records a complete upgrade. The next release's upgrade-path check only accepts a complete
+    upgrade.
 
 ---
 
@@ -148,6 +155,7 @@ make -f Makefile.ci validate-migrations
 
 - [Enclave Deployment Guide](DEPLOYMENT_GUIDE.md)
 - [Configuration Reference](CONFIGURATION_REFERENCE.md)
+- [Enclave Version and Installation History](VERSION_AND_HISTORY.md)
 - [OpenShift Upgrade Documentation](https://docs.openshift.com/container-platform/latest/updating/index.html)
 - [Red Hat Life Cycle Policy](https://access.redhat.com/support/policy/updates/openshift)
 
