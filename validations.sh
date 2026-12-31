@@ -259,6 +259,16 @@ if ! ip -o a | awk '{print $4}' | cut -d/ -f1 | grep -qx $mirror_ip; then
 fi
 validation pass quay_hostname "$quayHostname_dns points to $mirror_ip and Landing Zone has that IP"
 
+## Rootless storage
+validation_section rootless_storage
+# Check that rootless podman can open its container store
+if ! rs_err=$(podman info --format '{{.Store.RunRoot}}' 2>&1 >/dev/null); then
+    validation fail rootless_storage "Rootless podman cannot open its container store" "$(tail -n3 <<<"$rs_err")
+
+Podman 6 applies the system storage.conf to rootless users too. If a storage.conf sets root-owned runroot or graphroot, comment those entries out or move them to /etc/containers/storage.rootful.conf.d/, then rerun."
+fi
+validation pass rootless_storage "Rootless podman container store is usable"
+
 ## Pull Secret
 validation_section pull_secret
 # Check that pull secret works

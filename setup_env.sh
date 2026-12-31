@@ -3,11 +3,15 @@
 set -e
 export TZ=UTC0
 
-# Install prerequisites
-# podman is held at 5.x: with podman 6 rootless commands fail because the run
-# root resolves to /run/containers/storage, which is not writable by the user.
+# Install prerequisites. containers-common is listed beside podman on
+# purpose: from Podman 6 on, the system storage.conf applies to rootless
+# users too, and the one shipped by older RHEL releases pins root-owned
+# storage paths, which breaks every rootless podman command. The
+# containers-common build for Podman 6 ships a rootless-safe storage.conf
+# and keeps root-only settings in rootful drop-in files.
 dnf install -y \
     bind-utils \
+    containers-common \
     curl \
     jq \
     httpd \
@@ -17,7 +21,7 @@ dnf install -y \
     make \
     nmstate \
     openssl \
-    'podman-5.*' \
+    podman \
     python3 \
     rsync \
     skopeo \
