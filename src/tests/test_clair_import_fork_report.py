@@ -4,14 +4,16 @@ import base64
 import hashlib
 import json
 import os
-import runpy
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 
 import pytest
 import yaml
+
+from enclave_ci import clair_import_fork_report as advisory
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github/workflows/clair-import-fork-report.yml"
@@ -25,6 +27,11 @@ BASE_DEFAULTS = "f" * 40
 MERGE_DEFAULTS = "0" * 40
 BASE_OPERATORS = "1" * 40
 MERGE_OPERATORS = "2" * 40
+HELPER = Path(advisory.__file__)
+SOURCE_URL = (
+    f"https://raw.githubusercontent.com/rh-ecosystem-edge/enclave/{BASE}/"
+    "src/enclave_ci/enclave_ci/clair_import_fork_report.py"
+)
 BASE_CONFIG = """\
 operators:
   - name: quay-operator
@@ -69,42 +76,29 @@ def _blob(config: str) -> bytes:
     }).encode()
 
 
-@pytest.fixture(scope="module")
-def fork_report_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Extract one source file so coverage combines all cases for this step."""
-    first, *source, last = _run_step().splitlines()
-    assert first == "python3 -I -S - <<'PY'"
-    assert last == "PY"
-    script = tmp_path_factory.mktemp("clair-fork-report") / "report.py"
-    script.write_text("\n".join(source) + "\n")
-    return script
-
-
 @pytest.mark.parametrize(
-    ("scenario", "message"),
+    ("scenario", "status"),
     [
-        ("plugin", "requires a trusted verification run"),
-        ("plugin-deleted", "requires a trusted verification run"),
-        ("version", "requires a trusted verification run"),
-        ("other-operator", "is not needed"),
-        ("unrelated", "is not needed"),
-        ("truncated", "is undetermined"),
-        ("unavailable", "is undetermined"),
-        ("malformed-version", "is undetermined"),
-        ("unreadable-blob", "is undetermined"),
+        ("plugin", "required"),
+        ("plugin-deleted", "required"),
+        ("version", "required"),
+        ("other-operator", "not-needed"),
+        ("unrelated", "not-needed"),
+        ("truncated", "undetermined"),
+        ("unavailable", "undetermined"),
+        ("malformed-version", "undetermined"),
+        ("unreadable-blob", "undetermined"),
+        ("wheel-mismatch", "undetermined"),
     ],
 )
 def test_fork_report(
-    fork_report_source: Path,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     scenario: str,
-    message: str,
+    status: str,
 ) -> None:
-    """Execute the workflow's Python consumer against inert public API fixtures."""
-    report = runpy.run_path(str(fork_report_source))["report"]
-
+    """Run the helper entry point against inert public API fixtures."""
+    advisory.tree.cache_clear()
     base_root = _tree(
         _entry("plugins", BASE_PLUGINS), _entry("defaults", BASE_DEFAULTS)
     )
@@ -141,7 +135,7 @@ def test_fork_report(
         f"{API}/blobs/{MERGE_OPERATORS}": (
             b"not JSON" if scenario == "unreadable-blob" else _blob(new_config)
         ),
-        report.__globals__["WHEEL_URL"]: wheel,
+        advisory.WHEEL_URL: b"wrong wheel" if scenario == "wheel-mismatch" else wheel,
     }
 
     def read(url: str, limit: int) -> bytes:
@@ -152,45 +146,153 @@ def test_fork_report(
         assert len(result) <= limit
         return result
 
-    monkeypatch.setitem(report.__globals__, "read", read)
-    monkeypatch.setitem(
-        report.__globals__, "WHEEL_SHA256", hashlib.sha256(wheel).hexdigest()
-    )
+    monkeypatch.setattr(advisory, "read", read)
+    monkeypatch.setattr(advisory, "WHEEL_SHA256", hashlib.sha256(wheel).hexdigest())
     monkeypatch.setenv("BASE_SHA", BASE)
     monkeypatch.setenv("MERGE_SHA", MERGE)
-    summary = tmp_path / "summary.md"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-
-    report()
+    advisory.main()
 
     captured = capsys.readouterr()
-    assert message in summary.read_text()
-    assert message in captured.out
-    if message != "is not needed":
-        assert "This fork PR is not verified" in summary.read_text()
-    assert "unpublished transport detail" not in summary.read_text()
-    assert "unpublished transport detail" not in captured.out + captured.err
+    assert captured.out == f"{status}\n"
+    assert captured.err == ""
 
 
-def test_invalid_sha_is_reported_without_network_using_workflow_step(
+@pytest.mark.parametrize(
+    ("scenario", "message"),
+    [
+        ("required", "requires a trusted verification run"),
+        ("not-needed", "is not needed"),
+        ("actual-helper", "is undetermined"),
+        ("missing", "trusted base helper is unavailable"),
+        ("redirect", "trusted base helper is unavailable"),
+        ("download-timeout", "trusted base helper is unavailable"),
+        ("invalid-base", "trusted base helper is unavailable"),
+        ("helper-timeout", "trusted base helper is unavailable"),
+        ("helper-failed", "trusted base helper is unavailable"),
+        ("unexpected-output", "trusted base helper is unavailable"),
+    ],
+)
+def test_workflow_launcher(
     tmp_path: Path,
+    scenario: str,
+    message: str,
 ) -> None:
-    """Run the exact Bash step while an invalid ID prevents any API call."""
+    """Execute the actual Bash step with inert transport and isolated Python."""
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    curl = mock_bin / "curl"
+    curl.write_text(
+        "#!/bin/bash\n"
+        'printf "%s\\n" "$@" >> "$FIXTURE_ROOT/curl-args"\n'
+        'while [[ "$1" != --output ]]; do shift; done\n'
+        'cp "$FIXTURE_ROOT/source.py" "$2"\n'
+        'printf "%s" "$FIXTURE_HTTP_CODE"\n'
+        'printf "inert diagnostic" >&2\n'
+        'exit "$FIXTURE_CURL_EXIT"\n',
+    )
+    timeout = mock_bin / "timeout"
+    timeout.write_text(
+        "#!/bin/bash\n"
+        'printf "%s\\n" "$@" >> "$FIXTURE_ROOT/timeout-args"\n'
+        'if [[ "$FIXTURE_SCENARIO" == helper-timeout ]]; then exit 124; fi\n'
+        'exec /usr/bin/timeout "$@"\n',
+    )
+    curl.chmod(0o755)
+    timeout.chmod(0o755)
+    source = tmp_path / "source.py"
+    if scenario == "actual-helper":
+        source.write_bytes(HELPER.read_bytes())
+    else:
+        output = {
+            "required": "required",
+            "not-needed": "not-needed",
+            "helper-failed": "not-needed",
+        }.get(scenario, "inert data")
+        source.write_text(
+            "import sys\n"
+            "assert sys.flags.isolated and sys.flags.no_site\n"
+            f"print({output!r})\n"
+            "print('inert diagnostic', file=sys.stderr)\n"
+            f"sys.exit({int(scenario == 'helper-failed')})\n"
+        )
+
     summary = tmp_path / "summary.md"
     result = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", _run_step()],
         env={
             **os.environ,
-            "BASE_SHA": "not-an-object-id",
-            "MERGE_SHA": MERGE,
+            "PATH": f"{mock_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            "TMPDIR": str(tmp_path),
+            "BASE_SHA": "not-an-object-id" if scenario == "invalid-base" else BASE,
+            # This also proves the real helper validates both IDs before using HTTP.
+            "MERGE_SHA": "invalid-merge" if scenario == "actual-helper" else MERGE,
             "GITHUB_STEP_SUMMARY": str(summary),
+            "FIXTURE_ROOT": str(tmp_path),
+            "FIXTURE_SCENARIO": scenario,
+            "FIXTURE_HTTP_CODE": {"missing": "404", "redirect": "302"}.get(
+                scenario, "200"
+            ),
+            "FIXTURE_CURL_EXIT": {"missing": "22", "download-timeout": "28"}.get(
+                scenario, "0"
+            ),
         },
         capture_output=True,
         check=True,
         text=True,
+        timeout=10,
     )
-    assert "Clair import requirement is undetermined" in summary.read_text()
-    assert "not-an-object-id" not in result.stdout + result.stderr
+    assert message in summary.read_text()
+    assert message in result.stdout
+    if scenario != "not-needed":
+        assert "This fork PR is not verified" in summary.read_text()
+    assert "inert data" not in result.stdout + summary.read_text()
+    assert result.stderr == ""
+    assert not list(tmp_path.glob("tmp.*"))
+    _assert_launcher_calls(tmp_path, scenario)
+
+
+def _assert_launcher_calls(tmp_path: Path, scenario: str) -> None:
+    """Check the source URL, transport limits and isolated invocation."""
+    curl_args = tmp_path / "curl-args"
+    timeout_args = tmp_path / "timeout-args"
+    if scenario == "invalid-base":
+        assert not curl_args.exists()
+        assert not timeout_args.exists()
+        return
+
+    *curl_flags, destination, output_flag, output_format, separator, url = (
+        curl_args.read_text().splitlines()
+    )
+    assert curl_flags == [
+        "--disable",
+        "--fail",
+        "--silent",
+        "--noproxy",
+        "*",
+        "--proto",
+        "=https",
+        "--max-redirs",
+        "0",
+        "--connect-timeout",
+        "5",
+        "--max-time",
+        "15",
+        "--max-filesize",
+        "16384",
+        "--output",
+    ]
+    assert (output_flag, output_format, separator, url) == (
+        "--write-out",
+        "%{http_code}",
+        "--",
+        SOURCE_URL,
+    )
+    if scenario in {"missing", "redirect", "download-timeout"}:
+        assert not timeout_args.exists()
+    else:
+        *flags, helper_path = timeout_args.read_text().splitlines()
+        assert flags == ["90s", "python3", "-I", "-S"]
+        assert helper_path == destination
 
 
 @pytest.mark.parametrize(
@@ -215,6 +317,7 @@ def test_invalid_sha_is_reported_without_network_using_workflow_step(
         ),
         ({"action": "edited", "changes": {"title": {"from": "Old title"}}}, False),
         ({"action": "edited", "changes": {"body": {"from": "Old body"}}}, False),
+        ({"action": "edited", "changes": {}}, False),
         ({"action": "opened"}, True),
         ({"action": "synchronize"}, True),
         ({"action": "reopened"}, True),
