@@ -4,21 +4,24 @@
 # when the default callback would print only "changed" for a successful command.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+source "${SCRIPT_DIR}/../lib/output.sh"
+
 working_dir=$1
 vars_file=$2
 export PATH="$working_dir/bin:$HOME/.local/bin:$PATH"
 export KUBECONFIG="$working_dir/ocp-cluster/auth/kubeconfig"
 
 if ! oc -n quay-enterprise rollout status deployment/registry-clair-app --timeout=300s >/dev/null 2>&1; then
-    echo "Clair deployment did not become ready." >&2
+    error "Clair deployment did not become ready."
     exit 1
 fi
 
 csv=$(oc -n quay-enterprise get subscription quay-operator -o jsonpath='{.status.installedCSV}' 2>/dev/null) || csv=
 if [[ "$csv" =~ ^quay-operator\.v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf 'Installed Quay CSV: %s\n' "$csv"
+    info "Installed Quay CSV: $csv"
 else
-    echo "Installed Quay CSV unavailable."
+    info "Installed Quay CSV unavailable."
 fi
 
 if images=$(oc -n quay-enterprise get pods -l quay-component=clair-app -o json 2>/dev/null |
@@ -27,7 +30,7 @@ if images=$(oc -n quay-enterprise get pods -l quay-component=clair-app -o json 2
         | .imageID' 2>/dev/null); then
     while IFS= read -r image; do
         if [[ "$image" =~ (sha256:[a-f0-9]{64})$ ]]; then
-            printf 'Running Clair image digest: %s\n' "${BASH_REMATCH[1]}"
+            info "Running Clair image digest: ${BASH_REMATCH[1]}"
         fi
     done <<< "$images"
 fi
@@ -67,7 +70,7 @@ outcome=$(jq -er '
 ' "$capture" 2>/dev/null) || outcome=unavailable
 
 if [[ "$outcome" != imported ]] || (( playbook_rc != 0 )); then
-    printf 'Clair verification failed: %s (playbook exit %d).\n' "$outcome" "$playbook_rc" >&2
+    error "Clair verification failed: $outcome (playbook exit $playbook_rc)."
     exit 1
 fi
-echo "Clair import-updaters returned zero and confirmed a nonempty update."
+success "Clair import-updaters returned zero and confirmed a nonempty update."

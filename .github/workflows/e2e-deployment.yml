@@ -85,7 +85,7 @@ jobs:
           storage-plugin: ${{ inputs.storage-plugin }}
           force-run: ${{ inputs.force-run }}
           additional-sno-vm: ${{ inputs.additional-sno-vm }}
-          clair-import-dispatch: ${{ github.event_name == 'workflow_dispatch' && contains(format(',{0},', inputs.enabled-plugins), ',clair-import,') }}
+          enabled-plugins: ${{ inputs.enabled-plugins }}
 
   # ---------------------------------------------------------------------------
   # Single-mode E2E deployment (connected or disconnected, per inputs.mode)
@@ -482,7 +482,7 @@ jobs:
           CLAIR_IMPORT_OUTCOME: ${{ steps.clair_import.outcome }}
         run: |
           if [[ "$CLAIR_IMPORT_OUTCOME" == success &&
-                ",${ENABLED_PLUGINS// /}," != *,clair-import,* ]]; then
+                ! "$ENABLED_PLUGINS" =~ (^|,)[[:blank:]]*clair-import[[:blank:]]*(,|$) ]]; then
             export ENABLED_PLUGINS="${ENABLED_PLUGINS},clair-import"
           fi
           make -f Makefile.ci verify-history

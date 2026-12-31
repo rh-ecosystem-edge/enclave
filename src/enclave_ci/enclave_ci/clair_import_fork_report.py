@@ -1,4 +1,13 @@
-"""Inspect public Git objects for the isolated Clair import fork advisory."""
+"""Inspect public Git objects for the isolated Clair import fork advisory.
+
+The workflow supplies BASE_SHA and MERGE_SHA. The helper compares their
+Clair plugin tree entries, then compares the parsed Quay Operator version
+if the operator defaults entry changed. Only the version comparison loads
+the checksum-verified PyYAML wheel, using its safe loader for public data.
+The helper emits one status for the workflow to render: required for a
+relevant change, not-needed when neither changed, or undetermined when the
+inputs or required data cannot be read or validated.
+"""
 
 import base64
 import hashlib

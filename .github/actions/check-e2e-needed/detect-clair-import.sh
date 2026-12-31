@@ -2,7 +2,16 @@
 set -euo pipefail
 
 if [[ "${CLAIR_IMPORT_DISPATCH:-false}" == true ]]; then
-    echo 'required=true' >> "$GITHUB_OUTPUT"
+    plugins=${CLAIR_IMPORT_PLUGINS:-}
+    if [[ "$plugins" == *$'\n'* || "$plugins" == *$'\r'* ]]; then
+        echo 'The enabled-plugins input must be a single comma-separated line.' >&2
+        exit 1
+    fi
+    required=false
+    if [[ "$plugins" =~ (^|,)[[:blank:]]*clair-import[[:blank:]]*(,|$) ]]; then
+        required=true
+    fi
+    printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
     exit 0
 fi
 

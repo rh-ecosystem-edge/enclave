@@ -15,6 +15,7 @@ DETECT = REPO / ACTION / "detect-clair-import.sh"
 COMPARE = Path("src/enclave_ci/enclave_ci/compare_quay_version.py")
 VERIFY = REPO / "ci/deployment/check_clair_import.sh"
 WORKFLOW = REPO / ".github/workflows/e2e-deployment.yml"
+DISCONNECTED = REPO / ".github/workflows/e2e-disconnected.yml"
 
 OPERATOR_DEFAULTS = """\
 operators:
@@ -51,6 +52,8 @@ def decision_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "Base")
     monkeypatch.setenv("CLAIR_IMPORT_BASE_SHA", _git(tmp_path, "rev-parse", "HEAD"))
+    monkeypatch.setenv("CLAIR_IMPORT_DISPATCH", "false")
+    monkeypatch.setenv("CLAIR_IMPORT_PLUGINS", "clair-import")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
 
     # Use the real Python parser without pulling the CI image in the unit test.
@@ -129,14 +132,129 @@ def test_merge_group_compares_across_the_entire_batch(
     assert (decision_checkout / "outputs").read_text() == f"required={required}\n"
 
 
-def test_explicit_dispatch_can_exercise_workflow(
-    decision_checkout: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "malformed", ["cl air-import", "clair-\timport", "CLAIR-IMPORT"]
+)
+def test_malformed_dispatch_plugin_is_not_rewritten_by_make_consumers(
+    tmp_path: Path, malformed: str
 ) -> None:
-    """Allow a manual test run with no changed production files."""
+    """Keep malformed Clair tokens intact in mirror, deployment and history inputs."""
+    (tmp_path / "cluster-env.sh").write_text("ENCLAVE_LZ_CLUSTER_IP=192.0.2.42\n")
+    (tmp_path / "ssh").write_text(
+        '#!/bin/bash\ncase "${@: -1}" in\n'
+        '  "echo "*|"test -f "*) exit 0 ;;\n'
+        '  *"cat > "*"/phase_vars.yaml") cat > "$FIXTURE/mirror-vars.yaml" ;;\n'
+        '  *"ansible-playbook playbooks/validation/validate-mirror.yaml"*|"rm -f "*) exit 0 ;;\n'
+        '  *"./deploy-plugin.sh"*) cat > "$FIXTURE/vars.yaml" ;;\n'
+        "  *) exit 91 ;;\nesac\n"
+    )
+    (tmp_path / "uv").write_text(
+        "#!/bin/bash\nwhile [[ $# -gt 1 ]]; do\n"
+        '  if [[ $1 == --day2-plugins ]]; then printf "%s" "$2" > "$FIXTURE/day2"; exit; fi\n'
+        "  shift\ndone\nexit 92\n"
+    )
+    (tmp_path / "ssh").chmod(0o700)
+    (tmp_path / "uv").chmod(0o700)
+    env = {
+        "PATH": f"{tmp_path}:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "WORKING_DIR": str(tmp_path),
+        "ENABLED_PLUGINS": f"lvms,\tcnv , {malformed}\t",
+        "ENCLAVE_DEPLOYMENT_MODE": "disconnected",
+        "FIXTURE": str(tmp_path),
+        "CLAIR_IMPORT_DISPATCH": "true",
+        "GITHUB_OUTPUT": str(tmp_path / "decision"),
+    }
+    env["CLAIR_IMPORT_PLUGINS"] = env["ENABLED_PLUGINS"]
+    subprocess.run(["bash", str(DETECT)], cwd=REPO, env=env, check=True, timeout=10)
+    assert (tmp_path / "decision").read_text() == "required=false\n"
+    subprocess.run(
+        [
+            "make",
+            "-f",
+            "Makefile.ci",
+            "validate-mirror",
+            "deploy-plugin",
+            "PLUGIN=cnv",
+            "verify-history",
+        ],
+        cwd=REPO,
+        env=env,
+        check=True,
+        timeout=10,
+    )
+    expected = f"enabled_plugins:\n  - lvms\n  - cnv\n  - {malformed}\n\n"
+    for filename in ("mirror-vars.yaml", "vars.yaml"):
+        assert (tmp_path / filename).read_text().endswith(expected)
+    assert (tmp_path / "day2").read_text() == f"cnv,{malformed}"
+
+
+@pytest.mark.parametrize(
+    ("plugins", "required"),
+    [
+        ("clair-import", "true"),
+        ("lvms, clair-import", "true"),
+        ("\tlvms ,\tclair-import \t,cnv", "true"),
+        ("pre-clair-import,clair-import-test", "false"),
+        ("clair- import,CLAIR-IMPORT", "false"),
+        ("lvms", "false"),
+        ("", "false"),
+        ("lvms\n, clair-import", None),
+        ("lvms, clair-import\r", None),
+    ],
+)
+def test_explicit_dispatch_can_exercise_workflow(
+    decision_checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plugins: str,
+    required: str | None,
+) -> None:
+    """Run the actual action step with its manual input passed through the environment."""
+    wrapper = yaml.load(DISCONNECTED.read_text(), Loader=yaml.BaseLoader)
+    assert (
+        wrapper["jobs"]["e2e"]["with"]["enabled-plugins"]
+        == "${{ inputs.enabled-plugins || '' }}"
+    )
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    decision = next(
+        step
+        for step in workflow["jobs"]["check-e2e-needed"]["steps"]
+        if step.get("id") == "decision"
+    )
+    assert decision["with"]["enabled-plugins"] == "${{ inputs.enabled-plugins }}"
+    action = yaml.load(
+        (REPO / ACTION / "action.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    detector = next(
+        step for step in action["runs"]["steps"] if step.get("id") == "clair_import"
+    )
+    assert (
+        detector["env"]["CLAIR_IMPORT_DISPATCH"]
+        == "${{ github.event_name == 'workflow_dispatch' }}"
+    )
+    assert detector["env"]["CLAIR_IMPORT_PLUGINS"] == "${{ inputs.enabled-plugins }}"
+    assert "${{" not in detector["run"]
+    (decision_checkout / ACTION).mkdir(parents=True)
+    shutil.copyfile(DETECT, decision_checkout / ACTION / DETECT.name)
+
     monkeypatch.delenv("CLAIR_IMPORT_BASE_SHA")
     monkeypatch.setenv("CLAIR_IMPORT_DISPATCH", "true")
-    subprocess.run(["bash", str(DETECT)], cwd=decision_checkout, check=True)
-    assert (decision_checkout / "outputs").read_text() == "required=true\n"
+    monkeypatch.setenv("CLAIR_IMPORT_PLUGINS", plugins)
+    result = subprocess.run(
+        ["bash", "-e", "-c", detector["run"]],
+        cwd=decision_checkout,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    output = decision_checkout / "outputs"
+    if required is None:
+        assert result.returncode == 1
+        assert "must be a single comma-separated line" in result.stderr
+        assert not output.exists()
+    else:
+        assert result.returncode == 0
+        assert output.read_text() == f"required={required}\n"
 
 
 @pytest.mark.parametrize(
@@ -267,5 +385,10 @@ def test_verify_clair_import_uses_the_command_result(
         text=True,
     )
     assert result.returncode == expected
-    assert "unpublished test detail" not in result.stdout + result.stderr
+    assert result.stdout == ""
+    assert "unpublished test detail" not in result.stderr
+    if expected == 0:
+        assert "confirmed a nonempty update" in result.stderr
+    else:
+        assert "Clair verification failed:" in result.stderr
     assert not list(tmp_path.glob("tmp.*"))

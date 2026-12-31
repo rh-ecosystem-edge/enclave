@@ -6,9 +6,11 @@ import json
 import os
 import subprocess
 import sys
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
+from zipfile import ZipFile
 
 import pytest
 import yaml
@@ -155,6 +157,89 @@ def test_fork_report(
     captured = capsys.readouterr()
     assert captured.out == f"{status}\n"
     assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    ("changed", "status"), [(True, "required"), (False, "not-needed")]
+)
+def test_fork_report_loads_parser_from_wheel_in_isolated_process(
+    tmp_path: Path, changed: bool, status: str
+) -> None:
+    """Load the parser from a local wheel with an empty Python import cache for YAML."""
+    wheel = BytesIO()
+    with ZipFile(wheel, "w") as archive:
+        # JSON is a YAML subset. This fixture verifies import provenance; the other
+        # tests use the repository's PyYAML to exercise actual YAML parsing.
+        archive.writestr("yaml/__init__.py", "from json import loads as safe_load\n")
+    other_config = json.dumps({
+        "operators": [
+            {"name": "quay-operator", "version": "3.18.4" if changed else "3.18.3"},
+            {"name": "multicluster-engine", "version": "2.17.6"},
+        ]
+    })
+    responses = {
+        f"{API}/trees/{BASE}": _tree(_entry("defaults", BASE_DEFAULTS)),
+        f"{API}/trees/{MERGE}": _tree(_entry("defaults", MERGE_DEFAULTS)),
+        f"{API}/trees/{BASE_DEFAULTS}": _tree(
+            _entry("operators.yaml", BASE_OPERATORS, kind="blob")
+        ),
+        f"{API}/trees/{MERGE_DEFAULTS}": _tree(
+            _entry("operators.yaml", MERGE_OPERATORS, kind="blob")
+        ),
+        f"{API}/blobs/{BASE_OPERATORS}": _blob(json.dumps(yaml.safe_load(BASE_CONFIG))),
+        f"{API}/blobs/{MERGE_OPERATORS}": _blob(other_config),
+        advisory.WHEEL_URL: wheel.getvalue(),
+    }
+    fixtures = tmp_path / "responses.json"
+    fixtures.write_text(
+        json.dumps({
+            url: base64.b64encode(content).decode()
+            for url, content in responses.items()
+        })
+    )
+    driver = """\
+import base64
+import hashlib
+import io
+import json
+import runpy
+import sys
+import urllib.request
+import zipimport
+from pathlib import Path
+
+assert sys.flags.isolated and sys.flags.no_site and "yaml" not in sys.modules
+responses = json.loads(Path(sys.argv[2]).read_text())
+
+def forbid_network(event, _args):
+    if event.startswith("socket."):
+        raise AssertionError("isolated parser fixture must not use a network socket")
+
+class FixtureOpener:
+    def open(self, url, timeout):
+        assert timeout == 8
+        return io.BytesIO(base64.b64decode(responses[url]))
+
+sys.addaudithook(forbid_network)
+urllib.request.build_opener = lambda *handlers: FixtureOpener()
+helper = runpy.run_path(sys.argv[1])["main"]
+wheel_url = helper.__globals__["WHEEL_URL"]
+helper.__globals__["WHEEL_SHA256"] = hashlib.sha256(base64.b64decode(responses[wheel_url])).hexdigest()
+helper()
+loader = sys.modules["yaml"].__loader__
+assert isinstance(loader, zipimport.zipimporter) and Path(loader.archive).name == "pyyaml.whl"
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", driver, str(HELPER), str(fixtures)],
+        env={"BASE_SHA": BASE, "MERGE_SHA": MERGE},
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{status}\n"
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(
@@ -369,4 +454,4 @@ def test_fork_report_has_no_connection_to_deployment() -> None:
     detector = next(step for step in steps if step.get("id") == "clair_import")
     assert "head.repo.full_name == github.repository" in detector["if"]
     assert "merge_group" in detector["if"]
-    assert "clair-import-dispatch" in detector["if"]
+    assert "github.event_name == 'workflow_dispatch'" in detector["if"]

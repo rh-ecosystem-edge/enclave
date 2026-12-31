@@ -17,10 +17,10 @@ inputs:
     description: 'Run regardless of changed files (set for schedule/dispatch/merge_group/callers)'
     required: false
     default: 'false'
-  clair-import-dispatch:
-    description: 'Explicitly exercise Clair import on a manual disconnected run'
+  enabled-plugins:
+    description: 'Comma-separated plugin list for explicit Clair verification on manual disconnected runs'
     required: false
-    default: 'false'
+    default: ''
   additional-sno-vm:
     description: 'Explicitly add the SNO managed cluster (true = always; false = auto-decide from changed files)'
     required: false
@@ -130,13 +130,14 @@ runs:
       id: clair_import
       if: >-
         inputs.mode == 'disconnected' &&
-        (inputs.clair-import-dispatch == 'true' ||
+        (github.event_name == 'workflow_dispatch' ||
         github.event_name == 'merge_group' ||
         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
       shell: bash
       env:
         CLAIR_IMPORT_BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-        CLAIR_IMPORT_DISPATCH: ${{ inputs.clair-import-dispatch }}
+        CLAIR_IMPORT_DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
+        CLAIR_IMPORT_PLUGINS: ${{ inputs.enabled-plugins }}
       run: bash .github/actions/check-e2e-needed/detect-clair-import.sh
 
     - name: Make decision

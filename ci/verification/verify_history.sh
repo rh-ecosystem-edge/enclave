@@ -37,7 +37,7 @@ BOOTSTRAP_PLUGINS="${STORAGE_PLUGIN:-lvms}"
 DAY2_PLUGINS=()
 IFS=',' read -ra _enabled <<< "${ENABLED_PLUGINS:-}"
 for _plugin in "${_enabled[@]}"; do
-    _plugin="${_plugin// /}"
+    _plugin=$(trim_plugin_token "$_plugin")
     case "$_plugin" in
         ""|lvms|odf) ;;
         *) DAY2_PLUGINS+=("$_plugin") ;;

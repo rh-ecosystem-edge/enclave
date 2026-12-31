@@ -64,3 +64,10 @@ is_enclave_disconnected() {
     local deployment_mode="${ENCLAVE_DEPLOYMENT_MODE:-}"
     [[ "${deployment_mode,,}" == "disconnected" ]]
 }
+
+# Preserve internal blanks so an invalid name cannot become a valid plugin.
+trim_plugin_token() {
+    local token=$1
+    token="${token#"${token%%[![:blank:]]*}"}"
+    printf '%s' "${token%"${token##*[![:blank:]]}"}"
+}
