@@ -750,6 +750,18 @@ Run `./deploy-plugin.sh openshift-ai` from the Enclave checkout on the Landing
 Zone. The command saves the Ansible log under
 `<workingDir>/logs/<timestamp>-deploy-plugin-openshift-ai`.
 
+#### Importing Clair vulnerability data
+
+Run `./deploy-plugin.sh clair-import` on a connected Landing Zone after
+the hub's Quay Operator has created `deployment/registry-clair-app` in
+`quay-enterprise`. The plugin uses the existing hub kubeconfig to watch the
+Clair rollout and execute commands in its pods. The `clair-app` container must
+provide `/usr/bin/clairctl`, and the Landing Zone must be able to run that
+Linux binary for the container's CPU architecture and reach the upstream
+vulnerability feeds. The supplied deployment uses an x86_64 RHEL 10 Landing
+Zone and amd64 hub nodes. The plugin stages the CLI for the local export and
+removes it afterward. It imports the exported data inside the hub Clair deployment.
+
 ## Troubleshooting
 
 For diagnostic log collection, see the [Log Collection Tool](../ci/diagnostics/README.md).
