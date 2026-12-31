@@ -226,10 +226,25 @@ def test_verify_clair_import_uses_the_command_result(
                 "tasks": [
                     {
                         "task": {
+                            "path": "/checkout/plugins/clair-import/tasks/deploy.yaml:34"
+                        },
+                        "hosts": {
+                            "localhost": {
+                                "cmd": [
+                                    "clairctl",
+                                    "export-updaters",
+                                    "fixture.json.gz",
+                                ],
+                                "rc": 0,
+                            }
+                        },
+                    },
+                    {
+                        "task": {
                             "path": "/checkout/plugins/clair-import/tasks/deploy.yaml:51"
                         },
                         "hosts": hosts,
-                    }
+                    },
                 ]
             }
         ]

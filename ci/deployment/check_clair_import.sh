@@ -45,12 +45,13 @@ ANSIBLE_STDOUT_CALLBACK=ansible.posix.json ANSIBLE_CALLBACKS_ENABLED=ansible.pos
 # ClairCore logs "update imported" after the DB write succeeds. Ansible
 # captures Clair's JSON records alongside curl's text on stderr. Require a
 # positive record count so a fingerprint skip or empty archive cannot pass.
+# The preceding export uses argv and reports an array, unlike the shell import.
 # https://github.com/quay/claircore/blob/v1.5.50/libvuln/updates.go
 outcome=$(jq -er '
     [.plays[].tasks[]
         | select(.task.path | test("(^|/)plugins/clair-import/tasks/deploy\\.yaml:[0-9]+$"))
         | .hosts.localhost
-        | select((.cmd // "") | contains("/usr/bin/clairctl --config /clair/config.yaml import-updaters "))
+        | select(.cmd? | strings | contains("/usr/bin/clairctl --config /clair/config.yaml import-updaters "))
     ] as $results
     | if ($results | length) != 1 or $results[0].rc != 0
          or $results[0].skipped == true or $results[0].failed == true then
