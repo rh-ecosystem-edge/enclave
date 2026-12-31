@@ -1,0 +1,7 @@
+---
+name: example
+type: addon
+fleetOperatorUpgrade:
+  policy: example-policy
+  subscriptions:
+    - example/example-operator

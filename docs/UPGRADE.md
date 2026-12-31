@@ -92,13 +92,15 @@ Each Enclave tarball release includes:
 
 ### Temporarily enable fleet operator approvals
 
-Fleet approval changes are off by default. To opt in, edit the addon's
-`plugins/<name>/plugin.yaml`. For an addon that generates an operator Policy
-through `clusterSelector`, use:
+Fleet approval changes are off by default. Omit `fleetOperatorUpgrade` or set
+`installPlanApproval: manual` to leave the fleet Policy's approval settings
+untouched during upgrade. If you include the section, set `installPlanApproval`
+to `manual` or `automatic`. To opt in for an addon that generates an operator
+Policy through `clusterSelector`, use:
 
 ```yaml
 fleetOperatorUpgrade:
-  enabled: true
+  installPlanApproval: automatic
 ```
 
 For an addon that supplies its own Policy, specify the root Policy in
@@ -106,26 +108,30 @@ For an addon that supplies its own Policy, specify the root Policy in
 
 ```yaml
 fleetOperatorUpgrade:
-  enabled: true
+  installPlanApproval: automatic
   policy: nvidia-gpu-configuration
   subscriptions:
     - nvidia-gpu-operator/gpu-operator-certified
 ```
 
 Include the addon in `enabled_plugins`, including addons that install only on
-spokes. The addon operator step runs after migrations when `upgrade_operators`
-is enabled. It changes matching `Manual` entries to `Automatic` and records
+spokes. When `upgrade_operators` is enabled, the upgrade playbook runs
+`enclave reconcile toggle-install-plan-approval automatic` with an explicit
+`--plugin` for each eligible addon after any hub addon operator reconciliation.
+It changes matching `Manual` entries to `Automatic` and records
 those identities in the root Policy annotation
 `enclave.redhat.com/restore-spoke-install-plan-approval`. It leaves existing
 pending Manual InstallPlans for you to review separately.
 
 Allow time for the intended upgrades before starting the next `./sync.sh`, and
-run upgrade and sync separately. Sync restores recorded entries to `Manual`
-before mirroring, even if you disable the opt-in or remove the addon from
-`enabled_plugins`. ACM propagates both changes asynchronously. Redeploying the
-plugin or applying its Policy manifest during this interval can replace the live
-approval settings. If restoration fails, sync stops before mirroring and keeps
-the affected record for retry.
+run upgrade and sync separately. Sync runs
+`enclave reconcile toggle-install-plan-approval manual` before mirroring. It
+restores only recorded entries, even if you change the descriptor to `manual`,
+remove the section, or remove the addon from `enabled_plugins`. ACM propagates
+both changes asynchronously. Redeploying the plugin or applying its Policy
+manifest during this interval can replace the live approval settings. If
+restoration fails, sync stops before mirroring and keeps the affected record for
+retry.
 
 Sync and upgrade use the hub installation kubeconfig. A replacement identity
 needs permission to read the ACM Policy CRD, read and patch the applicable root

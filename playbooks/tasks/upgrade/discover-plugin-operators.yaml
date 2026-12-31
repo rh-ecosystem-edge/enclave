@@ -1,6 +1,6 @@
 ---
-# Select enabled plugins with hub operators or opted-in addon fleet operators,
-# and build --plugin arguments for `enclave reconcile plugin-operator-versions`.
+# Select enabled plugins with hub operators and addons with automatic fleet approval.
+# Build separate --plugin arguments for hub reconciliation and fleet approval.
 #
 # Addon plugins deployed on day 2 are recorded in enabled_plugins (by
 # deploy_plugin.yaml) and backfilled for pre-existing installs by an upgrade
@@ -11,8 +11,10 @@
 #   plugin_operators_caller: label of the caller, shown in the debug output
 #
 # Sets facts:
-#   plugin_operator_names: list of plugin names
+#   plugin_operator_names: list of hub plugin names
 #   plugin_operator_versions_argv: ['--plugin=<name>', ...]
+#   fleet_operator_upgrade_names: list of automatic-mode addon names
+#   fleet_operator_upgrade_argv: ['--plugin=<name>', ...]
 
 - name: Validate plugin discovery inputs are provided
   ansible.builtin.assert:
@@ -57,14 +59,14 @@
       {{ (_plugins_with_operators | rejectattr('installOperators', 'defined') | list)
          + (_plugins_with_operators | selectattr('installOperators', 'defined')
             | selectattr('installOperators') | list) }}
-    _fleet_opt_ins: >-
+    _automatic_addons: >-
       {{ _upgrade_plugins | selectattr('fleetOperatorUpgrade', 'defined')
-         | selectattr('fleetOperatorUpgrade.enabled', 'defined')
-         | selectattr('fleetOperatorUpgrade.enabled', 'sameas', true) | list
+         | selectattr('fleetOperatorUpgrade.installPlanApproval', 'defined')
+         | selectattr('fleetOperatorUpgrade.installPlanApproval', 'equalto', 'automatic') | list
          if plugin_type == 'addon' else [] }}
     _fleet_candidates: >-
-      {{ (_fleet_opt_ins | selectattr('operators', 'defined') | selectattr('operators') | list)
-         + (_fleet_opt_ins | selectattr('fleetOperatorUpgrade.policy', 'defined')
+      {{ (_automatic_addons | selectattr('operators', 'defined') | selectattr('operators') | list)
+         + (_automatic_addons | selectattr('fleetOperatorUpgrade.policy', 'defined')
             | selectattr('installOperators', 'defined')
             | selectattr('installOperators', 'sameas', false) | list) }}
     _fleet_plugins: >-
@@ -74,18 +76,24 @@
             | selectattr('installOperatorsFleet') | list) }}
   ansible.builtin.set_fact:
     plugin_operator_names: >-
-      {{ (_hub_plugins + _fleet_plugins)
+      {{ _hub_plugins | map(attribute='name') | unique(case_sensitive=true) | sort | list }}
+    fleet_operator_upgrade_names: >-
+      {{ _fleet_plugins
          | map(attribute='name')
          | list
          | unique(case_sensitive=true)
          | sort
          | list }}
 
-- name: Build plugin-operator-versions arguments
+- name: Build hub operator and fleet approval arguments
   ansible.builtin.set_fact:
     plugin_operator_versions_argv: >-
       {{ plugin_operator_names | map('regex_replace', '^', '--plugin=') | list }}
+    fleet_operator_upgrade_argv: >-
+      {{ fleet_operator_upgrade_names | map('regex_replace', '^', '--plugin=') | list }}
 
-- name: "{{ plugin_operators_caller }} | Display plugins to reconcile operator versions for"
+- name: "{{ plugin_operators_caller }} | Display hub operator and fleet approval plugins"
   ansible.builtin.debug:
-    msg: "[{{ plugin_operators_caller }}] Plugins to reconcile operator versions for: {{ plugin_operator_names }}"
+    msg:
+      - "Hub operator versions: {{ plugin_operator_names }}"
+      - "Automatic fleet approval: {{ fleet_operator_upgrade_names }}"

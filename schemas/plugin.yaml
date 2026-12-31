@@ -307,11 +307,12 @@ properties:
     type: object
     description: Temporarily enable Automatic approval for this addon's fleet operators during upgrade.
     additionalProperties: false
-    required: [enabled]
+    required: [installPlanApproval]
     properties:
-      enabled:
-        type: boolean
-        default: false
+      installPlanApproval:
+        type: string
+        enum: [manual, automatic]
+        description: Use automatic to open an approval window during upgrade. Manual leaves the Policy unchanged during upgrade.
       policy:
         type: string
         pattern: '^[a-z0-9][-a-z0-9.]*$'

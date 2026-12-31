@@ -1,0 +1,9 @@
+---
+name: example
+type: addon
+installOperators: false
+fleetOperatorUpgrade:
+  installPlanApproval: automatic
+  policy: example-policy
+  subscriptions:
+    - example/example-operator

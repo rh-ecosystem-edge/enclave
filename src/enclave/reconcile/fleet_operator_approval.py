@@ -62,9 +62,17 @@ def fleet_operator_target(
 
     setting = descriptor["fleetOperatorUpgrade"]
     source = f"Plugin {plugin!r} fleetOperatorUpgrade"
-    if not isinstance(setting, dict) or not isinstance(setting.get("enabled"), bool):
-        raise FleetOperatorApprovalError(f"{source} requires a boolean enabled setting")
-    if not setting["enabled"]:
+    if (
+        not isinstance(setting, dict)
+        or not isinstance(mode := setting.get("installPlanApproval"), str)
+        or mode not in {"manual", "automatic"}
+    ):
+        raise FleetOperatorApprovalError(
+            f"{source} requires installPlanApproval set to 'manual' or 'automatic'"
+        )
+    if setting.keys() - {"installPlanApproval", "policy", "subscriptions"}:
+        raise FleetOperatorApprovalError(f"{source} contains unsupported fields")
+    if mode == "manual":
         return None
 
     if "policy" in setting or "subscriptions" in setting:

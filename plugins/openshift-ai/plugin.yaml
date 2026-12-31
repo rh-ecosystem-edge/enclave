@@ -39,7 +39,7 @@ operators:
 
 installOperators: false
 fleetOperatorUpgrade:
-  enabled: false
+  installPlanApproval: manual
   policy: model-prerequisites
   subscriptions:
     - openshift-nfd/nfd

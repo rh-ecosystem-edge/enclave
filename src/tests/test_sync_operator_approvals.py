@@ -143,14 +143,18 @@ def landing_zone(tmp_path: Path) -> Path:
     _executable(
         fixture_bin / "enclave",
         'if [[ "$1 $2" == "reconcile plugin-operator-versions" ]]; then\n'
-        '    printf "upgrade-cli %s\\n" "${*:3}" >> "$FIXTURE_DIR/events"\n'
+        '    printf "hub-addon-cli %s\\n" "${*:3}" >> "$FIXTURE_DIR/events"\n'
         '    exec "$FIXTURE_PYTHON" -m enclave.cli "$@"\n'
         "fi\n"
         'if [[ "$*" == "reconcile operator-versions --use-defaults" ]]; then\n'
         '    echo hub-operators >> "$FIXTURE_DIR/events"\n'
         "    exit 0\n"
         "fi\n"
-        'if [[ "$*" == "reconcile sync-operator-approvals" ]]; then\n'
+        'if [[ "$1 $2 $3" == "reconcile toggle-install-plan-approval automatic" ]]; then\n'
+        '    printf "automatic-cli %s\\n" "${*:4}" >> "$FIXTURE_DIR/events"\n'
+        '    exec "$FIXTURE_PYTHON" -m enclave.cli "$@"\n'
+        "fi\n"
+        'if [[ "$*" == "reconcile toggle-install-plan-approval manual" ]]; then\n'
         '    echo restore-cli >> "$FIXTURE_DIR/events"\n'
         '    exec "$FIXTURE_PYTHON" -m enclave.cli "$@"\n'
         "fi\n"
@@ -285,13 +289,17 @@ def _run_upgrade(
         path = playbooks / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / "playbooks" / relative, path)
-    for relative in (
-        "tasks/upgrade/metal3-components.yaml",
-        "tasks/enclave_operation/record.yaml",
-    ):
-        path = playbooks / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("[]\n", encoding="utf-8")
+    (playbooks / "tasks/upgrade/metal3-components.yaml").write_text(
+        "[]\n", encoding="utf-8"
+    )
+    record = playbooks / "tasks/enclave_operation/record.yaml"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        '- ansible.builtin.shell: echo "history:$FIXTURE_PLUGINS" >> "$FIXTURE_DIR/events"\n'
+        "  environment:\n"
+        "    FIXTURE_PLUGINS: \"{{ enclave_operation_declared_plugins | join(',') }}\"\n",
+        encoding="utf-8",
+    )
     (playbooks / "tasks/migrations.yaml").write_text(
         '- ansible.builtin.shell: echo migrations >> "$FIXTURE_DIR/events"\n',
         encoding="utf-8",
@@ -303,12 +311,13 @@ def _run_upgrade(
         encoding="utf-8",
     )
     caller = root.with_name(f"{root.name}-caller")
-    caller.mkdir()
+    caller.mkdir(exist_ok=True)
     config = caller / "ansible.cfg"
     config.write_text("[defaults]\n", encoding="utf-8")
     args = yaml.safe_dump({
         "workingDir": str(root),
         "enabled_plugins": enabled,
+        "ansible_python_interpreter": sys.executable,
         "upgrade_operators": upgrade_operators,
         "upgrade_mgmt_cluster": False,
     })
@@ -335,40 +344,56 @@ def _run_upgrade(
         capture_output=True,
         text=True,
         check=False,
-        timeout=45,
+        timeout=90,
     )
     return run, events.read_text(encoding="utf-8").splitlines()
 
 
-@pytest.mark.parametrize("upgrade_operators", [True, False])
+@pytest.mark.parametrize(
+    ("upgrade_operators", "failure"), [(True, ""), (False, ""), (True, "patch")]
+)
 def test_addon_upgrade_and_next_sync(
-    landing_zone: Path, upgrade_operators: bool
+    landing_zone: Path, upgrade_operators: bool, failure: str
 ) -> None:
     """Activate only selected opt-ins after migrations and restore them before mirroring."""
     generated = "files/plugin-fleet-configuration/10-policy-operators.yaml.j2"
     cma = _descriptor("cma")
     ai = _descriptor("openshift-ai")
     gpu = _descriptor("nvidia-gpu")
-    assert all(not addon["fleetOperatorUpgrade"]["enabled"] for addon in (cma, ai, gpu))
+    assert all(
+        addon["fleetOperatorUpgrade"]["installPlanApproval"] == "manual"
+        for addon in (cma, ai, gpu)
+    )
+    manual = {**cma, "name": "manual-mode"}
+    cma["installOperators"] = True
     for addon in (cma, ai, gpu):
-        addon["fleetOperatorUpgrade"]["enabled"] = True
+        addon["fleetOperatorUpgrade"] = {
+            **addon["fleetOperatorUpgrade"],
+            "installPlanApproval": "automatic",
+        }
         _write_descriptor(landing_zone, addon)
     default_off = {
         key: val for key, val in cma.items() if key != "fleetOperatorUpgrade"
     }
-    default_off["name"] = "default-off"
-    catalog = {**cma, "name": "catalog-only", "installOperatorsFleet": False}
-    for addon in (default_off, catalog):
+    default_off.update(name="default-off", installOperators=False)
+    catalog = {
+        **cma,
+        "name": "catalog-only",
+        "installOperators": False,
+        "installOperatorsFleet": False,
+    }
+    for addon in (manual, default_off, catalog):
         _write_descriptor(landing_zone, addon)
 
     cma_id = "openshift-keda/openshift-custom-metrics-autoscaler-operator"
     ai_id = "redhat-ods-operator/rhods-operator"
-    other = "cert-manager-operator/openshift-cert-manager-operator"
     vars_file = landing_zone / "state.json"
     original = [
         _render_policy(generated, cma, {cma_id}),
         _render_policy(
-            "plugins/openshift-ai/files/10-policy-operators.yaml.j2", ai, {ai_id, other}
+            "plugins/openshift-ai/files/10-policy-operators.yaml.j2",
+            ai,
+            {ai_id, "cert-manager-operator/openshift-cert-manager-operator"},
         ),
         _render_policy(
             "plugins/nvidia-gpu/files/10-policy.yaml.j2",
@@ -377,6 +402,7 @@ def test_addon_upgrade_and_next_sync(
         ),
         _render_policy(generated, default_off, {cma_id}),
         _render_policy(generated, catalog, {cma_id}),
+        _render_policy(generated, manual, {cma_id}),
     ]
     # Same Subscription name in an unrelated namespace in the intended root Policy.
     templates = original[0]["spec"]["policy-templates"][0]["objectDefinition"]["spec"][
@@ -387,30 +413,42 @@ def test_addon_upgrade_and_next_sync(
             "other", cma["operators"][0]["name"], "Manual"
         )
     })
-    _write_json(vars_file, {"acm": True, "policies": original})
+    _write_json(vars_file, {"acm": True, "policies": original, "failure": failure})
 
     run, events = _run_upgrade(
         landing_zone,
-        ["cma", "openshift-ai", "default-off", "catalog-only"],
+        ["cma", "openshift-ai", "default-off", "catalog-only", "manual-mode"],
         upgrade_operators,
     )
-    assert run.returncode == 0, run.stdout + run.stderr
     policies = _read_json(vars_file)["policies"]
     if not upgrade_operators:
-        assert events == ["migrations"]
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert events == ["migrations", "history:"]
         assert policies == original
         return
 
     assert events == [
         "migrations",
         "hub-operators",
-        "upgrade-cli --plugin=cma --plugin=openshift-ai",
+        "hub-addon-cli --plugin=cma",
+        "hub-subscription",
+        "hub-csvs",
+        "hub-installplans",
+        "hub-csvs",
+        "automatic-cli --plugin=cma --plugin=openshift-ai",
         "crd",
         "get:cma-operators",
         "get:model-prerequisites",
         "patch",
-        "patch",
+        *([] if failure else ["patch", "history:cma,openshift-ai"]),
     ]
+    if failure:
+        assert run.returncode != 0, run.stdout + run.stderr
+        assert "forbidden in fixture" in run.stdout
+        assert policies == original
+        return
+
+    assert run.returncode == 0, run.stdout + run.stderr
     for policy, before, identity in zip(
         policies[:2], original[:2], (cma_id, ai_id), strict=True
     ):
@@ -418,8 +456,9 @@ def test_addon_upgrade_and_next_sync(
         assert _approvals(policy) == {**_approvals(before), identity: "Automatic"}
     assert policies[2:] == original[2:]
 
+    cma["fleetOperatorUpgrade"]["installPlanApproval"] = "manual"
+    del ai["fleetOperatorUpgrade"]
     for addon in (cma, ai):
-        addon["fleetOperatorUpgrade"]["enabled"] = False
         _write_descriptor(landing_zone, addon)
     run, events = _run_sync(landing_zone)
     assert run.returncode == 0, run.stdout + run.stderr
@@ -459,9 +498,9 @@ def test_upgrade_discovers_explicit_spoke_addon_without_operators(
     """Pass a Policy-only addon to the upgrade CLI without relaxing other routes."""
     spoke = _descriptor("nvidia-gpu")
     del spoke["operators"]
-    spoke["fleetOperatorUpgrade"]["enabled"] = True
+    spoke["fleetOperatorUpgrade"]["installPlanApproval"] = "automatic"
     cma = _descriptor("cma")
-    cma["fleetOperatorUpgrade"]["enabled"] = True
+    cma["fleetOperatorUpgrade"]["installPlanApproval"] = "automatic"
     selected = [
         spoke,
         {**spoke, "name": "hub-without-operators", "installOperators": True},
@@ -471,7 +510,10 @@ def test_upgrade_discovers_explicit_spoke_addon_without_operators(
         {
             **spoke,
             "name": "opted-out",
-            "fleetOperatorUpgrade": {**spoke["fleetOperatorUpgrade"], "enabled": False},
+            "fleetOperatorUpgrade": {
+                **spoke["fleetOperatorUpgrade"],
+                "installPlanApproval": "manual",
+            },
         },
     ]
     for descriptor in [*selected, {**spoke, "name": "unselected"}]:
@@ -489,15 +531,78 @@ def test_upgrade_discovers_explicit_spoke_addon_without_operators(
     assert events == [
         "migrations",
         "hub-operators",
-        "upgrade-cli --plugin=nvidia-gpu",
+        "automatic-cli --plugin=nvidia-gpu",
         "crd",
         "get:nvidia-gpu-configuration",
         "patch",
+        "history:nvidia-gpu",
     ]
     (policy,) = _read_json(path)["policies"]
     identity = "nvidia-gpu-operator/gpu-operator-certified"
     assert _approvals(policy) == {identity: "Automatic"}
     assert json.loads(policy["metadata"]["annotations"][ANNOTATION]) == [identity]
+
+    spoke["fleetOperatorUpgrade"]["installPlanApproval"] = "manual"
+    _write_descriptor(landing_zone, spoke)
+    run, events = _run_upgrade(landing_zone, ["nvidia-gpu"], upgrade_operators=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert events == ["migrations", "hub-operators", "history:"]
+    assert _read_json(path)["policies"] == [policy]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ((), "Missing argument"),
+        (("Automatic", "--plugin=cma"), "Invalid value"),
+        (("automatic",), "requires at least one --plugin"),
+        (("manual", "--plugin=cma"), "does not accept --plugin"),
+        (("manual", "--dry-run"), "does not accept"),
+    ],
+)
+def test_toggle_rejects_incompatible_arguments_before_kubeconfig(
+    landing_zone: Path,
+    reconcile_fleet: Callable[..., Result],
+    monkeypatch: pytest.MonkeyPatch,
+    args: tuple[str, ...],
+    message: str,
+) -> None:
+    """Report usage errors even where a hub kubeconfig is unavailable."""
+    monkeypatch.delenv("KUBECONFIG")
+    monkeypatch.setenv("HOME", str(landing_zone))
+    run = reconcile_fleet("toggle-install-plan-approval", *args)
+    assert run.exit_code == 2, run.output
+    assert message in run.output
+    assert (landing_zone / "events").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ({}, "requires installPlanApproval"),
+        (None, "requires installPlanApproval"),
+        ({"installPlanApproval": "Automatic"}, "requires installPlanApproval"),
+        ({"installPlanApproval": True}, "requires installPlanApproval"),
+        ({"enabled": True}, "requires installPlanApproval"),
+        ({"installPlanApproval": "automatic", "enabled": True}, "unsupported fields"),
+    ],
+)
+def test_toggle_rejects_invalid_descriptor_mode_before_hub_access(
+    landing_zone: Path,
+    reconcile_fleet: Callable[..., Result],
+    setting: object,
+    message: str,
+) -> None:
+    """Reject invalid settings and the legacy field before probing the hub."""
+    addon = _descriptor("nvidia-gpu")
+    addon["fleetOperatorUpgrade"] = setting
+    _write_descriptor(landing_zone, addon)
+    run = reconcile_fleet(
+        "toggle-install-plan-approval", "automatic", "--plugin=nvidia-gpu"
+    )
+    assert run.exit_code == 1, run.output
+    assert message in run.output
+    assert (landing_zone / "events").read_text(encoding="utf-8") == ""
 
 
 @pytest.mark.parametrize(
@@ -510,8 +615,8 @@ def test_upgrade_discovers_explicit_spoke_addon_without_operators(
         ("invalid-reference", "requires unique namespace/name"),
         ("invalid-approval", "Invalid installPlanApproval"),
         ("disabled", ""),
-        ("disabled-opt-in", ""),
-        ("omitted-opt-in", ""),
+        ("manual-mode", ""),
+        ("omitted-mode", ""),
     ],
 )
 def test_explicit_fleet_references_are_checked_before_patching(
@@ -523,12 +628,12 @@ def test_explicit_fleet_references_are_checked_before_patching(
     """Protect all selected Policies when an explicit route is invalid or ambiguous."""
     cma, gpu = (_descriptor(name) for name in ("cma", "nvidia-gpu"))
     for addon in (cma, gpu):
-        addon["fleetOperatorUpgrade"]["enabled"] = True
+        addon["fleetOperatorUpgrade"]["installPlanApproval"] = "automatic"
     if problem == "invalid-reference":
         gpu["fleetOperatorUpgrade"]["subscriptions"] = ["gpu-operator-certified"]
-    if problem == "disabled-opt-in":
-        gpu["fleetOperatorUpgrade"]["enabled"] = False
-    if problem == "omitted-opt-in":
+    if problem == "manual-mode":
+        gpu["fleetOperatorUpgrade"]["installPlanApproval"] = "manual"
+    if problem == "omitted-mode":
         del gpu["fleetOperatorUpgrade"]
     for addon in (cma, gpu):
         _write_descriptor(landing_zone, addon)
@@ -544,13 +649,21 @@ def test_explicit_fleet_references_are_checked_before_patching(
     _write_json(path, {"acm": True, "policies": policies})
     events = landing_zone / "events"
     run = reconcile_fleet(
-        "plugin-operator-versions", "--plugin=cma", "--plugin=nvidia-gpu"
+        "toggle-install-plan-approval",
+        "automatic",
+        "--plugin=cma",
+        "--plugin=nvidia-gpu",
     )
     after = _read_json(path)["policies"]
     if not message:
         assert run.exit_code == 0, run.output
         assert after[1] == gpu_policy
-        assert events.read_text(encoding="utf-8").splitlines().count("patch") == 1
+        assert events.read_text(encoding="utf-8").splitlines() == [
+            "crd",
+            "get:cma-operators",
+            *(["get:nvidia-gpu-configuration"] if problem == "disabled" else []),
+            "patch",
+        ]
     else:
         assert run.exit_code == 1, run.output
         assert message in run.output
@@ -563,7 +676,7 @@ def test_activation_conflict_preserves_existing_recovery_record(
 ) -> None:
     """Reject stale activation and preserve both old and new records on retry."""
     addon = _descriptor("nvidia-gpu")
-    addon["fleetOperatorUpgrade"]["enabled"] = True
+    addon["fleetOperatorUpgrade"]["installPlanApproval"] = "automatic"
     _write_descriptor(landing_zone, addon)
     policy = _policy(
         _subscription("nvidia-gpu-operator", "gpu-operator-certified", "Manual"),
@@ -577,7 +690,7 @@ def test_activation_conflict_preserves_existing_recovery_record(
     state_path = landing_zone / "state.json"
     state = {"acm": True, "policies": [policy], "failure": "conflict"}
     _write_json(state_path, state)
-    upgrade = ("plugin-operator-versions", "--plugin=nvidia-gpu")
+    upgrade = ("toggle-install-plan-approval", "automatic", "--plugin=nvidia-gpu")
 
     dry_run = reconcile_fleet(*upgrade, "--dry-run")
     assert dry_run.exit_code == 0, dry_run.output
@@ -607,7 +720,7 @@ def test_activation_conflict_preserves_existing_recovery_record(
     assert repeated.exit_code == 0, repeated.output
     assert _read_json(state_path)["policies"] == [activated]
 
-    restored = reconcile_fleet("sync-operator-approvals")
+    restored = reconcile_fleet("toggle-install-plan-approval", "manual")
     assert restored.exit_code == 0, restored.output
     (current,) = _read_json(state_path)["policies"]
     assert _approvals(current) == {**_approvals(policy), "ops/previous": "Manual"}
@@ -804,6 +917,15 @@ def _oc_event(args: list[str]) -> str:
     match args:
         case ["whoami", "--request-timeout=10s"]:
             return "auth"
+        case ["get", resource, *names, "-n", "openshift-keda", "-o", "json"]:
+            return {
+                (
+                    "subscription.operators.coreos.com",
+                    "openshift-custom-metrics-autoscaler-operator",
+                ): "hub-subscription",
+                ("clusterserviceversion.operators.coreos.com",): "hub-csvs",
+                ("installplan.operators.coreos.com",): "hub-installplans",
+            }[resource, *names]
         case [
             "--request-timeout=10s",
             "get",
@@ -858,6 +980,28 @@ def _fake_oc(args: list[str]) -> int:
     if state.get("failure") == event:
         sys.stderr.write("forbidden in fixture\n")
         return 1
+    if event == "hub-subscription":
+        json.dump(
+            {"spec": {"channel": _descriptor("cma")["operators"][0]["channel"]}},
+            sys.stdout,
+        )
+    if event == "hub-csvs":
+        operator = _descriptor("cma")["operators"][0]
+        json.dump(
+            {
+                "items": [
+                    {
+                        "metadata": {
+                            "name": f"{operator['name']}.v{operator['version']}"
+                        },
+                        "status": {"phase": "Succeeded"},
+                    }
+                ]
+            },
+            sys.stdout,
+        )
+    if event == "hub-installplans":
+        json.dump({"items": []}, sys.stdout)
     if event == "crd" and state["acm"]:
         sys.stdout.write(
             f"customresourcedefinition.apiextensions.k8s.io/{POLICY_RESOURCE}\n"

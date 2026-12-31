@@ -125,19 +125,38 @@
             - upgrade_operators | default(true) | bool
             - plugin_operator_names | length > 0
 
-        - name: Remember reconciled addon plugins for the history
-          ansible.builtin.set_fact:
-            history_reconciled_plugins: "{{ history_reconciled_plugins | default([]) + plugin_operator_names }}"
-          when:
-            - upgrade_operators | default(true) | bool
-            - plugin_operator_names | length > 0
-
         - name: Print addon plugin operator versions upgrade output
           ansible.builtin.debug:
             var: r_addon_plugin_operator_versions_upgrade.stderr_lines
           when:
             - upgrade_operators | default(true) | bool
             - plugin_operator_names | length > 0
+
+        - name: Enable automatic approval for selected addon fleet operators
+          ansible.builtin.command:
+            argv: "{{ ['enclave', 'reconcile', 'toggle-install-plan-approval', 'automatic'] + fleet_operator_upgrade_argv }}"
+            chdir: "{{ (playbook_dir + '/..') | realpath }}"
+          register: r_fleet_operator_upgrade
+          changed_when: "'[UPDATE]' in r_fleet_operator_upgrade.stderr"
+          when:
+            - upgrade_operators | default(true) | bool
+            - fleet_operator_upgrade_names | length > 0
+
+        - name: Print addon fleet operator approval output
+          ansible.builtin.debug:
+            var: r_fleet_operator_upgrade.stderr_lines
+          when:
+            - upgrade_operators | default(true) | bool
+            - fleet_operator_upgrade_names | length > 0
+
+        - name: Remember reconciled addon plugins for the history
+          ansible.builtin.set_fact:
+            history_reconciled_plugins: >-
+              {{ history_reconciled_plugins | default([])
+                 + ((plugin_operator_names + fleet_operator_upgrade_names) | unique(case_sensitive=true) | sort | list) }}
+          when:
+            - upgrade_operators | default(true) | bool
+            - (plugin_operator_names + fleet_operator_upgrade_names) | length > 0
 
     - name: Record upgrade operation
       ansible.builtin.include_tasks:

@@ -12,7 +12,7 @@ operators:
 
 installOperators: false
 fleetOperatorUpgrade:
-  enabled: false
+  installPlanApproval: manual
   policy: nvidia-gpu-configuration
   subscriptions:
     - nvidia-gpu-operator/gpu-operator-certified
