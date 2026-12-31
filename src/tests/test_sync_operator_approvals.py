@@ -1,7 +1,8 @@
 """Exercise fleet approval changes through upgrade and sync with an inert hub.
 
-A temporary Landing Zone uses executable stubs for host setup and mirroring.
-The fake oc executable and in-process transport share JSON fixture state.
+A temporary Landing Zone uses executable stubs for host setup, preflight checks,
+installation history, and mirroring. The fake oc executable and in-process
+transport share JSON fixture state.
 """
 
 import json
@@ -24,6 +25,14 @@ from pytest_mock import MockerFixture
 from enclave.cli import cli
 
 REPO = Path(__file__).resolve().parents[2]
+# The release-path policy ships with the upgrade guard on the CI merge base.
+HAS_UPGRADE_GUARD = (REPO / "defaults/upgrade_paths.yaml").is_file()
+UPGRADE_GUARD = ("check-upgrade:upgrade",) if HAS_UPGRADE_GUARD else ()
+SYNC_SETUP = ("auth", "setup-env", "setup-cli", "version-show")
+SYNC_GUARD = ("check-upgrade:sync",) if HAS_UPGRADE_GUARD else ()
+SYNC_VALIDATION = ("validate-schema", "validate-config")
+SYNC_PREFLIGHT = (*SYNC_SETUP, *SYNC_GUARD, *SYNC_VALIDATION)
+SYNC_AFTER_RESTORE = ("refresh-binaries", "configure-hub", "mirror", "history:sync")
 POLICY_NAMESPACE = "openshift-acm-policies"
 POLICY_RESOURCE = "policies.policy.open-cluster-management.io"
 REPLICA_LABEL = "policy.open-cluster-management.io/root-policy"
@@ -138,8 +147,11 @@ def landing_zone(tmp_path: Path) -> Path:
     _executable(
         tmp_path / "setup_ansible.sh", 'echo setup-cli >> "$FIXTURE_DIR/events"'
     )
-    _executable(tmp_path / "validations.sh", ":")
-    _executable(fixture_bin / "oc", 'exec "$FIXTURE_PYTHON" "$FIXTURE_CLIENT" "$@"')
+    _executable(
+        tmp_path / "validations.sh",
+        'exec "$FIXTURE_PYTHON" "$FIXTURE_CLIENT" validate-config "$@"',
+    )
+    _executable(fixture_bin / "oc", 'exec "$FIXTURE_PYTHON" "$FIXTURE_CLIENT" oc "$@"')
     _executable(
         fixture_bin / "enclave",
         'if [[ "$1 $2" == "reconcile plugin-operator-versions" ]]; then\n'
@@ -158,13 +170,11 @@ def landing_zone(tmp_path: Path) -> Path:
         '    echo restore-cli >> "$FIXTURE_DIR/events"\n'
         '    exec "$FIXTURE_PYTHON" -m enclave.cli "$@"\n'
         "fi\n"
-        '[[ "$*" == "version show --working-dir $FIXTURE_DIR" ]]',
+        'exec "$FIXTURE_PYTHON" "$FIXTURE_CLIENT" enclave "$@"',
     )
     _executable(
         fixture_bin / "ansible-playbook",
-        'if [[ "$*" == "playbooks/02-mirror.yaml -e fresh=false --tags mirror-registry" ]]; then\n'
-        '    echo mirror >> "$FIXTURE_DIR/events"\n'
-        "fi",
+        'exec "$FIXTURE_PYTHON" "$FIXTURE_CLIENT" ansible-playbook "$@"',
     )
     return tmp_path
 
@@ -285,20 +295,16 @@ def _run_upgrade(
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the real upgrade and discovery plays with unrelated tasks stubbed out."""
     playbooks = root / "playbooks"
-    for relative in ("upgrade.yaml", "tasks/upgrade/discover-plugin-operators.yaml"):
+    for relative in (
+        "upgrade.yaml",
+        "tasks/upgrade/discover-plugin-operators.yaml",
+        "tasks/enclave_operation/record.yaml",
+    ):
         path = playbooks / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / "playbooks" / relative, path)
     (playbooks / "tasks/upgrade/metal3-components.yaml").write_text(
         "[]\n", encoding="utf-8"
-    )
-    record = playbooks / "tasks/enclave_operation/record.yaml"
-    record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(
-        '- ansible.builtin.shell: echo "history:$FIXTURE_PLUGINS" >> "$FIXTURE_DIR/events"\n'
-        "  environment:\n"
-        "    FIXTURE_PLUGINS: \"{{ enclave_operation_declared_plugins | join(',') }}\"\n",
-        encoding="utf-8",
     )
     (playbooks / "tasks/migrations.yaml").write_text(
         '- ansible.builtin.shell: echo migrations >> "$FIXTURE_DIR/events"\n',
@@ -350,7 +356,9 @@ def _run_upgrade(
 
 
 @pytest.mark.parametrize(
-    ("upgrade_operators", "failure"), [(True, ""), (False, ""), (True, "patch")]
+    ("upgrade_operators", "failure"),
+    [(True, ""), (False, ""), (True, "patch")]
+    + [(True, stage) for stage in UPGRADE_GUARD],
 )
 def test_addon_upgrade_and_next_sync(
     landing_zone: Path, upgrade_operators: bool, failure: str
@@ -421,13 +429,20 @@ def test_addon_upgrade_and_next_sync(
         upgrade_operators,
     )
     policies = _read_json(vars_file)["policies"]
+    if failure in UPGRADE_GUARD:
+        assert run.returncode != 0, run.stdout + run.stderr
+        assert f"{failure} rejected by fixture" in run.stdout
+        assert events == list(UPGRADE_GUARD)
+        assert policies == original
+        return
     if not upgrade_operators:
         assert run.returncode == 0, run.stdout + run.stderr
-        assert events == ["migrations", "history:"]
+        assert events == [*UPGRADE_GUARD, "migrations", "history:"]
         assert policies == original
         return
 
     assert events == [
+        *UPGRADE_GUARD,
         "migrations",
         "hub-operators",
         "hub-addon-cli --plugin=cma",
@@ -462,8 +477,15 @@ def test_addon_upgrade_and_next_sync(
         _write_descriptor(landing_zone, addon)
     run, events = _run_sync(landing_zone)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert events[:4] == ["auth", "setup-env", "setup-cli", "restore-cli"]
-    assert events[-5:] == ["crd", "list", "patch", "patch", "mirror"]
+    assert events == [
+        *SYNC_PREFLIGHT,
+        "restore-cli",
+        "crd",
+        "list",
+        "patch",
+        "patch",
+        *SYNC_AFTER_RESTORE,
+    ]
     for policy, before in zip(_read_json(vars_file)["policies"], original, strict=True):
         assert policy["spec"] == before["spec"]
         assert policy["metadata"]["annotations"] == before["metadata"]["annotations"]
@@ -529,6 +551,7 @@ def test_upgrade_discovers_explicit_spoke_addon_without_operators(
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert events == [
+        *UPGRADE_GUARD,
         "migrations",
         "hub-operators",
         "automatic-cli --plugin=nvidia-gpu",
@@ -546,7 +569,7 @@ def test_upgrade_discovers_explicit_spoke_addon_without_operators(
     _write_descriptor(landing_zone, spoke)
     run, events = _run_upgrade(landing_zone, ["nvidia-gpu"], upgrade_operators=True)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert events == ["migrations", "hub-operators", "history:"]
+    assert events == [*UPGRADE_GUARD, "migrations", "hub-operators", "history:"]
     assert _read_json(path)["policies"] == [policy]
 
 
@@ -741,7 +764,25 @@ def test_sync_with_no_recovery_work(landing_zone: Path, has_acm: bool) -> None:
 
     assert run.returncode == 0, run.stdout + run.stderr
     probe = ["crd", "list"] if has_acm else ["crd"]
-    assert events == ["auth", "setup-env", "setup-cli", "restore-cli", *probe, "mirror"]
+    assert events == [*SYNC_PREFLIGHT, "restore-cli", *probe, *SYNC_AFTER_RESTORE]
+    assert _read_json(path) == state
+
+
+@pytest.mark.parametrize("failure", [*SYNC_GUARD, *SYNC_VALIDATION])
+def test_sync_preflight_rejection_preserves_recovery_record(
+    landing_zone: Path, failure: str
+) -> None:
+    """Stop after a rejected guard or config check, with no restore or mirror."""
+    policy = _policy(_subscription("ops", "a", "Automatic"), record=["ops/a"])
+    path = landing_zone / "state.json"
+    state = {"acm": True, "policies": [policy], "failure": failure}
+    _write_json(path, state)
+
+    run, events = _run_sync(landing_zone)
+
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert f"{failure} rejected by fixture" in run.stdout + run.stderr
+    assert events == list(SYNC_PREFLIGHT[: SYNC_PREFLIGHT.index(failure) + 1])
     assert _read_json(path) == state
 
 
@@ -772,14 +813,12 @@ def test_sync_restores_exact_root_policy_entries(landing_zone: Path) -> None:
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert events == [
-        "auth",
-        "setup-env",
-        "setup-cli",
+        *SYNC_PREFLIGHT,
         "restore-cli",
         "crd",
         "list",
         "patch",
-        "mirror",
+        *SYNC_AFTER_RESTORE,
     ]
     restored, untouched = _read_json(path)["policies"]
     assert restored["metadata"]["annotations"] == {"fixture.example/keep": "unchanged"}
@@ -795,8 +834,13 @@ def test_sync_restores_exact_root_policy_entries(landing_zone: Path) -> None:
     run, events = _run_sync(landing_zone)
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert events[-1] == "mirror"
-    assert "patch" not in events
+    assert events == [
+        *SYNC_PREFLIGHT,
+        "restore-cli",
+        "crd",
+        "list",
+        *SYNC_AFTER_RESTORE,
+    ]
     assert _read_json(path)["policies"] == [restored, replica]
 
 
@@ -810,7 +854,14 @@ def test_sync_removes_record_for_already_manual_subscription(
     run, events = _run_sync(landing_zone)
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert events[-2:] == ["patch", "mirror"]
+    assert events == [
+        *SYNC_PREFLIGHT,
+        "restore-cli",
+        "crd",
+        "list",
+        "patch",
+        *SYNC_AFTER_RESTORE,
+    ]
     restored = _read_json(path)["policies"][0]
     assert restored["spec"] == policy["spec"]
     assert ANNOTATION not in restored["metadata"]["annotations"]
@@ -1025,5 +1076,108 @@ def _fake_oc(args: list[str]) -> int:
     return 0
 
 
+def _fixture_stage(root: Path, stage: str) -> int:
+    """Log an inert operation and return the configured rejection, if any."""
+    with (root / "events").open("a", encoding="utf-8") as events:
+        events.write(f"{stage}\n")
+    if _read_json(root / "state.json").get("failure") == stage:
+        sys.stderr.write(f"{stage} rejected by fixture\n")
+        return 1
+    return 0
+
+
+def _fake_enclave(args: list[str]) -> int:
+    """Check the version and history invocations without touching the cluster."""
+    root = Path(os.environ["FIXTURE_DIR"])
+    assert Path.cwd() == root
+    match args:
+        case ["version", "show", "--working-dir", working_dir]:
+            assert working_dir == str(root)
+            return _fixture_stage(root, "version-show")
+        case [
+            "version",
+            "check-upgrade",
+            "--working-dir",
+            working_dir,
+            "--operation",
+            ("sync" | "upgrade") as operation,
+        ]:
+            assert working_dir == str(root)
+            assert os.environ["KUBECONFIG"] == str(root / "ocp-cluster/auth/kubeconfig")
+            return _fixture_stage(root, f"check-upgrade:{operation}")
+        case [
+            "history",
+            "record",
+            "--working-dir",
+            working_dir,
+            "--op",
+            "upgrade",
+            "--details",
+            details,
+            "--mirrored-plugins",
+            "",
+            "--declared-plugins",
+            plugins,
+        ]:
+            assert working_dir == str(root)
+            assert os.environ["KUBECONFIG"] == str(root / "ocp-cluster/auth/kubeconfig")
+            operation_details = json.loads(details)
+            assert operation_details["mgmt_cluster"] is False
+            assert isinstance(operation_details["operators"], bool)
+            return _fixture_stage(root, f"history:{plugins}")
+        case _:
+            raise AssertionError(f"Unexpected fixture enclave invocation: {args}")
+
+
+def _fake_sync_playbook(args: list[str]) -> int:
+    """Accept only the sync playbook calls and record their relevant boundaries."""
+    root = Path(os.environ["FIXTURE_DIR"])
+    match args:
+        case [
+            "playbooks/record-operation.yaml",
+            "-e",
+            "fresh=false",
+            "-e",
+            "enclave_operation=sync",
+        ]:
+            return _fixture_stage(root, "history:sync")
+        case [playbook, "-e", "fresh=false", "--tags", tag]:
+            stage = {
+                (
+                    "playbooks/validation/validate-schema.yaml",
+                    "validate-config",
+                ): "validate-schema",
+                (
+                    "playbooks/01-prepare.yaml",
+                    "download-control-binaries",
+                ): "refresh-binaries",
+                ("playbooks/06-day2.yaml", "acm-mch"): "configure-hub",
+                ("playbooks/02-mirror.yaml", "mirror-registry"): "mirror",
+                ("playbooks/06-day2.yaml", "quay-disconnected"): None,
+                ("playbooks/06-day2.yaml", "release-signatures"): None,
+                ("playbooks/01-prepare.yaml", "download-content"): None,
+                ("playbooks/06-day2.yaml", "mce-asc"): None,
+                ("playbooks/06-day2.yaml", "acm-cis"): None,
+            }[playbook, tag]
+            return 0 if stage is None else _fixture_stage(root, stage)
+        case _:
+            raise AssertionError(
+                f"Unexpected fixture ansible-playbook invocation: {args}"
+            )
+
+
+def _fake_validate_config(args: list[str]) -> int:
+    """Verify sync ran shell config validation with the expected options."""
+    assert args == ["--skip-check-leftovers"]
+    return _fixture_stage(Path(os.environ["FIXTURE_DIR"]), "validate-config")
+
+
 if __name__ == "__main__":
-    sys.exit(_fake_oc(sys.argv[1:]))
+    sys.exit(
+        {
+            "ansible-playbook": _fake_sync_playbook,
+            "enclave": _fake_enclave,
+            "oc": _fake_oc,
+            "validate-config": _fake_validate_config,
+        }[sys.argv[1]](sys.argv[2:])
+    )

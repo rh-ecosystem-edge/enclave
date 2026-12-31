@@ -124,9 +124,10 @@ those identities in the root Policy annotation
 pending Manual InstallPlans for you to review separately.
 
 Allow time for the intended upgrades before starting the next `./sync.sh`, and
-run upgrade and sync separately. Sync runs
-`enclave reconcile toggle-install-plan-approval manual` before mirroring. It
-restores only recorded entries, even if you change the descriptor to `manual`,
+run upgrade and sync separately. After schema and shell configuration checks
+pass, sync runs `enclave reconcile toggle-install-plan-approval manual` before
+refreshing control binaries, configuring the hub, or mirroring. It restores
+only recorded entries, even if you change the descriptor to `manual`,
 remove the section, or remove the addon from `enabled_plugins`. ACM propagates
 both changes asynchronously. Redeploying the plugin or applying its Policy
 manifest during this interval can replace the live approval settings. If
