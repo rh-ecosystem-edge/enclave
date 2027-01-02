@@ -270,7 +270,8 @@ aap:
 # condition); there is no top-level bmf.enabled anymore. The bcm/metal3/netbox
 # config below only takes effect when bmaas is enabled via osacProfilesList.
 {% set _osac_bmaas_enabled = 'bmaas' in osacProfilesList %}
-{% set _osac_bm_backend = (osacBcmEnabled | default(false) | bool) or (osacMetal3Enabled | default(false) | bool) or (osacNetboxEnabled | default(false) | bool) %}
+{% set _osac_bm_backend = (osacBcmEnabled | default(false) | bool) or (osacMetal3Enabled | default(false) | bool)
+    or (osacNetboxEnabled | default(false) | bool) or (osacNicoEnabled | default(false) | bool) %}
 bmf:
   # BMF's Secret API issuer is consumed directly by the BMF deployment. Keep
   # this explicit rather than relying on the chart default, which can render a
@@ -279,9 +280,9 @@ bmf:
     issuerUrl: "https://{{ _osac_keycloak_hostname }}/realms/{{ osac_keycloak_realm }}"
 {% if _osac_bmaas_enabled and not _osac_bm_backend %}
   # bmaas is enabled only to satisfy the chart's caas -> (vmaas|bmaas) schema
-  # requirement, but no bare-metal inventory backend (BCM, Metal3, or NetBox) is
+  # requirement, but no bare-metal inventory backend is
   # configured. Scale BMF to zero replicas so it registers its API without
-  # crash-looping against absent Metal3/BCM/NetBox infrastructure. Mirrors
+  # crash-looping against absent inventory infrastructure. Mirrors
   # upstream osac-installer caas-ci, which pairs caas with bmaas at
   # replicaCount 0.
   replicaCount: 0
@@ -310,6 +311,20 @@ bmf:
     enabled: true
     namespace: "{{ osacMetal3Namespace }}"
     hostClass: "{{ osacMetal3HostClass | default('metal3') }}"
+{% elif osacNicoEnabled | default(false) | bool %}
+  nico:
+    enabled: true
+    url: {{ osacNicoUrl | to_json }}
+    org: {{ osacNicoOrg | to_json }}
+{% if osacNicoSiteId is defined %}
+    siteId: {{ osacNicoSiteId | to_json }}
+{% endif %}
+    credentials:
+      tokenUrl: {{ osacNicoTokenUrl | to_json }}
+      clientId: {{ osacNicoClientId | to_json }}
+{# Image extraction logs the rendered manifests. #}
+      clientSecret: {{ ('placeholder' if _extract_chart is defined else osacNicoClientSecret) | to_json }}
+    machinePoolSelector: {{ osacNicoMachinePoolSelector | to_json }}
 {% elif osacNetboxEnabled | default(false) | bool %}
   secrets:
     netboxToken: "{{ osacNetboxTokenSecret | default('osac-netbox-token') }}"

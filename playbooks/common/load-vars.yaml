@@ -93,6 +93,7 @@
   register: r_plugin_config_stats
 
 - name: Load plugin config files
+  no_log: true
   ansible.builtin.include_vars:
     file: "{{ item.stat.path }}"
   loop: "{{ r_plugin_config_stats.results | selectattr('stat.exists') | list }}"

@@ -55,16 +55,20 @@
       when: item.key not in vars
 
     - name: Render values overlay
+      no_log: true
       ansible.builtin.template:
         src: "{{ osac_plugin_dir }}/templates/values.yaml.j2"
         dest: "{{ osac_values_out }}"
+        mode: "0600"
 
     - name: Read rendered values overlay
+      no_log: true
       ansible.builtin.slurp:
         src: "{{ osac_values_out }}"
       register: _osac_values_raw
 
     - name: Assert rendered overlay is a valid YAML mapping
+      no_log: true
       ansible.builtin.assert:
         that:
           - _osac_values_raw.content | b64decode | from_yaml is mapping
@@ -72,8 +76,32 @@
         success_msg: "Rendered OSAC values overlay parsed successfully ({{ osac_profile_name | default('unnamed') }})"
 
     - name: Parse rendered overlay
+      no_log: true
       ansible.builtin.set_fact:
         _osac_values: "{{ _osac_values_raw.content | b64decode | from_yaml }}"
+
+    - name: Check NICo stays disabled unless selected
+      ansible.builtin.assert:
+        that: _osac_values.bmf.nico is not defined
+      when: not (osacNicoEnabled | bool)
+
+    - name: Check the NICo overlay and preserve the OAuth values
+      when: osacNicoEnabled | bool
+      no_log: true
+      vars:
+        nico: "{{ _osac_values.bmf.nico }}"
+      ansible.builtin.assert:
+        that:
+          - _osac_values.global.networking.provisioningEnabled is false
+          - _osac_values.bmf.replicaCount | default(1) > 0
+          - nico.enabled is true
+          - nico.url == osacNicoUrl
+          - nico.org == osacNicoOrg
+          - nico.siteId | default('') == osacNicoSiteId | default('')
+          - nico.machinePoolSelector == osacNicoMachinePoolSelector
+          - nico.credentials.tokenUrl == osacNicoTokenUrl
+          - nico.credentials.clientId == osacNicoClientId
+          - nico.credentials.clientSecret == osacNicoClientSecret
 
     # The published chart owns the default AAP config-as-code source and the
     # revision stamped into that chart. Enclave must not silently replace it

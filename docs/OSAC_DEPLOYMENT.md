@@ -372,21 +372,38 @@ service-mapped controllers below are derived by the chart from
   without OpenShift Virtualization.
 - **VMaaS** requires OpenShift Virtualization on the cluster that OSAC targets. OSAC chart 0.4.0 does not treat a separate workload cluster as a supported path.
 - **BMaaS** enables the Bare Metal Fulfillment (BMF) subchart. When no inventory
-  backend (`osacBcmEnabled`, `osacMetal3Enabled`, or `osacNetboxEnabled`) is
+  backend is
   configured, BMF is scaled to zero replicas — the service is registered for the
   caas pairing but does not run against absent bare-metal infrastructure
   (mirrors upstream caas-ci). Configure a backend to run a functional BMF.
 
 ### Bare-metal inventory backends
 
-At most one of BCM (`osacBcmEnabled`), Metal3 (`osacMetal3Enabled`), or NetBox
-(`osacNetboxEnabled`) may be enabled. Enabling any backend also requires
+Select at most one of BCM, Metal3, NetBox or NICo. Enabling any backend also requires
 `bmaas` in `osacProfilesList`. Commented examples live in
 `config/plugins/osac.example.yaml`.
 
+#### NICo
+
+Select a chart with `bmf.nico` and the matching AAP content using
+`osacChartVersion`. Charts 0.4.0 and 0.5.0 reject this option. Follow the
+[OSAC site guide](https://github.com/osac-project/osac/blob/main/docs/guides/admin/nico-backend.md)
+to prepare the existing NICo tenant, site permissions, dedicated Machine
+pool and Flat VPC. OSAC tenants at a site share the provider network.
+
+Set `osacNicoEnabled: true` and `osacNetworking.provisioningEnabled: false`
+explicitly. Set the HTTPS API base `osacNicoUrl`, tenant `osacNicoOrg`,
+`osacNicoTokenUrl`, `osacNicoClientId` and `osacNicoClientSecret`.
+`osacNicoMachinePoolSelector` is a nonempty mapping of exact string labels.
+`osacNicoSiteId` optionally restricts selection to a single site.
+
+BMF and AAP use the same OAuth identity. Protect the plugin configuration,
+rendered values and Helm release data. Supply the secret at installation
+and keep it out of version control and logs.
+
 #### NetBox (`osacNetbox*`)
 
-NetBox is the third exclusive BMaaS inventory backend. Provision and configure
+Provision and configure
 NetBox outside Enclave before install; Enclave only connects to that endpoint.
 Required fields when enabled: `osacNetboxUrl` and `osacNetboxBmhNamespace`.
 Optional TLS/HTTP fields include `osacNetboxCaCert`, `osacNetboxCaSecret`, and

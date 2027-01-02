@@ -221,6 +221,9 @@ properties:
   osacMetal3Enabled:
     type: boolean
     description: Enable Metal3 inventory backend for bare metal fulfillment.
+  osacNicoEnabled:
+    type: boolean
+    description: Enable NICo inventory and management for BMaaS.
   osacNetboxEnabled:
     type: boolean
     description: Enable NetBox inventory backend for bare metal fulfillment.

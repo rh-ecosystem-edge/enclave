@@ -1,0 +1,15 @@
+---
+osacAapLicenseFile: "/home/cloud-user/aap-license.zip"
+osacProfilesList: [bmaas]
+osacNetworking:
+  provisioningEnabled: false
+osacNicoEnabled: true
+osacNicoUrl: https://nico.example.com
+osacNicoOrg: osac
+osacNicoSiteId: "11111111-1111-4111-8111-111111111111"
+osacNicoTokenUrl: https://sso.example.com/realms/nico/protocol/openid-connect/token
+osacNicoClientId: osac-bmaas
+osacNicoClientSecret: 'fixture: "quoted" # value'
+osacNicoMachinePoolSelector:
+  pool: east
+  generation: "01"
