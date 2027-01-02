@@ -1,0 +1,52 @@
+name: Clair import fork report
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+# Advisory only. This workflow never supplies a decision to disconnected E2E.
+permissions: {}
+
+jobs:
+  report:
+    name: Report Clair import status for fork PR
+    if: >-
+      github.repository == 'rh-ecosystem-edge/enclave' &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      (github.event.action != 'edited' || github.event.changes.base.ref.from)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Run the advisory from the trusted base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          # The merge commit supplies data only. Load executable code from the base.
+          # A base that predates the helper gets the same fallback as a failed download.
+          status=unavailable
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && scratch=$(mktemp -d 2>/dev/null); then
+            trap 'rm -rf -- "$scratch"' EXIT
+            helper="$scratch/clair_import_fork_report.py"
+            url="https://raw.githubusercontent.com/rh-ecosystem-edge/enclave/$BASE_SHA/src/enclave_ci/enclave_ci/clair_import_fork_report.py"
+            if http_code=$(curl --disable --fail --silent --noproxy '*' --proto '=https' \
+                 --max-redirs 0 --connect-timeout 5 --max-time 15 --max-filesize 16384 \
+                 --output "$helper" --write-out '%{http_code}' -- "$url" 2>/dev/null) &&
+               [[ "$http_code" == 200 ]]; then
+              status=$(timeout 90s python3 -I -S "$helper" 2>/dev/null) || status=unavailable
+            fi
+          fi
+
+          level=warning
+          case "$status" in
+            required) message='Clair import requires a trusted verification run. This fork PR is not verified.' ;;
+            not-needed)
+              level=notice
+              message='Clair import verification is not needed for these changes.'
+              ;;
+            undetermined) message='Clair import requirement is undetermined. This fork PR is not verified.' ;;
+            *) message='Clair import requirement is undetermined. The trusted base helper is unavailable. This fork PR is not verified.' ;;
+          esac
+          printf '::%s::%s\n' "$level" "$message"
+          printf '## Clair import status\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"

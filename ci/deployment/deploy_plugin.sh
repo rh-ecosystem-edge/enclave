@@ -69,6 +69,15 @@ setup_ssh_config "$CLUSTER_IP"
 # Deployment mode: connected or disconnected (default: disconnected)
 DEPLOYMENT_MODE="${ENCLAVE_DEPLOYMENT_MODE:-disconnected}"
 
+check_clair_import=false
+if [[ "${CLAIR_IMPORT_CHECK:-false}" == true ]]; then
+    if [[ "$PLUGIN_NAME" != clair-import || "$DEPLOYMENT_MODE" != disconnected || "$#" -ne 0 ]]; then
+        error "The Clair import check requires the full disconnected clair-import playbook"
+        exit 1
+    fi
+    check_clair_import=true
+fi
+
 info "Deploying plugin: $PLUGIN_NAME"
 info "Landing Zone: $CLUSTER_IP"
 info "Deployment mode: $DEPLOYMENT_MODE"
@@ -118,7 +127,7 @@ if [ -n "${ENABLED_PLUGINS:-}" ]; then
 "
     IFS=',' read -ra _plugins <<< "$ENABLED_PLUGINS"
     for _plugin in "${_plugins[@]}"; do
-        _plugin="${_plugin// /}"  # trim whitespace
+        _plugin=$(trim_plugin_token "$_plugin")
         EXTRA_VARS_CONTENT="${EXTRA_VARS_CONTENT}  - ${_plugin}
 "
     done
@@ -211,6 +220,10 @@ if ssh $SSH_OPTS "$LZ_SSH" "
     vars_file=\$(mktemp /tmp/enclave-plugin-vars.XXXXXXXX)
     trap 'rm -f -- \"\$vars_file\"' EXIT
     cat > \"\$vars_file\"
+    if $check_clair_import; then
+        bash ci/deployment/check_clair_import.sh '$LZ_WORKING_DIR' \"\$vars_file\"
+        exit
+    fi
     extra_args=$extra_args_q
     ./deploy-plugin.sh '$PLUGIN_NAME' 'WORKING_DIR=$LZ_WORKING_DIR' \
         \"AP_FLAGS=-e @\$vars_file\$extra_args\"
