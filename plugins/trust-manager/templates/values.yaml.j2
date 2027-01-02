@@ -1,0 +1,7 @@
+{% if __trust_manager_omit_bundle_crd %}
+crds:
+  enabled: false
+{% else %}
+{# Helm retains the deployed release's values, including crds.enabled on reruns. #}
+{}
+{% endif %}
