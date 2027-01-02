@@ -1,0 +1,6 @@
+---
+name: example
+type: addon
+fleetOperatorUpgrade:
+  installPlanApproval: automatic
+  enabled: true

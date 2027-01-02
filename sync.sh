@@ -149,6 +149,12 @@ echo "Validating Config .. " | tee -a ${log}
     bash ./validations.sh --skip-check-leftovers 2>&1 | tee -a "${log}"
 step_done
 
+echo "Restoring recorded fleet operator approvals .. " | tee -a "${log}"
+    PATH="${workingDir}/bin:${HOME}/.local/bin:${PATH}" \
+        KUBECONFIG="${workingDir}/ocp-cluster/auth/kubeconfig" \
+        enclave reconcile toggle-install-plan-approval manual 2>&1 | tee -a "${log}"
+step_done
+
 echo "Refreshing control binaries .." | tee -a ${log}
     ANSIBLE_LOG_PATH=${log} ansible-playbook playbooks/01-prepare.yaml -e fresh=false --tags download-control-binaries
 step_done

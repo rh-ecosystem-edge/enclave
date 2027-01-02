@@ -97,6 +97,54 @@ other installations before changing the management cluster or the mirror registr
     records a complete upgrade. The next release's upgrade-path check only accepts a complete
     upgrade.
 
+### Temporarily enable fleet operator approvals
+
+Fleet approval changes are off by default. Omit `fleetOperatorUpgrade` or set
+`installPlanApproval: manual` to leave the fleet Policy's approval settings
+untouched during upgrade. If you include the section, set `installPlanApproval`
+to `manual` or `automatic`. To opt in for an addon that generates an operator
+Policy through `clusterSelector`, use:
+
+```yaml
+fleetOperatorUpgrade:
+  installPlanApproval: automatic
+```
+
+For an addon that supplies its own Policy, specify the root Policy in
+`openshift-acm-policies` and the exact `namespace/name` of each addon Subscription:
+
+```yaml
+fleetOperatorUpgrade:
+  installPlanApproval: automatic
+  policy: nvidia-gpu-configuration
+  subscriptions:
+    - nvidia-gpu-operator/gpu-operator-certified
+```
+
+Include the addon in `enabled_plugins`, including addons that install only on
+spokes. When `upgrade_operators` is enabled, the upgrade playbook runs
+`enclave reconcile toggle-install-plan-approval automatic` with an explicit
+`--plugin` for each eligible addon after any hub addon operator reconciliation.
+It changes matching `Manual` entries to `Automatic` and records
+those identities in the root Policy annotation
+`enclave.redhat.com/restore-spoke-install-plan-approval`. It leaves existing
+pending Manual InstallPlans for you to review separately.
+
+Allow time for the intended upgrades before starting the next `./sync.sh`, and
+run upgrade and sync separately. After schema and shell configuration checks
+pass, sync runs `enclave reconcile toggle-install-plan-approval manual` before
+refreshing control binaries, configuring the hub, or mirroring. It restores
+only recorded entries, even if you change the descriptor to `manual`,
+remove the section, or remove the addon from `enabled_plugins`. ACM propagates
+both changes asynchronously. Redeploying the plugin or applying its Policy
+manifest during this interval can replace the live approval settings. If
+restoration fails, sync stops before mirroring and keeps the affected record for
+retry.
+
+Sync and upgrade use the hub installation kubeconfig. A replacement identity
+needs permission to read the ACM Policy CRD, read and patch the applicable root
+Policies, and list Policies across namespaces for sync recovery.
+
 ---
 
 ## Migration System

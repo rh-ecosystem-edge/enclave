@@ -13,6 +13,12 @@ from enclave.reconcile.cluster_upgrade import (
     parse_version,
     reconcile as cluster_upgrade_reconcile,
 )
+from enclave.reconcile.fleet_operator_approval import (
+    FleetOperatorApprovalError,
+    enable_automatic_approvals,
+    fleet_operator_target,
+    restore_manual_approval,
+)
 from enclave.reconcile.operator_config import (
     OperatorEntry,
     read_operator_config,
@@ -155,22 +161,40 @@ def _reconcile_operator_entries(entries: list[OperatorEntry], dry_run: bool) -> 
         )
 
 
-def _load_plugin_operators(plugin_name: str) -> list[OperatorEntry]:
-    """Load and validate the operators of plugins/<plugin_name>/plugin.yaml."""
+def _load_plugin_descriptor(plugin_name: str) -> dict[str, object]:
+    """Read the descriptor for a selected plugin."""
     plugin_file = find_plugin_descriptor(package_data_path("plugins"), plugin_name)
     try:
-        descriptor = read_operator_config(plugin_file)
+        return read_operator_config(plugin_file)
     except FileNotFoundError as exc:
         raise click.ClickException(f"Plugin {plugin_name!r} not found") from exc
 
-    if descriptor.get("installOperators") is False:
+
+def _load_plugin_operators(plugin_name: str) -> list[OperatorEntry]:
+    """Load the selected plugin's hub operators."""
+    descriptor = _load_plugin_descriptor(plugin_name)
+    if descriptor.get("installOperators") is not False:
+        return validate_operator_entries(
+            descriptor.get("operators"), f"Plugin {plugin_name!r}"
+        )
+    if descriptor.get("type") != "addon":
         raise click.ClickException(
             f"Plugin {plugin_name!r} has installOperators set to false"
         )
+    return []
 
-    return validate_operator_entries(
-        descriptor.get("operators"), f"Plugin {plugin_name!r}"
-    )
+
+def _enable_plugin_fleet_approvals(plugins: tuple[str, ...], dry_run: bool) -> None:
+    """Recheck selected descriptors before opening any fleet approval windows."""
+    targets = [
+        target
+        for plugin in plugins
+        if (target := fleet_operator_target(plugin, _load_plugin_descriptor(plugin)))
+        is not None
+    ]
+    if targets:
+        setup_kubeconfig()
+        enable_automatic_approvals(targets, dry_run=dry_run)
 
 
 @click.group(cls=KubeconfigGroup)
@@ -270,9 +294,42 @@ def operator_versions(
 )
 @click.option("--dry-run/--no-dry-run", default=False)
 def plugin_operator_versions(plugins: tuple[str, ...], dry_run: bool) -> None:
-    """Reconcile operator versions defined in plugins/<name>/plugin.yaml."""
-    entries = [entry for plugin in plugins for entry in _load_plugin_operators(plugin)]
-    _reconcile_operator_entries(entries, dry_run)
+    """Reconcile selected plugin operator versions on the hub."""
+    selected = [_load_plugin_operators(plugin) for plugin in plugins]
+    _reconcile_operator_entries(
+        [entry for entries in selected for entry in entries], dry_run
+    )
+
+
+@cli.command()
+@click.argument("mode", type=click.Choice(("manual", "automatic")))
+@click.option(
+    "--plugin",
+    "plugins",
+    multiple=True,
+    help="Plugin name for automatic mode; repeat to select several plugins",
+)
+@click.option("--dry-run", is_flag=True, help="Preview changes in automatic mode")
+def toggle_install_plan_approval(
+    mode: str, plugins: tuple[str, ...], dry_run: bool
+) -> None:
+    """Open approval windows for selected addons or restore recorded changes."""
+    if mode == "manual" and (plugins or dry_run):
+        raise click.UsageError("manual mode does not accept --plugin or --dry-run")
+    if mode == "automatic" and not plugins:
+        raise click.UsageError("automatic mode requires at least one --plugin")
+
+    try:
+        if mode == "manual":
+            setup_kubeconfig()
+            restore_manual_approval()
+        else:
+            _enable_plugin_fleet_approvals(plugins, dry_run)
+    except (KubeconfigNotFoundError, FleetOperatorApprovalError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+toggle_install_plan_approval.no_kubeconfig = True  # type: ignore[attr-defined]
 
 
 @cli.command(no_args_is_help=True)

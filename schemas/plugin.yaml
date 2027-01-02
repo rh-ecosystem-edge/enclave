@@ -303,6 +303,31 @@ properties:
       Defaults to true.
   clusterSelector:
     $ref: "#/definitions/selector"
+  fleetOperatorUpgrade:
+    type: object
+    description: Temporarily enable Automatic approval for this addon's fleet operators during upgrade.
+    additionalProperties: false
+    required: [installPlanApproval]
+    properties:
+      installPlanApproval:
+        type: string
+        enum: [manual, automatic]
+        description: Use automatic to open an approval window during upgrade. Manual leaves the Policy unchanged during upgrade.
+      policy:
+        type: string
+        pattern: '^[a-z0-9][-a-z0-9.]*$'
+        description: Name of the addon-owned root Policy in openshift-acm-policies. Omit for the selector-generated operator Policy.
+      subscriptions:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: string
+          pattern: '^[a-z0-9][-a-z0-9]*/[a-z0-9][-a-z0-9.]*$'
+        description: Exact namespace/name identities of the addon's Subscriptions in an explicitly named Policy.
+    dependencies:
+      policy: [subscriptions]
+      subscriptions: [policy]
   helm:
     type: array
     description: Helm charts to install, in order. Runs after OLM operators, before tasks/deploy.yaml.
@@ -352,6 +377,10 @@ properties:
 dependencies:
   installOperatorsFleet:
     - clusterSelector
+  fleetOperatorUpgrade:
+    properties:
+      type:
+        const: addon
 required:
   - name
   - type

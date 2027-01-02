@@ -21,6 +21,8 @@ clusterSelector:
       operator: NotIn
       values:
         - "true"
+fleetOperatorUpgrade:
+  installPlanApproval: manual
 
 registries:
   - location: registry.redhat.io/custom-metrics-autoscaler
