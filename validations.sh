@@ -14,7 +14,7 @@ cloud_infra_vars=config/cloud_infra.yaml
 
 getValue(){
     python -c 'import sys, yaml, json; print(json.dumps(yaml.safe_load(sys.stdin)))' < $vars_rendered \
-        | jq -r $1
+        | jq "${2:--r}" "$1"
 }
 toYaml(){
     python -c 'import sys, yaml, json; print(yaml.dump(json.load(sys.stdin), default_flow_style=False))'
@@ -268,6 +268,15 @@ if ! rs_err=$(podman info --format '{{.Store.RunRoot}}' 2>&1 >/dev/null); then
 Podman 6 applies the system storage.conf to rootless users too. If a storage.conf sets root-owned runroot or graphroot, comment those entries out or move them to /etc/containers/storage.rootful.conf.d/, then rerun."
 fi
 validation pass rootless_storage "Rootless podman container store is usable"
+
+## Configured NTP sources (Landing Zone vantage only)
+validation_section ntp
+if ntp_result=$(getValue .defaultNtpServers -c | bash ./scripts/validation/check_ntp.sh); then
+    printf '%s\n' "$ntp_result" | pr -T -o 8
+else
+    printf '%s\n' "$ntp_result" | pr -T -o 8
+    exit 1
+fi
 
 ## Pull Secret
 validation_section pull_secret
