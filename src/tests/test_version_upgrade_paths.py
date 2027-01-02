@@ -140,11 +140,11 @@ def test_completed_line_skips_runs_on_another_minor() -> None:
 
 
 def test_shipped_policy_is_valid() -> None:
-    """The shipped policy validates and accepts 4.20.32 or later from 4.20."""
+    """Require recorded 4.21 completion and OpenShift 4.21.32 or later."""
     policy = load_policy(REPO_ROOT / "defaults" / "upgrade_paths.yaml", SCHEMA)
-    assert policy.line_rule.accepted == (FromState("4.20", "4.20.32"),)
-    assert policy.line_rule.missing == "cluster"
-    assert "4.20.32" in policy.line_rule.message
+    assert policy.line_rule.accepted == (FromState("4.21", "4.21.32"),)
+    assert policy.line_rule.missing == "reject"
+    assert "4.21.32" in policy.line_rule.message
 
 
 def _write_policy(tmp_path: Path, content: str) -> Path:
