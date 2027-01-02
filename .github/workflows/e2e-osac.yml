@@ -1,8 +1,9 @@
 name: E2E OSAC
 
 # OSAC plugin stack E2E deployment (connected mode).
-# Triggers on changes to OSAC-related plugins, manual dispatch, and the scheduled
-# dispatcher. Scheduled/auto dispatch rotates the configured OSAC chart release lines.
+# Triggers on changes to OSAC-related plugins or cert-manager configuration,
+# manual dispatch, and the scheduled dispatcher. Scheduled/auto dispatch rotates
+# the configured OSAC chart release lines.
 # Calls the reusable e2e-deployment workflow with the OSAC plugin chain.
 
 env:
@@ -38,6 +39,8 @@ on:
       - 'ci/verification/osac_smoke.sh'
       - 'ci/verification/run_osac_smoke.sh'
       - '.github/workflows/e2e-osac.yml'
+      - 'operators/openshift-cert-manager-operator/**'
+      - 'defaults/operators.yaml'
 
 # Default to read-only token; jobs that need more request it explicitly.
 permissions:
@@ -48,6 +51,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check-pr-changes:
+    name: Check OSAC PR changes
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run-e2e: ${{ steps.paths.outputs.run-e2e || steps.cert-manager.outputs.run-e2e }}
+    steps:
+      - name: Check out PR merge commit and history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check paths that always run E2E
+        id: paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub's PR path filter compares the merge base to the PR head.
+          base=$(git merge-base HEAD^1 HEAD^2)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          changed=$(git diff --name-only --no-renames "$base" HEAD^2 -- \
+            plugins/lvms/ plugins/trust-manager/ plugins/rhbk/ plugins/aap/ plugins/osac/ \
+            ci/verification/osac_smoke.sh ci/verification/run_osac_smoke.sh \
+            .github/workflows/e2e-osac.yml operators/openshift-cert-manager-operator/)
+          if [[ -n "$changed" ]]; then
+            echo 'run-e2e=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the YAML parser for shared defaults
+        if: steps.paths.outputs.run-e2e != 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/osac-prefilter"
+          "$RUNNER_TEMP/osac-prefilter/bin/python" -m pip install --only-binary=:all: 'PyYAML==6.0.5'
+          echo "$RUNNER_TEMP/osac-prefilter/bin" >> "$GITHUB_PATH"
+
+      - name: Compare the cert-manager defaults
+        if: steps.paths.outputs.run-e2e != 'true'
+        id: cert-manager
+        shell: bash
+        env:
+          PR_MERGE_BASE: ${{ steps.paths.outputs.base }}
+        run: |
+          python -I src/enclave_ci/enclave_ci/osac/operator_defaults.py \
+            --operator openshift-cert-manager-operator \
+            "$PR_MERGE_BASE" 'HEAD^2' >> "$GITHUB_OUTPUT"
+
   # CI image for the chart resolver and the values preflight. The preflight
   # runs only for scheduled/dispatch runs, so skip resolving on PRs too.
   resolve-image:
@@ -189,7 +240,7 @@ jobs:
           osac-chart-version: ${{ env.OSAC_CHART_VERSION || '<plugin default>' }}
 
   e2e-osac:
-    needs: [resolve-chart-version, osac-values-preflight]
+    needs: [check-pr-changes, resolve-chart-version, osac-values-preflight]
     # On dispatched/scheduled runs the preflight must pass before deploying. Only
     # PRs may proceed on a skipped preflight (the overlay is checked there by
     # pr-validation.yml); a skip on a dispatched run means an upstream job failed,
@@ -197,8 +248,12 @@ jobs:
     if: >-
       always() &&
       needs.resolve-chart-version.result != 'failure' &&
-      (needs.osac-values-preflight.result == 'success' ||
+      ((github.event_name != 'pull_request' &&
+        needs.osac-values-preflight.result == 'success') ||
        (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.check-pr-changes.result == 'success' &&
+        needs.check-pr-changes.outputs.run-e2e == 'true' &&
         needs.osac-values-preflight.result == 'skipped'))
     permissions:
       contents: read
@@ -211,8 +266,7 @@ jobs:
     uses: ./.github/workflows/e2e-deployment.yml
     with:
       mode: connected
-      # OSAC applies its own PR path gate (the pull_request paths above), so run
-      # regardless of the generic paths-filter, which does not list e2e-osac.yml.
+      # OSAC applies its own PR change filter before calling this workflow.
       force-run: true
       enabled-plugins: 'lvms,trust-manager,rhbk,aap,amq-streams,osac'
       # Workspace-relative path the deployment job downloads the license to from
